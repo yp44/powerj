@@ -1661,6 +1661,24 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - Tests: `JavaInteropTest.aBlockIsInvokedWithAsManyArgumentsAsItsParameters`,
   `SpanAndScriptBlockTest.aBlockOfOneArgumentRefusesTwoOrMore`.
 
+### Added (calling a block held by a variable: `$f(a, b)`, [#259](https://github.com/yp44/powerj/issues/259))
+- **`$f(a, b)` calls the block held by `$f`**, as `$f.invoke(a, b)` does (FR-80): `$hello = { p -> "Hello " + p };
+  $hello("Peter")` gives `Hello Peter`, `$add = { (a, b) -> a + b }; $add(1, 2)` gives `3`. Lambdas, `$_` blocks and method
+  references (`$c = String::concat; $c("a", "b")`) can be called; the arguments are those of a Java call (a lambda without
+  braces too), the arity is checked as for `invoke`. The `(` comes right after the name of the variable, without a blank.
+- **Only a block is called so**, which the line checks when it runs: `$x = "abc"; $x(1)` is the error `$x does not hold a
+  block (String "abc"): it cannot be called with (…)…` (English and French, `block.notCallable`). A `Function`, a `Method` or any
+  object with an `invoke` method keeps its methods called by their name. Only a variable is called: `$f(1)(2)` is a syntax error
+  (`syntax.callOnCall`); `$o.name(1)` is still a Java method; a string is unchanged (`"$f(1)"`).
+- **Breaking: a variable glued to parentheses in the argument of a command is now a call.** `cmd /c echo $f(1)` passed two
+  arguments, the value of `$f` and `1`; it passes one, the value of the call (an error if `$f` does not hold a block). With a
+  blank, `cmd /c echo $f (1)`, nothing changes. Before, `$f(1)` was a syntax error everywhere else.
+- `Ast.CallBlock` (`powerj-core`); the specification has FR-80, its grammar, FR-32c and FR-33b say it; acceptance sheet
+  [block-call.md](docs/acceptance/block-call.md).
+- Tests: `ExpressionParserTest` (`aVariableFollowedByParenthesesCallsItsBlock`, `onlyAVariableIsCalledWithParentheses`),
+  `LexerTest.aVariableFollowedByParenthesesIsOneCallAsAnArgument`, `JavaInteropTest` (`aBlockHeldByAVariableIsCalledByItsName`,
+  `callingABlockChecksItsArityAsInvokeDoes`, `onlyABlockCanBeCalledByItsName`), `HighlightsTest.aBlockCallIsColoredAsAJavaCall`.
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

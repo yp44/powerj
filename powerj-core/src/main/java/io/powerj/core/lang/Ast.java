@@ -174,6 +174,16 @@ public final class Ast {
         }
     }
 
+    /**
+     * {@code $f(arguments)}: the block held by a variable, called with these arguments (FR-80), as
+     * {@code $f.invoke(arguments)} would; only a {@link io.powerj.api.ScriptBlock} can be called so.
+     */
+    public record CallBlock(Expression target, List<Expression> arguments) implements Expression {
+        public CallBlock {
+            arguments = List.copyOf(arguments);
+        }
+    }
+
     /** Java binary operation (FR-33). */
     public record Binary(Operator operator, Expression left, Expression right) implements Expression { }
 

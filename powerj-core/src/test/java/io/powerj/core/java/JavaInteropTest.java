@@ -174,6 +174,64 @@ class JavaInteropTest {
     }
 
     @Test
+    void aBlockHeldByAVariableIsCalledByItsName() throws Exception {
+        run("$hello = { p -> \"Hello \" + p }");
+        assertThat(run("$hello(\"Peter\")")).isEqualTo("Hello Peter\n");
+        assertThat(value("$hello(\"Peter\").length()")).isEqualTo(11);
+        assertThat(value("$hello(\"a\") + $hello(\"b\")")).isEqualTo("Hello aHello b");
+        run("$add = { (a, b) -> a + b }");
+        assertThat(value("$add(1, 2)")).isEqualTo(3);
+        assertThat(value("$add($add(1, 2), 3)")).isEqualTo(6);
+        assertThat(value("Math.max($add(1, 2), 0)")).isEqualTo(3);
+        run("$three = { (a, b, c) -> a + b + c }");
+        assertThat(value("$three(1, 2, 3)")).isEqualTo(6);
+        run("$s = { () -> \"x\" }");
+        assertThat(value("$s()")).isEqualTo("x");
+        run("$b = { $_ }");
+        assertThat(value("$b(5)")).isEqualTo(5);
+        assertThat(value("$b()")).isNull();
+        run("$c = String::concat");
+        assertThat(value("$c(\"a\", \"b\")")).isEqualTo("ab");
+        run("$apply = { (f, x) -> f.invoke(x) }");
+        assertThat(value("$apply(s -> s.toUpperCase(), \"abc\")")).isEqualTo("ABC");
+        assertThat(value("$apply({ $_.length() }, \"abcd\")")).isEqualTo(4);
+        assertThat(run("items | filter { $hello($_.name).endsWith(\"item2\") } | count")).isEqualTo("1\n");
+    }
+
+    @Test
+    void callingABlockChecksItsArityAsInvokeDoes() throws Exception {
+        run("$add = { (a, b) -> a + b }");
+        run("$add(1)");
+        assertThat(errors).singleElement().asString().contains("declares 2 parameters, 1 received");
+        run("$b = { $_ }");
+        run("$b(1, 2)");
+        assertThat(errors).singleElement().asString().contains("this block receives 2 arguments");
+    }
+
+    @Test
+    void onlyABlockCanBeCalledByItsName() throws Exception {
+        run("$x = \"abc\"");
+        run("$x(1)");
+        assertThat(errors).singleElement().asString()
+                .isEqualTo("$x does not hold a block (String \"abc\"): it cannot be called with (…);"
+                        + " call a method of a Java object by its name, e.g. $x.apply(…)");
+        run("$n = null");
+        run("$n(1)");
+        assertThat(errors).singleElement().asString().startsWith("$n does not hold a block (null)");
+        run("$nothing(1)");
+        assertThat(errors).singleElement().asString().doesNotContain("block"); // the unknown variable, as for $nothing.x
+        run("$f = java.util.function.Function.identity()");
+        run("$f(1)");
+        assertThat(errors).singleElement().asString().startsWith("$f does not hold a block (");
+        assertThat(value("$f.apply(1)")).isEqualTo(1);
+        run("$m = \"\".getClass().getMethod(\"length\")");
+        run("$m(\"abc\")");
+        assertThat(errors).singleElement().asString().startsWith("$m does not hold a block (Method");
+        run("$x($undefinedSideEffect.toString())");
+        assertThat(errors).singleElement().asString().startsWith("$x does not hold a block"); // before the arguments
+    }
+
+    @Test
     void javaExceptionsAreShortErrorsKeptInErrors() throws Exception {
         run("Integer.parseInt(\"x\")");
         assertThat(errors).containsExactly("java.lang.NumberFormatException: For input string: \"x\"");

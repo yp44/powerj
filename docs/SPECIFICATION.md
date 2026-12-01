@@ -417,7 +417,7 @@ Sizes and durations in readable format (`14.2 KB`, `2 h 05 min`; the decimal sep
 **FR-32c — Compound words.** Pieces written **without a blank between them** form **one** argument, as in a Unix shell. A piece is plain text, a text in double quotes (with its escapes and interpolations) or a variable: `"my docs"/*`, `$dir/*.txt`, `--message="a b"`, `x"y"z`, `"a""b"`, `"$home"/docs`.
 - The argument is the **text** of its pieces one after the other. A word of **one** piece is as before: a lone variable keeps its value and its type (a cmdlet can receive a `FileEntry`), a lone text stays a `String`.
 - A variable is a piece at the start of the word, or right after a quoted text or another variable (`$a$b`, `"a"$b`). In the middle of plain text `$` is a plain character, as before (`grep foo$`, `echo a$b`). `$d.txt` and `"x".txt` are still the property `txt` of the value (FR-28): write `"$d.txt"`.
-- A blank, `;`, `|`, `>`, `&&`, `&` (background, FR-75), a group `( )`, a block `{ }` and a Java call end the word, as before. The name of a command is never glued, and a line that **starts** with a text is still an expression (`"hello" > file.txt`, `"a" + "b"`).
+- A blank, `;`, `|`, `>`, `&&`, `&` (background, FR-75), a group `( )`, a block `{ }`, a Java call and the call of a block `$f(…)` (FR-80) end the word, as before. The name of a command is never glued, and a line that **starts** with a text is still an expression (`"hello" > file.txt`, `"a" + "b"`).
 - Only the characters of the **plain-text** pieces are wildcards (FR-40): what a quoted text or a variable holds is literal. This holds for the file cmdlets as for the native programs: `rm "a?.txt"` removes the file of that name only (the shell hands a path option typed `Object` the word with its quoted wildcards marked, `GlobArgument`). `~` is the home folder (FR-62) at the start of the first piece if it is unquoted and followed by a slash (`~/"x"`).
 - The target of a redirection is such a word too: `"x" > "my docs"/out.txt`.
 - CA: in a folder `my docs` holding `a.txt` and `b.txt`: `^printf "[%s]" "my docs"/*` prints `[my docs/a.txt][my docs/b.txt]`; `^printf "[%s]" --message="a b"` prints `[--message=a b]`; `^echo x"y"z` prints `xyz`; `^echo "nowhere"/*` prints `nowhere/*` and never lists `/`.
@@ -447,7 +447,7 @@ Equivalents for common needs:
 
 Note: `!` at the beginning of a line remains history expansion (FR-11); inside an expression, it is negation. In a `{ }` block, `&&` and `||` are the logical operators; outside a block, they chain commands (FR-04c).
 
-**FR-33b — Blocks and lambdas: Java syntax first.** PowerJ favors Java syntax whenever it exists; borrowings from shells are reserved for what Java cannot express (variables `$x`, interpolation `"$x"`, `$?`, redirections, literals `10kb` / `7d`).
+**FR-33b — Blocks and lambdas: Java syntax first.** PowerJ favors Java syntax whenever it exists; borrowings from shells are reserved for what Java cannot express (variables `$x`, interpolation `"$x"`, `$?`, redirections, literals `10kb` / `7d`). One borrowing comes from Groovy and Kotlin rather than from shells: calling a block held by a variable as a function, `$f(a, b)` (FR-80). Java has no function type, so `$f.invoke(a, b)` would be its only form.
 
 | Form | Example | Meaning |
 |---|---|---|
@@ -478,6 +478,25 @@ Short rule: **`$_` for one-line filters typed at the keyboard, a named lambda as
 - **Strict booleans**: wherever a condition is expected (`where`, `filter`, `&&`, `||`, `!`, ternary), the value must be a `boolean`, like a Java `Predicate`. `where { f -> f.name }` is a non-terminating error (`the block must return a boolean, got String …`); write `where { f -> !f.name.isEmpty() }`. `null` is not a boolean.
 - Conversions keep the `[type] value` notation: the Java form `(type) value` would be ambiguous with `(command)`.
 - **Text blocks**: `"""…"""` as in Java (common indentation removed), with interpolation `$x` and `$( … )`.
+
+**FR-80 — Calling a block held by a variable.** `$name(arguments)` calls the block held by `$name`: it is `$name.invoke(arguments)` (FR-49), written as a function call.
+
+| Line | Result |
+|---|---|
+| `$hello = { p -> "Hello " + p }; $hello("Peter")` | `Hello Peter` |
+| `$add = { (a, b) -> a + b }; $add(1, 2)` | `3` |
+| `$now = { () -> "x" }; $now()` | `x` |
+| `$c = String::concat; $c("a", "b")` | `ab` |
+| `$apply = { (f, x) -> f.invoke(x) }; $apply(s -> s.toUpperCase(), "abc")` | `ABC` |
+| `$hello("Peter").length()` | `11` |
+| `ls \| map { f -> $hello(f.name) }` | `Hello <name>` for each file |
+
+- **Syntax.** The `(` is written **right after** the name of the variable, without a blank, as the `(` of a method (`$l.size()`). Its arguments are those of a Java call: expressions, blocks, lambdas without braces, method references; no comma after the last one.
+- **Everywhere an expression is read**: at the start of a line, in a block `{ }`, in parentheses, in the arguments of a Java call, and **as the argument of a command**: `cmd /c echo $hello("Peter")` passes **one** argument, the value of the call, as `$x.m(1)` or `Path.of("x")` do. The call ends the word (FR-32c). With a blank, `cmd /c echo $hello ("Peter")`, there are still two arguments: the block, then the value of the group.
+- **Only a block can be called so**: a lambda, a `$_` block or a method reference, i.e. a `ScriptBlock`. What the variable holds is known when the line runs, not when it is read, so the check is made then: `$x = "abc"; $x(1)` is the error `$x does not hold a block (String "abc"): it cannot be called with (…); call a method of a Java object by its name, e.g. $x.apply(…)`. An object that implements a functional interface (`Function`, `Supplier`) or has a method named `invoke` (`java.lang.reflect.Method`) is not called this way: its methods are called by their name. The variable is checked before the arguments are evaluated.
+- **The call is that of `invoke`**: the number of arguments is checked against the parameters of the lambda (`the lambda { (a, b) -> a + b } declares 2 parameters, 1 received`), a `$_` block takes no more than one argument, and the Java calls made by the block go through the same checks (FR-57, FR-58).
+- **Only a variable is called.** `$f(1)(2)` is a syntax error (`only a variable can be called with (…)`: write `$f(1).invoke(2)`); `$m["k"](1)`, `(expression)(1)` and a block `{ … }(1)` are not calls either (write `.invoke(…)`). `$o.name(1)` is still the Java method `name` of `$o`, even if a property of `$o` holds a block. A lambda parameter has no `$` and is not called so: `{ (g, x) -> g.invoke(x) }`.
+- **In a string, nothing changes**: `"$f(1)"` is the text of `$f` followed by `(1)`; write `"$($f(1))"`.
 
 **FR-34 — Redirections (outside blocks).** `> file` (overwrites), `>> file` (appends) for the output stream; `2> file`, `2>&1` for the error stream. Objects redirected to a file are written in their displayed form.
 
@@ -1972,6 +1991,7 @@ The backlog cmdlets (§12.3) are added **one per mini-iteration**, each with a s
 | 28 | Wildcards in the arguments of a native program, case rule of wildcards | FR-40 | `docs/acceptance/wildcards.md` |
 | 29 | The shell is case-sensitive: options, enum values, units, literals, settings, `ps`, `env` | FR-12, FR-18, FR-19, FR-20 | `docs/acceptance/case-sensitivity.md` |
 | 30 | Configurable prompt: `$prompt`, `$POWERJ_MODE_CURRENT`, `$ansi`, `POWERJ_PROMPT_TIMEOUT_MS` | FR-79 | `docs/acceptance/prompt.md` |
+| 31 | Calling a block held by a variable: `$f(a, b)` | FR-80 | `docs/acceptance/block-call.md` |
 
 Version 2 will introduce scripting (`if`, `foreach`, functions, `.pj` files).
 
@@ -2011,7 +2031,7 @@ sum               = product { ( "+" | "-" ) product } ;
 product           = unary { ( "*" | "/" | "%" ) unary } ;
 unary             = [ "-" | "!" ] [ cast ] postfix ;
 cast              = "[" qualified_name "]" ;
-postfix           = primary { "." ident [ arguments ] | "*." ident [ arguments ] | "::" ident | "[" expression "]" } ;   (* "*.": each element *)
+postfix           = primary [ arguments ] { "." ident [ arguments ] | "*." ident [ arguments ] | "::" ident | "[" expression "]" } ;   (* "*.": each element; primary arguments: only after a variable, the call of its block (FR-80) *)
 arguments         = "(" [ java_argument { "," java_argument } ] ")" ;   (* no space before "(" *)
 java_argument     = lambda | expression | block ;              (* lambda, block, method_reference → functional interface *)
 primary           = literal | variable | "(" pipeline ")" | list | method_reference

@@ -44,6 +44,33 @@ class ExpressionParserTest {
     }
 
     @Test
+    void aVariableFollowedByParenthesesCallsItsBlock() {
+        var f = new VariableExpression("f", List.of());
+        assertThat(ExpressionParser.parse("$f()")).isEqualTo(new Ast.CallBlock(f, List.of()));
+        assertThat(ExpressionParser.parse("$f(1, $_)")).isEqualTo(new Ast.CallBlock(f, List.of(new Literal(1), CURRENT)));
+        assertThat(ExpressionParser.parse("$f(x -> x * 2, 3)")).isEqualTo(new Ast.CallBlock(f, List.of(
+                new Ast.Lambda("x -> x * 2", List.of("x"), new Binary(Operator.MUL, new Ast.Name("x"), new Literal(2))),
+                new Literal(3))));
+        assertThat(ExpressionParser.parse("$f(1).length()")).isEqualTo(
+                new Invoke(new Ast.CallBlock(f, List.of(new Literal(1))), "length", List.of()));
+        assertThat(ExpressionParser.parse("$f(1) + 1")).isEqualTo(
+                new Binary(Operator.ADD, new Ast.CallBlock(f, List.of(new Literal(1))), new Literal(1)));
+        assertThat(ExpressionParser.parse("$_(2)")).isEqualTo(new Ast.CallBlock(CURRENT, List.of(new Literal(2))));
+        // A method stays a method, even if a property of the object holds a block.
+        assertThat(ExpressionParser.parse("$o.handler(1)")).isEqualTo(
+                new Invoke(new VariableExpression("o", List.of()), "handler", List.of(new Literal(1))));
+    }
+
+    @Test
+    void onlyAVariableIsCalledWithParentheses() {
+        assertThatThrownBy(() -> ExpressionParser.parse("$f(1)(2)")).hasMessageContaining("only a variable can be called");
+        assertThatThrownBy(() -> ExpressionParser.parse("$f (1)")).hasMessageContaining("unexpected \"(\"");
+        assertThatThrownBy(() -> ExpressionParser.parse("$f(1, 2,)")).hasMessageContaining("unexpected \")\"");
+        assertThatThrownBy(() -> ExpressionParser.parse("$f(1")).hasMessageContaining("missing \")\"");
+        assertThatThrownBy(() -> ExpressionParser.parse("$m[0](1)")).hasMessageContaining("unexpected \"(\"");
+    }
+
+    @Test
     void literals() {
         assertThat(ExpressionParser.parse("10kb")).isEqualTo(new Literal(10_240L));
         assertThat(ExpressionParser.parse("7d")).isEqualTo(new Literal(Duration.ofDays(7)));

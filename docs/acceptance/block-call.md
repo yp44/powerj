@@ -1,0 +1,37 @@
+# Acceptance test — Mini-iteration 31: calling a block held by a variable
+
+**Goal:** check that `$f(a, b)` calls the block held by `$f`, as `$f.invoke(a, b)` does (FR-80): at the start of a line, in a
+block, in the arguments of a Java call and as the argument of a command; that only a block can be called so; and that a string
+and a call written with a blank are unchanged.
+
+Messages are shown in the system language; set `language=en` in config.properties (or `POWERJ_LANG=en`) to get the English texts
+quoted here.
+
+## Getting the deliverables
+
+As in the previous steps: **Actions** tab, latest run of the **CI** workflow, artifact of your platform (installer or portable).
+
+## Scenario
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `$hello = { p -> "Hello " + p }`, then `$hello("Peter")` | `Hello Peter`. |
+| 2 | `$add = { (a, b) -> a + b }`, then `$add(1, 2)`, then `$add($add(1, 2), 3)` | `3`, then `6`. |
+| 3 | `$now = { () -> "x" }; $now()` | `x`. |
+| 4 | `$c = String::concat; $c("a", "b")` | `ab`. |
+| 5 | `$apply = { (f, x) -> f.invoke(x) }; $apply(s -> s.toUpperCase(), "abc")` | `ABC`: a lambda without braces is an argument, as in a Java call. |
+| 6 | `$hello("Peter").length()`, then `$r = $hello("Peter"); $r` | `11`, then `Hello Peter`. |
+| 7 | `ls \| map { f -> $hello(f.name) }` | `Hello <name>` for each file of the folder. |
+| 8 | Linux and macOS: `^printf "[%s]" $hello("Peter")`; Windows: `cmd /c echo $hi("Peter")` after `$hi = { p -> "Hi" + p }` | `[Hello Peter]`: **one** argument, the value of the call. On Windows: `HiPeter` (with `$hello`, `cmd` shows the quotes that Java puts around an argument holding a blank: `"Hello Peter"`). |
+| 9 | Linux and macOS: `^printf "[%s]" $hello ("Peter")`; Windows: `cmd /c echo $hi ("Peter")` | With a blank, two arguments, as before: `[<the block>][Peter]` (Windows: the text of the block, then `Peter`). |
+| 10 | `"$hello(1)"` | The text of the block followed by `(1)`: nothing changes in a string. `"$($hello(1))"` gives `Hello 1`. |
+| 11 | `$add(1)` | `the lambda { (a, b) -> a + b } declares 2 parameters, 1 received`. |
+| 12 | `$x = "abc"; $x(1)` | `$x does not hold a block (String "abc"): it cannot be called with (…); call a method of a Java object by its name, e.g. $x.apply(…)`. |
+| 13 | `$f = java.util.function.Function.identity(); $f(1)`, then `$f.apply(1)` | The same error for `$f`, then `1`. |
+| 14 | `$hello(1)(2)` | `only a variable can be called with (…) (position 10): write $f(…).invoke(…)`. |
+| 15 | Type `$apply(s -> s.length(), "abc")` without pressing Enter | The line is colored as a Java call: `$apply` as a variable, the string in yellow; nothing in red. |
+
+## Notes
+
+- The `(` is written right after the name: `$f (1)` is not a call.
+- A lambda parameter has no `$` and cannot be called so: write `{ (g, x) -> g.invoke(x) }`.

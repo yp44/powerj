@@ -217,6 +217,10 @@ public final class Evaluator {
                 yield ShellLists.of(results);
             }
             case Ast.Invoke(var target, var method, var arguments) -> invoke(eval(target), method, values(arguments));
+            case Ast.CallBlock(var target, var arguments) -> {
+                ScriptBlock block = callable(target, evaluate(target)); // before the arguments are evaluated
+                yield invoke(block, "invoke", values(arguments)); // as $f.invoke(…): same overloads, arity, errors
+            }
             case Ast.New(var type, var arguments) -> JavaInvoker.construct(session.java().require(type), values(arguments));
             case Ast.Cast(var type, var operand) -> cast(session.java().require(type), evaluate(operand));
             case Ast.Binary(var op, var left, var right) -> switch (op) {
@@ -287,6 +291,18 @@ public final class Evaluator {
                     : unknownName(prefix);
             case null, default -> JavaInvoker.invokeVirtual(policy, target, method, args);
         };
+    }
+
+    /**
+     * The value of {@code $f} in {@code $f(arguments)} (FR-80), which must be a block. Anything else is refused, even an
+     * object that has a method named {@code invoke} ({@code Method}): the methods of an object are called by their name.
+     */
+    private static ScriptBlock callable(Expression target, Object value) {
+        if (value instanceof ScriptBlock block) {
+            return block;
+        }
+        String name = target instanceof Ast.VariableExpression(var variable, _) ? variable : "?";
+        throw new PjException(Messages.get("block.notCallable", name, Values.describe(value)));
     }
 
     /** {@code Class::method}, {@code $object::method}, {@code FileEntry::name} (FR-33b). */

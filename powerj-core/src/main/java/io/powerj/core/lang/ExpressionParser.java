@@ -20,7 +20,7 @@ import io.powerj.core.lang.Ast.Operator;
  * <p>
  * Precedence, from lowest to highest: ternary, {@code ||}, {@code &&}, equality, comparison,
  * addition, multiplication, unary and {@code [type]} conversion, access ({@code .name}, {@code .method(…)},
- * {@code [i]}).
+ * {@code [i]}, and {@code $f(…)}: the call of the block held by a variable, FR-80).
  * <p>
  * In a command line, outside parentheses, an expression stops where the command syntax resumes:
  * {@code |}, {@code ;}, {@code &&}, {@code ||}, {@code >} (redirection), or a word that is not
@@ -326,6 +326,11 @@ public final class ExpressionParser {
                 expect("]");
                 depth--;
                 current = new Ast.At(current, index);
+            } else if (isSymbol(token, "(") && token.at() == pos && current instanceof Ast.VariableExpression) {
+                next(); // $f(…), attached: the block held by the variable, called (FR-80)
+                current = new Ast.CallBlock(current, callArguments());
+            } else if (isSymbol(token, "(") && token.at() == pos && current instanceof Ast.CallBlock) {
+                throw new SyntaxException(Messages.get("syntax.callOnCall", column(token.at())), token.at());
             } else {
                 return current;
             }

@@ -60,6 +60,15 @@ class HighlightsTest {
     }
 
     @Test
+    void aBlockCallIsColoredAsAJavaCall() {
+        String line = "$apply(s -> (s.length()), \"abc\")";
+        assertThat(colored(line, Kind.UNKNOWN)).isEmpty();
+        assertThat(colored(line, Kind.VARIABLE)).isEqualTo("$apply");
+        assertThat(colored(line, Kind.STRING)).isEqualTo("\"abc\"");
+        assertThat(colored("ls | map { f -> $hello((f.name)) }", Kind.UNKNOWN)).isEmpty();
+    }
+
+    @Test
     void parenthesizedLambdaParametersAreNotCommands() {
         assertThat(colored("(ls -r) | map {f -> (f.size) + \": \" + f.name}", Kind.UNKNOWN)).isEmpty();
         assertThat(colored("map { (a, b) -> (a) + (b.x) }", Kind.UNKNOWN)).isEmpty();

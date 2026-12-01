@@ -81,6 +81,25 @@ class LexerTest {
     }
 
     @Test
+    void aVariableFollowedByParenthesesIsOneCallAsAnArgument() {
+        var peter = s("Peter").expression();
+        var call = new Ast.CallBlock(v("f"), List.of(peter));
+        assertThat(Lexer.tokenize("cmd /c echo $f(\"Peter\")")).containsExactly(w("cmd"), w("/c"), w("echo"), e(call));
+        assertThat(Lexer.tokenize("cmd /c echo $f(\"Peter\").length() x")).containsExactly(w("cmd"), w("/c"),
+                w("echo"), e(new Ast.Invoke(call, "length", List.of())), w("x"));
+        assertThat(Lexer.tokenize("cat $f(\"Peter\")/x")).containsExactly(w("cat"), e(call), w("/x")); // ends the word
+        // With a blank, as before: the variable, then a group.
+        assertThat(Lexer.tokenize("cmd /c echo $f (\"Peter\")")).containsExactly(w("cmd"), w("/c"), w("echo"),
+                e(v("f")), e(peter));
+        assertThat(Lexer.tokenize("$f(\"Peter\")")).containsExactly(e(call));
+        assertThat(Lexer.tokenize("$f(\"Peter\") | count")).first().isEqualTo(e(call));
+        assertThatThrownBy(() -> Lexer.tokenize("cmd /c echo $f(1)(2)")).hasMessageContaining("only a variable can be called");
+        // In a string, nothing changes: $f, then the text.
+        assertThat(Lexer.tokenize("\"$f(1)\"")).containsExactly(e(new Ast.StringExpression(List.of(
+                new StringPart.Interpolation("f", List.of()), new StringPart.Text("(1)")))));
+    }
+
+    @Test
     void argumentExpressionsStopAtWhitespace() {
         assertThat(Lexer.tokenize("echo $a + 1")).containsExactly(w("echo"), e(v("a")), w("+"), w("1"));
     }
