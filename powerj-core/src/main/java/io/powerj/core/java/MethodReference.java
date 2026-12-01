@@ -25,6 +25,12 @@ public sealed interface MethodReference extends Applicable {
         return apply(new Object[] {current});
     }
 
+    /** {@code $f()}, {@code $f.invoke()}: no argument, not one {@code null} ({@code UUID::randomUUID}, {@code $list::size}). */
+    @Override
+    default Object invoke() {
+        return apply(new Object[0]);
+    }
+
     @Override
     default String source() {
         return toString();

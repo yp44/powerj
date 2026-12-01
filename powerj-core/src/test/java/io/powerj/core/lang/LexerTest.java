@@ -91,6 +91,11 @@ class LexerTest {
         // With a blank, as before: the variable, then a group.
         assertThat(Lexer.tokenize("cmd /c echo $f (\"Peter\")")).containsExactly(w("cmd"), w("/c"), w("echo"),
                 e(v("f")), e(peter));
+        assertThat(Lexer.tokenize("cmd /c echo ($f)(1)")).containsExactly(w("cmd"), w("/c"), w("echo"),
+                e(v("f")), e(new Ast.Literal(1))); // a group is not called: as before
+        // After a quoted text or a variable, the word goes on (FR-32c), as after a Java call.
+        assertThat(Lexer.tokenize("cat \"a\"$f(\"Peter\")/x")).containsExactly(w("cat"), new Token.Compound(List.of(
+                s("a"), e(call), w("/x"))));
         assertThat(Lexer.tokenize("$f(\"Peter\")")).containsExactly(e(call));
         assertThat(Lexer.tokenize("$f(\"Peter\") | count")).first().isEqualTo(e(call));
         assertThatThrownBy(() -> Lexer.tokenize("cmd /c echo $f(1)(2)")).hasMessageContaining("only a variable can be called");

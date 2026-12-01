@@ -1,6 +1,7 @@
 package io.powerj.core.java;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.PrintWriter;
@@ -197,6 +198,47 @@ class JavaInteropTest {
         assertThat(value("$apply(s -> s.toUpperCase(), \"abc\")")).isEqualTo("ABC");
         assertThat(value("$apply({ $_.length() }, \"abcd\")")).isEqualTo(4);
         assertThat(run("items | filter { $hello($_.name).endsWith(\"item2\") } | count")).isEqualTo("1\n");
+    }
+
+    @Test
+    void aBlockIsCalledWithTheArgumentsAsGiven() throws Exception {
+        run("$t = { (a, b, c) -> c }");
+        assertThat(value("$t(1, 2, [3, 4])")).isEqualTo(List.of(3, 4));
+        assertThat(value("$t(1, 2, [])")).isEqualTo(List.of());
+        assertThat(value("$t(1, 2, null)")).isNull();
+        run("$apply = { (g, x) -> $g(x) }"); // a lambda parameter is called with its $
+        assertThat(value("$apply({ $_ * 2 }, 3)")).isEqualTo(6);
+    }
+
+    @Test
+    void aMethodReferenceWithoutArgumentsReceivesNone() throws Exception {
+        run("$u = UUID::randomUUID");
+        assertThat(value("$u()")).isInstanceOf(java.util.UUID.class);
+        assertThat(value("$u.invoke()")).isInstanceOf(java.util.UUID.class);
+        run("$l = List.of(1, 2)");
+        run("$s = $l::size");
+        assertThat(value("$s()")).isEqualTo(2);
+    }
+
+    @Test
+    void aLambdaWithoutParametersIsCalledWithoutAnObject() throws Exception {
+        run("$now = { () -> \"x\" }");
+        assertThat(value("$now()")).isEqualTo("x");
+        assertThat(value("$now.invoke(null)")).isEqualTo("x");
+        var block = (io.powerj.api.ScriptBlock) session.variable("now");
+        assertThat(block.tryInvoke(null).value()).isEqualTo("x"); // as join calls a side without an object
+        run("$now(1)");
+        assertThat(errors).singleElement().asString().contains("declares 0 parameters, 1 received");
+    }
+
+    /** The error goes up as it is, so that the supervisor gives it the message of FR-56 ({@code SupervisorTest}). */
+    @Test
+    void aRecursionTooDeepIsAStackOverflowNotAJavaException() throws Exception {
+        run("$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }");
+        assertThat(value("$fact(20)")).isEqualTo(2_432_902_008_176_640_000L);
+        assertThatThrownBy(() -> run("$fact(100000)")).isInstanceOf(StackOverflowError.class);
+        run("$deep = { n -> n <= 1 ? 1L : n * $deep.invoke(n - 1) }");
+        assertThatThrownBy(() -> run("$deep(100000)")).isInstanceOf(StackOverflowError.class); // through reflection too
     }
 
     @Test

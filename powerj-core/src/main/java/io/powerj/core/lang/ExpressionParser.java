@@ -326,9 +326,6 @@ public final class ExpressionParser {
                 expect("]");
                 depth--;
                 current = new Ast.At(current, index);
-            } else if (isSymbol(token, "(") && token.at() == pos && current instanceof Ast.VariableExpression) {
-                next(); // $f(…), attached: the block held by the variable, called (FR-80)
-                current = new Ast.CallBlock(current, callArguments());
             } else if (isSymbol(token, "(") && token.at() == pos && current instanceof Ast.CallBlock) {
                 throw new SyntaxException(Messages.get("syntax.callOnCall", column(token.at())), token.at());
             } else {
@@ -396,7 +393,7 @@ public final class ExpressionParser {
         return switch (token) {
             case Value(var value, _, _) -> new Ast.Literal(value);
             case Text(var parts, _, _) -> new Ast.StringExpression(parts);
-            case Variable(var name, _, _) -> new Ast.VariableExpression(name, List.of());
+            case Variable(var name, _, var end) -> variableOrCall(name, end);
             case Ident(var name, _, _) when name.equals("true") -> new Ast.Literal(Boolean.TRUE);
             case Ident(var name, _, _) when name.equals("false") -> new Ast.Literal(Boolean.FALSE);
             case Ident(var name, _, _) when name.equals("null") -> new Ast.Literal(null);
@@ -408,6 +405,19 @@ public final class ExpressionParser {
             case Symbol(var text, _, _) when text.equals("{") -> block(token);
             case Symbol _ -> throw unexpected(token);
         };
+    }
+
+    /**
+     * {@code $f}, or {@code $f(…)} if a {@code (} is written right after the name (FR-80): only a variable as written is
+     * called, not {@code ($f)(…)}.
+     */
+    private Expression variableOrCall(String name, int end) {
+        var variable = new Ast.VariableExpression(name, List.of());
+        if (!atEnd() && isSymbol(peek(), "(") && peek().at() == end) {
+            next();
+            return new Ast.CallBlock(variable, callArguments());
+        }
+        return variable;
     }
 
     /** {@code new qualified.Name(arguments)}. */

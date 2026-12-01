@@ -31,15 +31,10 @@ public record CompiledBlock(String source, List<String> parameters, Expression b
     }
 
     /**
-     * No argument ({@code $f()}, {@code $f.invoke()}): a lambda {@code () -> …} receives none; a block that takes a
-     * parameter receives {@code null}, as the default {@link io.powerj.api.ScriptBlock#invoke()} gives it.
+     * Calls the block with the arguments received from Java (or the pipeline object). A lambda {@code () -> …} also takes a
+     * single {@code null}: that is how a block is called without an object ({@code invoke()}, {@code invoke(null)},
+     * {@code tryInvoke(null)} of {@code join}, {@code $f()}).
      */
-    @Override
-    public Object invoke() {
-        return parameters != null && parameters.isEmpty() ? apply(new Object[0]) : invoke(null);
-    }
-
-    /** Calls the block with the arguments received from Java (or the pipeline object). */
     @Override
     public Object apply(Object[] args) {
         if (parameters == null) {
@@ -47,6 +42,9 @@ public record CompiledBlock(String source, List<String> parameters, Expression b
                 throw new PjException(Messages.get("block.tooManyArguments", args.length));
             }
             return evaluate(args.length == 0 ? null : args[0], captured);
+        }
+        if (parameters.isEmpty() && args.length == 1 && args[0] == null) {
+            return evaluate(null, captured); // a block called without an object
         }
         if (parameters.size() != args.length) {
             String key = "block.arity." + (parameters.size() == 1 ? "one" : "other") + "."

@@ -137,10 +137,21 @@ public final class JavaInvoker {
         try {
             return constructor.newInstance(convertAll(constructor, args));
         } catch (InvocationTargetException e) {
-            throw javaException(e.getCause());
+            throw javaException(vmError(e.getCause()));
         } catch (ReflectiveOperationException e) {
             throw new PjException(PjError.of(Messages.get("java.constructFailed", type.getSimpleName(), e.getMessage()), e));
         }
+    }
+
+    /**
+     * {@code cause}, unless it is a {@link VirtualMachineError} ({@link StackOverflowError}, {@link OutOfMemoryError}), which
+     * is thrown as it is: it is not an exception of the Java code called, and the supervisor gives it the messages of FR-56.
+     */
+    private static Throwable vmError(Throwable cause) {
+        if (cause instanceof VirtualMachineError error) {
+            throw error;
+        }
+        return cause;
     }
 
     /** Exception thrown by Java code: short blocking error (FR-53). */
@@ -165,7 +176,7 @@ public final class JavaInvoker {
         try {
             return method.invoke(target, args);
         } catch (InvocationTargetException e) {
-            throw javaException(e.getCause());
+            throw javaException(vmError(e.getCause()));
         } catch (IllegalAccessException e) {
             throw new PjException(PjError.of(Messages.get("java.inaccessible", method.getName(), e.getMessage()), e));
         }

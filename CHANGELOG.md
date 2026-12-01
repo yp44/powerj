@@ -1665,21 +1665,32 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - **`$f(a, b)` calls the block held by `$f`**, as `$f.invoke(a, b)` does (FR-80): `$hello = { p -> "Hello " + p };
   $hello("Peter")` gives `Hello Peter`, `$add = { (a, b) -> a + b }; $add(1, 2)` gives `3`. Lambdas, `$_` blocks and method
   references (`$c = String::concat; $c("a", "b")`) can be called; the arguments are those of a Java call (a lambda without
-  braces too), the arity is checked as for `invoke`. The `(` comes right after the name of the variable, without a blank.
+  braces too), the arity is checked as for `invoke`. The `(` comes right after the name of the variable, without a blank. The
+  block is called directly, not through the reflective choice of `invoke`: a list, an array or `null` given as the third
+  argument is that argument (`$t(1, 2, [3, 4])`), where `$t.invoke(1, 2, [3, 4])` spreads it. A lambda parameter is called with
+  its `$`: `{ (g, x) -> $g(x) }`.
 - **Only a block is called so**, which the line checks when it runs: `$x = "abc"; $x(1)` is the error `$x does not hold a
   block (String "abc"): it cannot be called with (…)…` (English and French, `block.notCallable`). A `Function`, a `Method` or any
-  object with an `invoke` method keeps its methods called by their name. Only a variable is called: `$f(1)(2)` is a syntax error
-  (`syntax.callOnCall`); `$o.name(1)` is still a Java method; a string is unchanged (`"$f(1)"`).
+  object with an `invoke` method keeps its methods called by their name. Only a variable as written is called: `$f(1)(2)` is a
+  syntax error (`syntax.callOnCall`), `($f)(1)` is not a call; `$o.name(1)` is still a Java method; a string is unchanged
+  (`"$f(1)"`).
 - **Breaking: a variable glued to parentheses in the argument of a command is now a call.** `cmd /c echo $f(1)` passed two
   arguments, the value of `$f` and `1`; it passes one, the value of the call (an error if `$f` does not hold a block). With a
   blank, `cmd /c echo $f (1)`, nothing changes. Before, `$f(1)` was a syntax error everywhere else.
-- **Fixed: a lambda without parameters can be called without arguments.** `{ () -> "x" }.invoke()` (and so `$f()`) was refused
-  with `declares 0 parameters, 1 received`: the default `ScriptBlock.invoke()` passes `null`. A `() -> …` lambda now receives no
-  argument; a block that takes one still receives `null`.
+- **Fixed: a block without parameters can be called without arguments.** `{ () -> "x" }.invoke()` (and so `$f()`) was refused
+  with `declares 0 parameters, 1 received`: the default `ScriptBlock.invoke()` passes `null`. A `() -> …` lambda now also takes a
+  single `null`, which is how a block is called without an object: `invoke()`, `invoke(null)` and `tryInvoke(null)` agree again,
+  and a side of `join` written `{ () -> … }` works. A method reference called without arguments receives none
+  (`$u = UUID::randomUUID; $u()`, `$s = $list::size; $s()`), not one `null`.
+- **Fixed: a recursion too deep says so** (FR-56). A `StackOverflowError` or an `OutOfMemoryError` thrown inside a Java call made
+  by reflection (`$f.invoke(…)`, any method) became the Java exception `java.lang.StackOverflowError`; it now goes up as it is,
+  and `$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }; $fact(100000)` gives `recursion too deep`.
 - `Ast.CallBlock` (`powerj-core`); the specification has FR-80, its grammar, FR-32c and FR-33b say it; acceptance sheet
   [block-call.md](docs/acceptance/block-call.md).
 - Tests: `ExpressionParserTest` (`aVariableFollowedByParenthesesCallsItsBlock`, `onlyAVariableIsCalledWithParentheses`),
   `LexerTest.aVariableFollowedByParenthesesIsOneCallAsAnArgument`, `JavaInteropTest` (`aBlockHeldByAVariableIsCalledByItsName`,
+  `aBlockIsCalledWithTheArgumentsAsGiven`, `aMethodReferenceWithoutArgumentsReceivesNone`,
+  `aLambdaWithoutParametersIsCalledWithoutAnObject`, `aRecursionTooDeepIsAStackOverflowNotAJavaException`,
   `callingABlockChecksItsArityAsInvokeDoes`, `onlyABlockCanBeCalledByItsName`), `HighlightsTest.aBlockCallIsColoredAsAJavaCall`.
 
 ## [0.1.0] — never released (baseline)

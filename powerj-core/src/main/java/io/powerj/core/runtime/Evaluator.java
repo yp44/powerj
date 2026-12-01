@@ -17,6 +17,7 @@ import io.powerj.core.error.PjException;
 import io.powerj.core.format.ValueUnroller;
 import io.powerj.core.format.Values;
 import io.powerj.core.i18n.Messages;
+import io.powerj.core.java.Applicable;
 import io.powerj.core.java.CallPolicy;
 import io.powerj.core.java.ClassRef;
 import io.powerj.core.java.PackageRef;
@@ -219,7 +220,7 @@ public final class Evaluator {
             case Ast.Invoke(var target, var method, var arguments) -> invoke(eval(target), method, values(arguments));
             case Ast.CallBlock(var target, var arguments) -> {
                 ScriptBlock block = callable(target, evaluate(target)); // before the arguments are evaluated
-                yield invoke(block, "invoke", values(arguments)); // as $f.invoke(…): same overloads, arity, errors
+                yield call(block, values(arguments));
             }
             case Ast.New(var type, var arguments) -> JavaInvoker.construct(session.java().require(type), values(arguments));
             case Ast.Cast(var type, var operand) -> cast(session.java().require(type), evaluate(operand));
@@ -303,6 +304,25 @@ public final class Evaluator {
         }
         String name = target instanceof Ast.VariableExpression(var variable, _) ? variable : "?";
         throw new PjException(Messages.get("block.notCallable", name, Values.describe(value)));
+    }
+
+    /**
+     * {@code $f(arguments)} (FR-80): the block called directly, with as many arguments as given. The reflective choice of
+     * {@code invoke} would take a list, an array or {@code null} given as the third argument for the array {@code more} of
+     * {@code invoke(first, second, more...)}, and would wrap a {@link StackOverflowError} (FR-56) in a Java exception.
+     */
+    private Object call(ScriptBlock block, List<Object> args) {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new CancellationException();
+        }
+        PreviewGuard.deny(Messages.get("preview.off.java", "ScriptBlock.invoke")); // the preview stops, as for $f.invoke(…)
+        if (args.isEmpty()) {
+            return block.invoke();
+        }
+        if (block instanceof Applicable applicable) {
+            return applicable.apply(args.toArray()); // lambdas, method references: as many arguments as given
+        }
+        return invoke(block, "invoke", args); // a block of a module: its own overloads
     }
 
     /** {@code Class::method}, {@code $object::method}, {@code FileEntry::name} (FR-33b). */

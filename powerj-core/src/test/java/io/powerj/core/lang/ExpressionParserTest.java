@@ -68,6 +68,9 @@ class ExpressionParserTest {
         assertThatThrownBy(() -> ExpressionParser.parse("$f(1, 2,)")).hasMessageContaining("unexpected \")\"");
         assertThatThrownBy(() -> ExpressionParser.parse("$f(1")).hasMessageContaining("missing \")\"");
         assertThatThrownBy(() -> ExpressionParser.parse("$m[0](1)")).hasMessageContaining("unexpected \"(\"");
+        assertThatThrownBy(() -> ExpressionParser.parse("($f)(1)")).hasMessageContaining("unexpected \"(\"");
+        assertThatThrownBy(() -> ExpressionParser.function("(g, x) -> g(x)", _ -> false))
+                .hasMessageContaining("unexpected \"(\""); // a lambda parameter is called with its $: $g(x)
     }
 
     @Test
