@@ -1673,6 +1673,9 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - **Breaking: a variable glued to parentheses in the argument of a command is now a call.** `cmd /c echo $f(1)` passed two
   arguments, the value of `$f` and `1`; it passes one, the value of the call (an error if `$f` does not hold a block). With a
   blank, `cmd /c echo $f (1)`, nothing changes. Before, `$f(1)` was a syntax error everywhere else.
+- **Fixed: a lambda without parameters can be called without arguments.** `{ () -> "x" }.invoke()` (and so `$f()`) was refused
+  with `declares 0 parameters, 1 received`: the default `ScriptBlock.invoke()` passes `null`. A `() -> …` lambda now receives no
+  argument; a block that takes one still receives `null`.
 - `Ast.CallBlock` (`powerj-core`); the specification has FR-80, its grammar, FR-32c and FR-33b say it; acceptance sheet
   [block-call.md](docs/acceptance/block-call.md).
 - Tests: `ExpressionParserTest` (`aVariableFollowedByParenthesesCallsItsBlock`, `onlyAVariableIsCalledWithParentheses`),

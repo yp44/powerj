@@ -30,6 +30,15 @@ public record CompiledBlock(String source, List<String> parameters, Expression b
         return apply(new Object[] {current});
     }
 
+    /**
+     * No argument ({@code $f()}, {@code $f.invoke()}): a lambda {@code () -> …} receives none; a block that takes a
+     * parameter receives {@code null}, as the default {@link io.powerj.api.ScriptBlock#invoke()} gives it.
+     */
+    @Override
+    public Object invoke() {
+        return parameters != null && parameters.isEmpty() ? apply(new Object[0]) : invoke(null);
+    }
+
     /** Calls the block with the arguments received from Java (or the pipeline object). */
     @Override
     public Object apply(Object[] args) {

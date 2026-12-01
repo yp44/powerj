@@ -162,6 +162,7 @@ class JavaInteropTest {
         assertThat(value("{ x -> x }.invoke(\"v\")")).isEqualTo("v");
         assertThat(value("{ $_ }.invoke(\"w\")")).isEqualTo("w");
         assertThat(value("{ x -> x }.invoke()")).isNull();
+        assertThat(value("{ () -> \"x\" }.invoke()")).isEqualTo("x");
         assertThat(value("{ x -> x }.invoke(null)")).isNull();
         assertThat(value("{ (a, b) -> b }.invoke(null, 5)")).isEqualTo(5);
         run("$c = String::concat");
