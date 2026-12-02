@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import io.powerj.core.lang.ExpressionParser;
 import io.powerj.core.lang.Lexer;
@@ -109,7 +111,7 @@ public final class Highlights {
             }
             int end = wordEnd(line, i);
             if (!command) {
-                i++; // character by character: a comma may precede a lambda
+                i = local(line, i, nesting.size(), parameters); // character by character: a comma may precede a lambda
                 continue;
             }
             String word = line.substring(i, end);
@@ -139,7 +141,26 @@ public final class Highlights {
         }).orElse(at);
     }
 
-    /** {@code f.size} in {@code f -> (f.size)}: an expression on a parameter, not a command. */
+    /** {@code var s =} in a block (FR-81): {@code s} is then an expression, as a parameter is. */
+    private static final Pattern LOCAL = Pattern.compile("var\\s+([\\p{L}_][\\p{L}\\p{N}_]*)\\s*=(?!=)");
+
+    /**
+     * Records the local variable declared at {@code at}, if one is ({@code (s.name)} after {@code var s = …;} is an expression,
+     * not a command); returns where to resume.
+     */
+    private static int local(String line, int at, int depth, List<Map.Entry<Integer, List<String>>> parameters) {
+        if (at > 0 && Character.isJavaIdentifierPart(line.charAt(at - 1))) {
+            return at + 1;
+        }
+        Matcher local = LOCAL.matcher(line).region(at, line.length());
+        if (!local.lookingAt()) {
+            return at + 1;
+        }
+        parameters.add(Map.entry(depth, List.of(local.group(1))));
+        return local.end();
+    }
+
+    /** {@code f.size} in {@code f -> (f.size)}: an expression on a parameter or a local variable, not a command. */
     private static boolean isParameter(String word, List<Map.Entry<Integer, List<String>>> parameters) {
         int dot = word.indexOf('.');
         String name = dot < 0 ? word : word.substring(0, dot);

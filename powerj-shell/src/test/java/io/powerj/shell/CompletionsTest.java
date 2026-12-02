@@ -105,6 +105,18 @@ class CompletionsTest {
         assertThat(values("env | where { $_.")).contains("name", "value");
     }
 
+    /** FR-81: a local variable is proposed by its name, and its members by the type of its value. */
+    @Test
+    void localVariablesAndTheirMembers() {
+        assertThat(values("ls | map { f -> var label = f.name.toUpperCase(); label.toL")).contains("toLowerCase()");
+        assertThat(values("ls | map { f -> var label = f.name; $label.sta")).contains("startsWith(");
+        assertThat(values("ls | map { f -> var label = f.name; la")).contains("label");
+        assertThat(values("ls | map { f -> var label = f.name; re")).contains("return");
+        assertThat(values("ls | map { f -> va")).contains("var");
+        assertThat(complete("ls | map { f -> var label = f.name; la").candidates())
+                .anySatisfy(c -> assertThat(c.description()).isEqualTo("local variable"));
+    }
+
     @Test
     void variablesAndTheirMembers() throws Exception {
         interpreter.execute("$f = ls");

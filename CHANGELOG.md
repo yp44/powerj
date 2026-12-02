@@ -1707,6 +1707,34 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `aBlockIsCalledWithoutAnObjectByInvokeWithoutArguments`, `noArgumentWrittenIsNoArgumentGiven`, `aRecursionTooDeepSaysSo`,
   `callingABlockChecksItsArityAsInvokeDoes`, `onlyABlockCanBeCalledByItsName`), `HighlightsTest.aBlockCallIsColoredAsAJavaCall`.
 
+### Added (local variables in a block: `{ p -> var s = …; s.toUpperCase() }`, [#261](https://github.com/yp44/powerj/issues/261))
+- **The body of a block or a lambda may hold local variables and expressions run for their effect before its value**
+  (FR-81): `$aa = { p -> var s = "Hello " + p + "!"; s.toUpperCase() }; $aa("bob")` gives `HELLO BOB!`, where the first
+  `var` was the error `unexpected "s" (position 6)`. Items are separated by `;` (a newline is a blank, so the block may be
+  written on several lines), the value of the block is its last expression, which `return` may precede; a final `;` is
+  allowed. It works in a lambda, in a `$_` block (`ls | map { var n = $_.name; n.length() }`) and in a block that a cmdlet
+  compiles from a text.
+- **A local is read as a lambda parameter is**: as `s` and as `$s` (`"<$s>"`, `$g(x)` for a block it holds, FR-80), in the
+  blocks and lambdas made after it too, which keep it after the call has ended; it hides a shell variable or a Java class of
+  the same name in the body. Each call of the block has its own locals (recursion, objects of a pipeline). A local cannot be
+  reassigned, nor declared twice or with the name of a parameter, as in Java; `var $x`, `var true`, `var _` are refused.
+- **What a block does not have is refused with a message that says what to write**: `if`, `for`, `while`, `do` (*… is not
+  supported in a block: write a condition as cond ? a : b, a loop with a stream*), a typed local (`String s = …`: *declared
+  with var, without a type*), a reassignment (*cannot reassign s*), a body that ends with a declaration, code after
+  `return` (English and French). Control structures are not part of this change.
+- **Breaking: `s -> { … }` in a Java call or in `$f(…)` is a statement lambda, as in Java.** Its body is that of a block
+  and its value is that of the body: `$l.stream().map(s -> { s.length() }).toList()` gives the lengths, where it gave one block
+  `{ s.length() }` per element, and `$l.forEach(s -> { System.out.println(s) })`, which printed nothing, prints. A lambda
+  that has to return a block writes `s -> ({ … })`.
+- **Completion and highlighting** know the locals: `s.` and `$s.` propose the members of the type of the value of `s`, a
+  local is proposed by its name (described as *local variable*), `var` and `return` are proposed in a block; `(s.name)` after
+  `var s = …;` is not colored as an unknown command.
+- `Ast.BlockBody`, `Ast.LocalVariable`, `Ast.Effect` (`powerj-core`); the specification has FR-81, a row in the table of
+  FR-33b and its grammar; acceptance sheet [local-variables.md](docs/acceptance/local-variables.md); README examples.
+- Tests: `BlockBodyTest` (12), `LocalVariablesTest` (9), `TypeInferenceTest` (`aLocalVariableTakesTheTypeOfItsValue`,
+  `onlyTheLocalsDeclaredBeforeTheCursorAtTheTopLevelOfABlockCount`), `HighlightsTest.parenthesizedLocalVariablesAreNotCommands`,
+  `CompletionsTest.localVariablesAndTheirMembers` (`powerj-shell`).
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

@@ -5,6 +5,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.RecordComponent;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -24,6 +25,7 @@ import io.powerj.core.java.Members;
 import io.powerj.core.java.PropertyAccess;
 import io.powerj.core.lang.Ast;
 import io.powerj.core.lang.ExpressionParser;
+import io.powerj.core.lang.Scanning;
 import io.powerj.core.runtime.CommandCatalog;
 import io.powerj.core.runtime.Resolved;
 import io.powerj.core.runtime.ShellLists;
@@ -43,7 +45,15 @@ final class TypeInference {
         this.catalog = catalog;
     }
 
-    /** Types known at the cursor: the objects that the previous stage sends and the parameters of the lambdas. */
+    /** {@code var name = value} at the start of an item of a body (FR-81). */
+    private static final Pattern LOCAL = Pattern.compile("\\s*var\\s+([\\p{L}_][\\p{L}\\p{N}_]*)\\s*=(?!=)(.*)", Pattern.DOTALL);
+
+    /**
+     * Types known at the cursor: the objects that the previous stage sends, the parameters of the lambdas and the local
+     * variables declared before the cursor.
+     *
+     * @param line the text of the line up to the cursor
+     */
     Scope scope(String line, Frame frame) {
         Map<String, Class<?>> parameters = new LinkedHashMap<>();
         Class<?> current = null;
@@ -64,7 +74,69 @@ final class TypeInference {
                 parameters.putIfAbsent(param.group(1), type == null ? Object.class : type);
             }
         }
-        return new Scope(current, sample, parameters);
+        return new Scope(current, sample, parameters, locals(line, frame, new Scope(current, sample, parameters)));
+    }
+
+    /**
+     * The local variables of the blocks around the cursor (FR-81), outermost first, since the value of a local may use
+     * those declared before it. A block holds those of its text that are declared before the cursor, or before the
+     * group or block nested in it where the cursor is.
+     */
+    private Map<String, TypeInfo> locals(String line, Frame frame, Scope outer) {
+        List<Map.Entry<Frame, Integer>> blocks = new ArrayList<>(); // block → end of its text before the cursor
+        int end = line.length();
+        for (Frame f = frame; f != null; f = f.parent) {
+            if (f.kind == Frame.Kind.BLOCK) {
+                blocks.addFirst(Map.entry(f, end));
+            }
+            end = f.start - 1; // the bracket that opens f
+        }
+        Map<String, TypeInfo> locals = new LinkedHashMap<>();
+        for (var block : blocks) {
+            int start = ExpressionParser.lambdaHeader(line, block.getKey().start).map(Map.Entry::getValue)
+                    .orElse(block.getKey().start);
+            if (start >= block.getValue()) {
+                continue;
+            }
+            for (var local : declarations(line.substring(start, block.getValue()))) {
+                var known = new Scope(outer.current(), outer.sample(), outer.parameters(), locals);
+                locals.put(local.getKey(), typeOf(local.getValue(), known));
+            }
+        }
+        return locals;
+    }
+
+    /**
+     * The items {@code var name = value;} of the top level of {@code body} that a {@code ;} ends, in order: name → text
+     * of the value. What is in a string, a group, a block or an index does not count; an unclosed one ends the search.
+     */
+    static List<Map.Entry<String, String>> declarations(String body) {
+        List<Map.Entry<String, String>> found = new ArrayList<>();
+        int itemStart = 0;
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (c == '"' || c == '\'') {
+                int end = Scanning.quotedEnd(body, i);
+                if (end >= 0) {
+                    i = end - 1;
+                } else if (c == '"') {
+                    break; // an unclosed string runs to the end
+                }
+            } else if (c == '(' || c == '{' || c == '[') {
+                int close = Scanning.matching(body, i);
+                if (close < 0) {
+                    break;
+                }
+                i = close;
+            } else if (c == ';') {
+                Matcher local = LOCAL.matcher(body.substring(itemStart, i));
+                if (local.matches()) {
+                    found.add(Map.entry(local.group(1), local.group(2)));
+                }
+                itemStart = i + 1;
+            }
+        }
+        return found;
     }
 
     /**
@@ -150,12 +222,8 @@ final class TypeInference {
         return switch (expression) {
             case Ast.VariableExpression(var name, var accessors) when accessors.isEmpty() -> variableType(name, scope);
             case Ast.Name(var name) -> {
-                if (scope.parameters().containsKey(name)) {
-                    Class<?> type = scope.parameters().get(name);
-                    yield type == Row.class && scope.sample() != null
-                            ? new TypeInfo.Instance(type, scope.sample()) : TypeInfo.instance(type);
-                }
-                yield catalog.session().java().simpleClass(name).<TypeInfo>map(TypeInfo.Static::new)
+                TypeInfo local = localType(name, scope);
+                yield local != null ? local : catalog.session().java().simpleClass(name).<TypeInfo>map(TypeInfo.Static::new)
                         .orElse(new TypeInfo.Package(name));
             }
             case Ast.Get(var target, var name) -> member(typeOf(target, scope), name);
@@ -178,7 +246,27 @@ final class TypeInference {
         };
     }
 
+    /**
+     * Type of a local variable or a lambda parameter, read as {@code s} or {@code $s} (FR-81); {@code null} if
+     * {@code name} is neither.
+     */
+    private static TypeInfo localType(String name, Scope scope) {
+        if (scope.locals().containsKey(name)) {
+            return scope.locals().get(name);
+        }
+        if (scope.parameters().containsKey(name)) {
+            Class<?> type = scope.parameters().get(name);
+            return type == Row.class && scope.sample() != null
+                    ? new TypeInfo.Instance(type, scope.sample()) : TypeInfo.instance(type);
+        }
+        return null;
+    }
+
     private TypeInfo variableType(String name, Scope scope) {
+        TypeInfo local = localType(name, scope);
+        if (local != null) {
+            return local; // $s reads the local s, as the evaluator does
+        }
         if (name.equals("_")) {
             if (scope.sample() != null) {
                 return new TypeInfo.Instance(Row.class, scope.sample());

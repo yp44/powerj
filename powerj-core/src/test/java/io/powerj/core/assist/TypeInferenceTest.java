@@ -243,6 +243,40 @@ class TypeInferenceTest {
         assertThat(types.typeOf("x", scope)).isEqualTo(TypeInfo.instance(Item.class));
     }
 
+    /** FR-81: a local is typed by its value, outer blocks first; read as x or $x, as a parameter is. */
+    @Test
+    void aLocalVariableTakesTheTypeOfItsValue() {
+        var scope = scopeAt("items | map { x -> var n = x.name; var u = n.toUpperCase(); u.");
+
+        assertThat(scope.locals()).containsOnlyKeys("n", "u");
+        assertThat(types.typeOf("n", scope)).isEqualTo(TypeInfo.instance(String.class));
+        assertThat(types.typeOf("u", scope)).isEqualTo(TypeInfo.instance(String.class));
+        assertThat(types.typeOf("$u", scope)).isEqualTo(TypeInfo.instance(String.class));
+        assertThat(types.typeOf("$x", scope)).isEqualTo(TypeInfo.instance(Item.class));
+        // An outer block's locals are known in a nested one, and typed before the inner ones that use them.
+        var nested = scopeAt("items | map { x -> var n = x.name; List.of(1).stream().map(i -> { var c = n.charAt(i); c.");
+        assertThat(nested.locals().keySet()).containsExactly("n", "c");
+        assertThat(types.typeOf("c", nested)).isEqualTo(TypeInfo.instance(char.class));
+    }
+
+    @Test
+    void onlyTheLocalsDeclaredBeforeTheCursorAtTheTopLevelOfABlockCount() {
+        assertThat(scopeAt("items | map { x -> var n = x.name").locals()).isEmpty(); // not ended by ";"
+        assertThat(scopeAt("items | map { x -> (var n = 1; 2); \"var s = 1;\"; n.").locals()).isEmpty();
+        assertThat(scopeAt("items | map { x -> var n = 1; } | map { y -> y.").locals()).isEmpty(); // another block
+        assertThat(scopeAt("items | map { var n = 1; n.").locals()).containsOnlyKeys("n"); // a $_ block
+        assertThat(types.typeOf("q", scopeAt("items | map { x -> var q = \"a;b\".split(\";\"); q.")))
+                .isEqualTo(TypeInfo.instance(String[].class));
+        assertThat(types.typeOf("w", scopeAt("items | map { x -> var w = $nothing; w.")))
+                .isInstanceOf(TypeInfo.Unknown.class);
+        assertThat(TypeInference.declarations("var a = 1; var b = \"x"))
+                .containsExactly(java.util.Map.entry("a", " 1")); // an unclosed string ends the search
+        assertThat(TypeInference.declarations("var a = (1; var b = 2;")).isEmpty(); // an unclosed group too
+        assertThat(TypeInference.declarations("var a = 'x'; it's; var b = 2;"))
+                .containsExactly(java.util.Map.entry("a", " 'x'"), java.util.Map.entry("b", " 2"));
+        assertThat(TypeInference.declarations("var a == 1; var b = 2;")).containsExactly(java.util.Map.entry("b", " 2"));
+    }
+
     @Test
     void aProgramSendsText() {
         assertThat(scopeAt("^tool | map { $_.").current()).isEqualTo(String.class); // forced
