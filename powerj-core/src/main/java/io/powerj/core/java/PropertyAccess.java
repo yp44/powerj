@@ -168,7 +168,7 @@ public final class PropertyAccess {
                 return new Lookup(true, field.get().get(target));
             }
         } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
+            Throwable cause = JavaInvoker.vmError(e.getCause()); // OutOfMemoryError, StackOverflowError of a getter: FR-56
             if (cause instanceof CancellationException cancelled) {
                 throw cancelled; // a getter that was interrupted: the command is being stopped, not unreadable
             }

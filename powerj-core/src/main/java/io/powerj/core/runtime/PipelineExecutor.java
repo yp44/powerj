@@ -236,6 +236,10 @@ final class PipelineExecutor {
                 blockingErrors.set(true);
                 errorSink.accept(reporter.describe(e.error()));
                 closeQuietly(output);
+            } catch (StackOverflowError | OutOfMemoryError e) {
+                blockingErrors.set(true);
+                errorSink.accept(Supervisor.messageOf(e)); // FR-56, as for the last stage: not an internal error
+                closeQuietly(output);
             } catch (Throwable t) {
                 blockingErrors.set(true);
                 Logger.getLogger(PipelineExecutor.class.getName()).log(Level.SEVERE, "Internal error in a pipeline stage",

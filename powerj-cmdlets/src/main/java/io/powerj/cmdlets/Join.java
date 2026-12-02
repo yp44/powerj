@@ -189,7 +189,7 @@ public final class Join implements Cmdlet<Join.Params, Object, Row> {
 
     /** Objects given by a side, a collection, an array or a stream being unrolled as by the pipeline (FR-30b). */
     private static List<Object> objects(ScriptBlock side, String option) {
-        var attempt = side.tryInvoke(null);
+        var attempt = side.tryInvoke(); // without an object: { () -> … }, $list::stream, { (ls a) }
         if (attempt.failed()) {
             throw new UsageException(Messages.get("join.side.failed", option, attempt.error().getMessage()),
                     attempt.error());

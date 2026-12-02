@@ -80,9 +80,9 @@ class DynamicMessageKeysTest {
 
     @Test
     void theArityOfALambda() throws IOException {
-        // CompiledBlock.apply: "block.arity." + one|other (declared) + "." + one|other (received)
+        // CompiledBlock.apply: "block.arity." + none|one|other (declared) + "." + one|other (received)
         Set<String> keys = new TreeSet<>();
-        for (String declared : List.of("one", "other")) {
+        for (String declared : List.of("none", "one", "other")) {
             for (String received : List.of("one", "other")) {
                 keys.add("block.arity." + declared + "." + received);
             }
@@ -92,7 +92,7 @@ class DynamicMessageKeysTest {
 
     @Test
     void aMissingKeyIsSeen() throws IOException {
-        assertThat(missing(I18N, Set.of("block.arity.none.one"))).containsExactly("en: block.arity.none.one",
-                "fr: block.arity.none.one");
+        assertThat(missing(I18N, Set.of("block.arity.nothing.one"))).containsExactly("en: block.arity.nothing.one",
+                "fr: block.arity.nothing.one");
     }
 }

@@ -31,10 +31,16 @@ public record CompiledBlock(String source, List<String> parameters, Expression b
     }
 
     /**
-     * Calls the block with the arguments received from Java (or the pipeline object). A lambda {@code () -> …} also takes a
-     * single {@code null}: that is how a block is called without an object ({@code invoke()}, {@code invoke(null)},
-     * {@code tryInvoke(null)} of {@code join}, {@code $f()}).
+     * Without an object ({@code invoke()}, {@code tryInvoke()} of {@code join}): a lambda {@code () -> …} receives no
+     * argument, a block that takes one receives {@code null}. {@link #apply} itself is strict: {@code $f()} gives no
+     * argument, {@code invoke(null)} one.
      */
+    @Override
+    public Object invoke() {
+        return apply(parameters != null && parameters.isEmpty() ? new Object[0] : new Object[] {null});
+    }
+
+    /** Calls the block with the arguments received from Java (or the pipeline object): as many as it declares. */
     @Override
     public Object apply(Object[] args) {
         if (parameters == null) {
@@ -43,12 +49,10 @@ public record CompiledBlock(String source, List<String> parameters, Expression b
             }
             return evaluate(args.length == 0 ? null : args[0], captured);
         }
-        if (parameters.isEmpty() && args.length == 1 && args[0] == null) {
-            return evaluate(null, captured); // a block called without an object
-        }
         if (parameters.size() != args.length) {
-            String key = "block.arity." + (parameters.size() == 1 ? "one" : "other") + "."
-                    + (args.length == 1 ? "one" : "other");
+            // 0 and 1 take the singular in French ("0 reçu"); the English is the same for both forms
+            String key = "block.arity." + (parameters.isEmpty() ? "none" : parameters.size() == 1 ? "one" : "other") + "."
+                    + (args.length <= 1 ? "one" : "other");
             throw new PjException(Messages.get(key, source, parameters.size(), args.length));
         }
         Map<String, Object> locals = new HashMap<>(captured);
@@ -70,6 +74,11 @@ public record CompiledBlock(String source, List<String> parameters, Expression b
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CancellationException();
+        } catch (StackOverflowError e) {
+            // $f(n - 1) too deep (FR-56): a short error of the block, so that a cmdlet such as map reports it for this object
+            // and goes on (FR-36), in an intermediate stage as in the last one. Thrown where the stack is nearly used up, it
+            // may overflow again: the enclosing block catches that one.
+            throw new PjException(Messages.get("error.stackOverflow"));
         } finally {
             if (probe != null) {
                 probe.block(source, System.nanoTime() - start); // perf mode (FR-76)

@@ -213,7 +213,9 @@ public final class Evaluator {
                 List<Object> args = values(arguments);
                 List<Object> results = new ArrayList<>();
                 for (Object element : receivers) {
-                    results.add(invoke(element, method, args));
+                    results.add(element instanceof ScriptBlock block && method.equals("invoke")
+                            ? call(block, args) // as $f.invoke(…) (FR-80): each argument as written
+                            : invoke(element, method, args));
                 }
                 yield ShellLists.of(results);
             }
@@ -337,7 +339,9 @@ public final class Evaluator {
             case PackageRef(var name) when !name.contains(".") -> new MethodReference.ByTypeName(name, method, policy);
             case PackageRef(var name) -> throw new PjException(Messages.get("java.classNotFound", name));
             case null -> throw new PjException(Messages.get("methodref.onNull", method));
-            default -> new MethodReference.Bound(target, method, policy);
+            default -> target instanceof ScriptBlock block && method.equals("invoke")
+                    ? block // $f::invoke is $f: called as $f(…), converted as $f to a functional interface
+                    : new MethodReference.Bound(target, method, policy);
         };
     }
 

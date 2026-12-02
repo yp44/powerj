@@ -18,6 +18,14 @@ public interface ScriptBlock {
      */
     Object invoke(Object current);
 
+    /**
+     * Evaluates the block without an object: the way to call a block that produces values rather than transforms one
+     * (a side of {@code join}). A lambda {@code { () -> … }} and a method reference without parameters
+     * ({@code UUID::randomUUID}) receive no argument; a block that takes one ({@code { $_ … }}, {@code { f -> … }}) receives
+     * {@code null}, as this default gives it. {@code invoke(null)} is one argument, {@code null}.
+     *
+     * @throws java.util.concurrent.CancellationException if the user requested cancellation (Ctrl+C)
+     */
     default Object invoke() {
         return invoke(null);
     }
@@ -43,6 +51,20 @@ public interface ScriptBlock {
     default Attempt<Object> tryInvoke(Object current) {
         try {
             return Attempt.succeeded(invoke(current));
+        } catch (java.util.concurrent.CancellationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            return Attempt.failed(e);
+        }
+    }
+
+    /**
+     * Evaluates the block without an object, as {@link #invoke()} does, with the error of the evaluation as the result and
+     * not as an exception. A cancellation (Ctrl+C) is still thrown.
+     */
+    default Attempt<Object> tryInvoke() {
+        try {
+            return Attempt.succeeded(invoke());
         } catch (java.util.concurrent.CancellationException e) {
             throw e;
         } catch (RuntimeException e) {

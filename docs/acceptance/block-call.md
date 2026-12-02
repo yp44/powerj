@@ -34,6 +34,10 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 17 | `$u = UUID::randomUUID; $u()`, then `$l = List.of(1, 2); $s = $l::size; $s()` | A new UUID, then `2`: a method reference without arguments receives none. |
 | 18 | `$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }; $fact(20)`, then `$fact(100000)` | `2432902008176640000`, then `recursion too deep`. |
 | 19 | `$var = { p -> "Hello " + p }; $var()`, then `$var(null)` | `the lambda { p -> "Hello " + p } declares 1 parameter, 0 received`: no argument written, none given. Then `Hello null`. |
+| 20 | `$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }`, then `ls \| map { f -> $fact(100000) } \| count` | `map: recursion too deep (object skipped: …)` for each file, then `0`; nothing in the log (`~/.powerj/logs`). |
+| 21 | `$t = { (a, b, c) -> c }; [$t]*.invoke(1, 2, [3, 4])`, then `$r = $t::invoke; $r(1, 2, [3, 4])` | `3` and `4` both times: the same call as `$t(…)`. |
+| 22 | `$l = List.of("a"); List.of("a", "b") \| join --right $l::stream -k { $_ } \| count`, then the same with `--right { () -> List.of("b") }` | `1` both times: a side without parameters is called without an object. |
+| 23 | With `language=fr`: `$f = { p -> p }; $f()`, then `$n = { () -> 1 }; $n(1, 2)` | `la lambda { p -> p } déclare 1 paramètre, 0 reçu`, then `la lambda { () -> 1 } ne déclare aucun paramètre, 2 reçus`. |
 
 ## Notes
 

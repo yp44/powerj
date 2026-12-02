@@ -144,12 +144,18 @@ public final class JavaInvoker {
     }
 
     /**
-     * {@code cause}, unless it is a {@link VirtualMachineError} ({@link StackOverflowError}, {@link OutOfMemoryError}), which
-     * is thrown as it is: it is not an exception of the Java code called, and the supervisor gives it the messages of FR-56.
+     * {@code cause}, the failure of a Java method called by reflection, unless the machine itself failed (FR-56): an
+     * {@link OutOfMemoryError} is thrown as it is, for the supervisor to free its reserve; a {@link StackOverflowError}
+     * becomes the short error {@code recursion too deep}, so that a cmdlet such as {@code map} reports it for one object and
+     * goes on, in any stage. The other {@link VirtualMachineError}s ({@link InternalError} of an unsafe memory access) stay
+     * Java exceptions (FR-53).
      */
-    private static Throwable vmError(Throwable cause) {
-        if (cause instanceof VirtualMachineError error) {
+    static Throwable vmError(Throwable cause) {
+        if (cause instanceof OutOfMemoryError error) {
             throw error;
+        }
+        if (cause instanceof StackOverflowError) {
+            throw new PjException(PjError.of(Messages.get("error.stackOverflow"), cause));
         }
         return cause;
     }

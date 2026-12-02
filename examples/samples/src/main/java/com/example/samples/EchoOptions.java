@@ -39,7 +39,7 @@ public final class EchoOptions implements Cmdlet<EchoOptionsParams, Void, Option
         if (!(block instanceof ScriptBlock script)) {
             return block;
         }
-        Attempt<Object> attempt = script.tryInvoke(null);
+        Attempt<Object> attempt = script.tryInvoke(); // without an object
         if (attempt.failed()) {
             // an exception without a message is named by its type, never "null", as the built-in cmdlets do
             RuntimeException error = attempt.error();

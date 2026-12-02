@@ -1,7 +1,6 @@
 package io.powerj.core.java;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.PrintWriter;
@@ -211,6 +210,12 @@ class JavaInteropTest {
         assertThat(value("$t.invoke(1, 2, [])")).isEqualTo(List.of());
         assertThat(value("$t.invoke(1, 2, null)")).isNull();
         assertThat(value("{ x -> x }.invoke([1, 2])")).isEqualTo(List.of(1, 2));
+        assertThat(value("[$t]*.invoke(1, 2, [3, 4])")).isEqualTo(List.of(List.of(3, 4))); // *.invoke as .invoke
+        assertThat(value("[$t]*.invoke(1, 2, null)")).isEqualTo(java.util.Arrays.asList((Object) null));
+        run("$r = $t::invoke"); // $f::invoke is $f
+        assertThat(value("$r(1, 2, [3, 4])")).isEqualTo(List.of(3, 4));
+        run("$hello = { p -> \"Hi \" + p }");
+        assertThat(value("List.of(1, 2).stream().map($hello::invoke).toList()")).isEqualTo(List.of("Hi 1", "Hi 2"));
         run("$t.invoke(1, 2, 3, 4)");
         assertThat(errors).singleElement().asString().contains("declares 3 parameters, 4 received");
         run("$apply = { (g, x) -> $g(x) }"); // a lambda parameter is called with its $
@@ -228,14 +233,25 @@ class JavaInteropTest {
     }
 
     @Test
-    void aLambdaWithoutParametersIsCalledWithoutAnObject() throws Exception {
+    void aBlockIsCalledWithoutAnObjectByInvokeWithoutArguments() throws Exception {
         run("$now = { () -> \"x\" }");
         assertThat(value("$now()")).isEqualTo("x");
-        assertThat(value("$now.invoke(null)")).isEqualTo("x");
-        var block = (io.powerj.api.ScriptBlock) session.variable("now");
-        assertThat(block.tryInvoke(null).value()).isEqualTo("x"); // as join calls a side without an object
-        run("$now(1)");
-        assertThat(errors).singleElement().asString().contains("declares 0 parameters, 1 received");
+        var now = (io.powerj.api.ScriptBlock) session.variable("now");
+        assertThat(now.invoke()).isEqualTo("x");
+        assertThat(now.tryInvoke().value()).isEqualTo("x"); // as join calls a side without an object
+        // invoke(null) is one argument, null, whatever it is: the arity does not depend on the data
+        assertThat(now.tryInvoke(null).error()).hasMessageContaining("declares no parameters, 1 received");
+        run("$now(null)");
+        assertThat(errors).singleElement().asString().contains("declares no parameters, 1 received");
+        run("$l = [null, \"a\"]; $l.forEach(() -> \"x\")");
+        assertThat(errors).singleElement().asString().contains("declares no parameters, 1 received");
+        run("$u = UUID::randomUUID"); // a method reference: invoke() and tryInvoke() too
+        var uuid = (io.powerj.api.ScriptBlock) session.variable("u");
+        assertThat(uuid.tryInvoke().value()).isInstanceOf(java.util.UUID.class);
+        run("$list = List.of(1, 2)");
+        run("$s = $list::stream");
+        var stream = (io.powerj.api.ScriptBlock) session.variable("s");
+        assertThat(stream.tryInvoke().value()).isInstanceOf(java.util.stream.Stream.class);
     }
 
     @Test
@@ -251,20 +267,29 @@ class JavaInteropTest {
         assertThat(errors).singleElement().asString().contains("declares 2 parameters, 0 received");
         run("$b = { $_ }");
         assertThat(value("$b()")).isNull(); // a $_ block without an object
+        run("[$var]*.invoke()");
+        assertThat(errors).singleElement().asString().contains("declares 1 parameter, 0 received");
+        run("$r = $var::invoke; $r()");
+        assertThat(errors).singleElement().asString().contains("declares 1 parameter, 0 received");
         // Java code keeps invoke() = invoke(null): a cmdlet calls a block without an object so.
         var block = (io.powerj.api.ScriptBlock) session.variable("var");
         assertThat(block.invoke()).isEqualTo("Hello null");
     }
 
-    /** The error goes up as it is, so that the supervisor gives it the message of FR-56 ({@code SupervisorTest}). */
+    /** FR-56: a short error, not a Java exception nor an internal error, in any stage. */
     @Test
-    void aRecursionTooDeepIsAStackOverflowNotAJavaException() throws Exception {
+    void aRecursionTooDeepSaysSo() throws Exception {
         run("$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }");
         assertThat(value("$fact(20)")).isEqualTo(2_432_902_008_176_640_000L);
-        assertThatThrownBy(() -> run("$fact(100000)")).isInstanceOf(StackOverflowError.class);
+        run("$fact(100000)");
+        assertThat(errors).containsExactly("recursion too deep");
         run("$deep = { n -> n <= 1 ? 1L : n * Optional.of(n - 1).map($deep).get() }"); // through reflection: Optional.map
         assertThat(value("$deep(20)")).isEqualTo(2_432_902_008_176_640_000L);
-        assertThatThrownBy(() -> run("$deep(100000)")).isInstanceOf(StackOverflowError.class);
+        run("$deep(100000)");
+        assertThat(errors).containsExactly("recursion too deep");
+        // An intermediate stage: the cmdlet reports the error for each object and goes on (FR-36).
+        assertThat(run("items | eval-each { $fact(100000) } | count")).isEqualTo("0\n");
+        assertThat(errors).hasSize(3).allSatisfy(e -> assertThat(e).isEqualTo("eval-each: recursion too deep"));
     }
 
     @Test
