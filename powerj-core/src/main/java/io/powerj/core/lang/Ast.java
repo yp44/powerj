@@ -149,9 +149,10 @@ public final class Ast {
     }
 
     /**
-     * Body of a block or a lambda that holds more than its value (FR-81): local variables {@code var s = …;} and
-     * expressions evaluated for their effect {@code e;}, in order, then {@code result}, the value of the block. A body
-     * that is a single expression is that expression, not a {@code BlockBody}.
+     * Body of a block or a lambda that holds more than its value (FR-81): local variables {@code var s = …;}, their
+     * reassignments {@code s = …;} and expressions evaluated for their effect {@code e;}, in order, then
+     * {@code result}, the value of the block. A body that is a single expression is that expression, not a
+     * {@code BlockBody}.
      */
     public record BlockBody(List<BlockItem> items, Expression result) implements Expression {
         public BlockBody {
@@ -170,6 +171,12 @@ public final class Ast {
 
     /** {@code expression;}: evaluated for its effect, its value dropped (FR-81). */
     public record Effect(Expression expression) implements BlockItem { }
+
+    /**
+     * {@code name = value;}: gives a new value to a local variable or a parameter of the block, as in Java; one that is
+     * reassigned is used by no block or lambda made in the body (FR-81).
+     */
+    public record Assignment(String name, Expression value) implements BlockItem { }
 
     /** Method reference: {@code String::length}, {@code $x::equals}, {@code ArrayList::new} (FR-33b). */
     public record MethodRef(Expression target, String method) implements Expression { }

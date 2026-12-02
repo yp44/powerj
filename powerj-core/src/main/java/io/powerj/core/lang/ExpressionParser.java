@@ -2,6 +2,7 @@ package io.powerj.core.lang;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -99,12 +100,17 @@ public final class ExpressionParser {
      * followed by the value of the block (FR-81).
      */
     public static Expression parse(String source, ParseContext context) {
-        var parser = new ExpressionParser(source, 0, Mode.BLOCK, context);
+        return parse(source, context, List.of());
+    }
+
+    /** The body of a lambda that has these parameters: it may reassign them, not those of an enclosing lambda. */
+    private static Expression parse(String source, ParseContext context, List<String> parameters) {
+        var parser = new ExpressionParser(source, 0, Mode.BLOCK, context.withParameters(parameters));
         if (parser.atEnd()) {
             throw new SyntaxException(Messages.get("syntax.emptyBlock"));
         }
         try {
-            return parser.body();
+            return parser.body(parameters);
         } catch (SyntaxException e) {
             throw e.withoutOffset(); // the positions are those of the block, not of the line
         }
@@ -128,7 +134,7 @@ public final class ExpressionParser {
             if (body.isBlank()) {
                 throw new SyntaxException(Messages.get("syntax.lambdaBodyExpected"));
             }
-            return new Ast.Lambda(source.strip(), parameters, parse(body, context.withParameters(parameters)));
+            return new Ast.Lambda(source.strip(), parameters, parse(body, context, parameters));
         }
         return new Ast.BlockExpression(source.strip(), parse(source, context));
     }
@@ -193,21 +199,34 @@ public final class ExpressionParser {
 
     /**
      * Content of a block (FR-81): {@code { item ";" } [ "return" ] expression [ ";" ]}, an item being a local variable
-     * {@code var name = expression} or an expression evaluated for its effect. A newline is a blank: only {@code ;} ends
-     * an item. Each local is known to what follows it as a lambda parameter is ({@link ParseContext#isParameter}), so
-     * that {@code (s.length())} is an expression, not a command.
+     * {@code var name = expression}, the reassignment {@code name = expression} of a local or of a parameter of the
+     * lambda, or an expression evaluated for its effect. A newline is a blank: only {@code ;} ends an item. Each local
+     * is known to what follows it as a lambda parameter is ({@link ParseContext#isParameter}), so that
+     * {@code (s.length())} is an expression, not a command.
+     *
+     * @param parameters those of the lambda whose body this is, which it may reassign
      */
-    private Expression body() {
+    private Expression body(List<String> parameters) {
         ParseContext enclosing = context;
+        var variables = new Variables(parameters);
         try {
             List<Ast.BlockItem> items = new ArrayList<>();
             while (true) {
-                refuseStatement(peek());
-                if (isWord(peek(), "var") && declares(peek())) {
-                    items.add(localVariable());
+                Tok first = peek();
+                refuseStatement(first);
+                if (isWord(first, "var") && declares(first)) {
+                    Ast.LocalVariable local = localVariable();
+                    variables.use(local.value(), first.at());
+                    variables.declare(local.name());
+                    items.add(local);
                     continue;
                 }
-                if (isWord(peek(), "return")) {
+                if (first instanceof Ident(var name, var at, _) && isSymbol(tokenAfter(first), "=")
+                        && context.isParameter(name)) {
+                    items.add(assignment(name, at, variables));
+                    continue;
+                }
+                if (isWord(first, "return")) {
                     Tok keyword = next();
                     if (atEnd() || isSymbol(peek(), ";")) {
                         throw new SyntaxException(Messages.get("syntax.returnValueExpected", column(keyword.at())),
@@ -218,14 +237,16 @@ public final class ExpressionParser {
                     if (!atEnd()) {
                         throw new SyntaxException(Messages.get("syntax.codeAfterReturn", column(peek().at())), peek().at());
                     }
+                    variables.use(result, first.at());
                     return withItems(items, result);
                 }
                 Expression expression = expression();
+                variables.use(expression, first.at());
                 if (atEnd()) {
                     return withItems(items, expression);
                 }
                 if (!accept(";")) {
-                    throw misplaced(expression, peek());
+                    throw misplaced(expression, peek(), variables);
                 }
                 if (atEnd()) {
                     return withItems(items, expression);
@@ -235,6 +256,74 @@ public final class ExpressionParser {
         } finally {
             context = enclosing;
         }
+    }
+
+    /**
+     * The variables of a body, for the rule of Java (FR-81): a variable that the body reassigns is used by none of the
+     * blocks and lambdas written in it, whether they come before or after the reassignment.
+     */
+    private final class Variables {
+
+        /** The parameters of the lambda and the locals declared so far: those the body may reassign. */
+        private final Set<String> own;
+        private final Set<String> reassigned = new HashSet<>();
+        private final Set<String> captured = new HashSet<>();
+
+        Variables(List<String> parameters) {
+            own = new HashSet<>(parameters);
+        }
+
+        boolean owns(String name) {
+            return own.contains(name);
+        }
+
+        void declare(String name) {
+            own.add(name);
+        }
+
+        /** The item that starts at {@code at} holds {@code expression}: the variables that its blocks use. */
+        void use(Expression expression, int at) {
+            for (String name : Captures.in(expression, own)) {
+                if (reassigned.contains(name)) {
+                    throw reassignedCaptured(name, at);
+                }
+                captured.add(name);
+            }
+        }
+
+        /** {@code name = …}, the name being at {@code at}. */
+        void reassign(String name, int at) {
+            if (captured.contains(name)) {
+                throw reassignedCaptured(name, at);
+            }
+            reassigned.add(name);
+        }
+
+        private SyntaxException reassignedCaptured(String name, int at) {
+            return new SyntaxException(Messages.get("syntax.reassignedCaptured", name, column(at)), at);
+        }
+    }
+
+    /**
+     * {@code name = value;}: a new value for a local or a parameter of the lambda, as in Java (FR-81). A variable of an
+     * enclosing block is read, not reassigned.
+     */
+    private Ast.Assignment assignment(String name, int at, Variables variables) {
+        if (!variables.owns(name)) {
+            throw new SyntaxException(Messages.get("syntax.reassignEnclosing", name, column(at)), at);
+        }
+        next(); // name
+        expect("=");
+        variables.reassign(name, at);
+        Expression value = expression();
+        if (!atEnd() && !accept(";")) {
+            throw unexpected(peek());
+        }
+        if (atEnd()) {
+            throw new SyntaxException(Messages.get("syntax.blockEndsWithAssignment", name));
+        }
+        variables.use(value, at);
+        return new Ast.Assignment(name, value);
     }
 
     /** The body: its value alone if it has no item, so that a body of one expression is that expression. */
@@ -315,17 +404,16 @@ public final class ExpressionParser {
     }
 
     /**
-     * What follows an item that is neither {@code ;} nor the end: {@code s = …} on a local or a parameter is a reassignment,
-     * refused with its own message; anything else is unexpected.
+     * What follows an item that is neither {@code ;} nor the end: {@code $s = …} on a local or a parameter is a
+     * reassignment written with {@code $}, refused with its own message; anything else is unexpected.
      */
-    private SyntaxException misplaced(Expression item, Tok token) {
-        String name = switch (item) {
-            case Ast.Name(var n) -> n;
-            case Ast.VariableExpression(var n, var accessors) when accessors.isEmpty() -> n;
-            default -> null;
-        };
-        if (name != null && isSymbol(token, "=") && context.isParameter(name)) {
-            return new SyntaxException(Messages.get("syntax.cannotReassign", name, column(token.at())), token.at());
+    private SyntaxException misplaced(Expression item, Tok token, Variables variables) {
+        if (item instanceof Ast.VariableExpression(var name, var accessors) && accessors.isEmpty()
+                && isSymbol(token, "=") && context.isParameter(name)) {
+            String message = variables.owns(name)
+                    ? Messages.get("syntax.reassignDollar", name, column(token.at()))
+                    : Messages.get("syntax.reassignEnclosing", name, column(token.at()));
+            return new SyntaxException(message, token.at());
         }
         return unexpected(token);
     }
@@ -503,7 +591,7 @@ public final class ExpressionParser {
         context = enclosing.withParameters(parameters);
         Expression body;
         try {
-            body = !atEnd() && isSymbol(peek(), "{") ? statementBody(peek()) : expression();
+            body = !atEnd() && isSymbol(peek(), "{") ? statementBody(peek(), parameters) : expression();
         } finally {
             context = enclosing;
         }
@@ -514,14 +602,14 @@ public final class ExpressionParser {
      * {@code s -> { … }} in a Java call: a statement lambda, as in Java, whose body is read as the content of a block
      * (FR-81); its value is that of the body, not a block. A lambda that returns a block writes {@code s -> ({ … })}.
      */
-    private Expression statementBody(Tok brace) {
+    private Expression statementBody(Tok brace, List<String> parameters) {
         int close = Scanning.matching(input, brace.at());
         if (close < 0) {
             throw new SyntaxException(Messages.get("syntax.unclosedBlock", column(brace.at())), brace.at());
         }
         String source = input.substring(brace.at() + 1, close);
         reset(close + 1);
-        return parse(source, context);
+        return parse(source, context, parameters);
     }
 
     /** Comma-separated arguments up to the closing symbol (the opening symbol has been consumed). */

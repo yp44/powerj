@@ -110,6 +110,27 @@ class LocalVariablesTest {
     }
 
     @Test
+    void aLocalOrAParameterIsReassignedAsInJava() throws Exception {
+        run("$zz = { p -> var s = \"Hello\";\n s = s + \" \" + p;\n return s.toUpperCase();\n}");
+        assertThat(value("$zz(\"bob\")")).isEqualTo("HELLO BOB");
+        assertThat(value("{ p -> p = p * 2; p = p + 1; p }.invoke(5)")).isEqualTo(11);
+        assertThat(value("{ p -> var s = 1; s = 2; \"$s\" }.invoke(1)")).isEqualTo("2");
+        assertThat(value("{ p -> var s = p; s = null; s == null }.invoke(1)")).isEqualTo(true);
+        // A block uses a copy that is not reassigned, as in Java.
+        assertThat(value("{ p -> var n = p; n = n * 10; var m = n; List.of(1, 2).stream().map(x -> x + m).toList() }.invoke(1)"))
+                .asString().isEqualTo("[11, 12]");
+        // Each call starts again from its own values.
+        run("$twice = { n -> var total = 0; total = total + n; total = total + n; total }");
+        assertThat(value("$twice(1) + $twice(5)")).isEqualTo(12);
+        run("$sum = { n -> var total = n; total = total + (n == 0 ? 0 : $sum(n - 1)); total }");
+        assertThat(value("$sum(10)")).isEqualTo(55);
+        // A shell variable of the same name does not change.
+        run("$s = \"shell\"");
+        assertThat(value("{ p -> var s = 1; s = 2; s }.invoke(1)")).isEqualTo(2);
+        assertThat(session.variable("s")).isEqualTo("shell");
+    }
+
+    @Test
     void aLocalHidesAClassOfTheSameName() throws Exception {
         assertThat(value("{ var Math = 2; Math * 3 }.invoke(null)")).isEqualTo(6);
         assertThat(value("Math.max(1, 2)")).isEqualTo(2);

@@ -254,23 +254,30 @@ public final class Evaluator {
 
     /**
      * A body with local variables (FR-81): its items in order, then its value. A local is bound in {@link #LOCALS} from
-     * the next item on, as a parameter is: read as {@code s} or {@code $s}, captured by a block created after it. Each
-     * call of the block runs its body afresh, so its locals belong to that call.
+     * the next item on, as a parameter is: read as {@code s} or {@code $s}, captured by a block created after it; a
+     * reassignment {@code s = …} binds it again for the items that follow. Each call of the block runs its body afresh,
+     * so its locals belong to that call.
      */
     private Object body(List<Ast.BlockItem> items, Expression result) throws InterruptedException {
         Map<String, Object> locals = captured();
         for (Ast.BlockItem item : items) {
             switch (item) {
-                case Ast.LocalVariable(var name, var value) -> {
-                    Object initial = within(locals, value);
-                    Map<String, Object> next = new HashMap<>(locals);
-                    next.put(name, initial == null ? NULL : initial);
-                    locals = Map.copyOf(next);
-                }
+                case Ast.LocalVariable(var name, var value) -> locals = bound(locals, name, within(locals, value));
+                case Ast.Assignment(var name, var value) -> locals = bound(locals, name, within(locals, value));
                 case Ast.Effect(var expression) -> within(locals, expression);
             }
         }
         return within(locals, result);
+    }
+
+    /**
+     * {@code locals} with {@code name} bound to {@code value}. A block already made keeps the value it captured: the
+     * parser makes sure that no block uses a variable that is reassigned (FR-81).
+     */
+    private static Map<String, Object> bound(Map<String, Object> locals, String name, Object value) {
+        Map<String, Object> next = new HashMap<>(locals);
+        next.put(name, value == null ? NULL : value);
+        return Map.copyOf(next);
     }
 
     /** {@code expression} evaluated with these locals. */

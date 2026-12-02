@@ -1,9 +1,10 @@
 # Acceptance test — Mini-iteration 32: local variables in a block
 
-**Goal:** check that the body of a block or a lambda may hold local variables `var name = …;` and expressions run for their
-effect before its value (FR-81): on one line or several, in a lambda, a `$_` block and a lambda with braces in a Java call;
-that a local is captured by the blocks made after it and read as `s` or `$s`; that each call has its own locals; and that
-what a block does not support (`if`, loops, a typed local, a reassignment) is refused with a message that says what to write.
+**Goal:** check that the body of a block or a lambda may hold local variables `var name = …;`, their reassignments
+`name = …;` and expressions run for their effect before its value (FR-81): on one line or several, in a lambda, a `$_` block
+and a lambda with braces in a Java call; that a local is captured by the blocks made after it and read as `s` or `$s`; that
+each call has its own locals; that, as in Java, a variable that is reassigned is used by no block made in the body; and that
+what a block does not support (`if`, loops, a typed local) is refused with a message that says what to write.
 
 Messages are shown in the system language; set `language=en` in config.properties (or `POWERJ_LANG=en`) to get the English texts
 quoted here.
@@ -28,14 +29,16 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 10 | `$hello = { p -> "Hello " + p }; $c = { p -> var g = $hello; $g(p) }; $c("x")` | `Hello x`: a local that holds a block is called as `$g(…)` (FR-80). |
 | 11 | `ls \| map { f -> var c = f.name.charAt(100); c }` | A non-blocking error for each file whose name is shorter than 101 characters, the object skipped (FR-36); the line goes on. |
 | 12 | `$b = { p -> var s = p; }` | `syntax: a block ends with an expression, its value: after var s = …; write what the block gives, e.g. s`. |
-| 13 | `$b = { p -> var s = 0; s = 1; s }` | `syntax: cannot reassign s (position 15): declare another local variable, var t = …`. |
-| 14 | `$b = { p -> String s = p; s }` | `syntax: a local variable is declared with var, without a type: var s = … (position 2)`. |
-| 15 | `$b = { p -> if (p) 1 }`, then `$b = { p -> for (x : p) 1 }` | `syntax: if is not supported in a block (position 2): write a condition as cond ? a : b, a loop with a stream`, then the same for `for`. |
-| 16 | `$b = { p -> var p = 1; p }` | `syntax: variable p is already defined (position 6)`. |
-| 17 | `$b = { p -> return 1; 2 }` | `syntax: return gives the value of the block: nothing may follow it (position 12)`. |
-| 18 | Type `ls \| map { f -> var label = f.name; label.toU` and Tab, then `ls \| map { f -> var label = f.name; la` and Tab | `toUpperCase()` is proposed, then `label` (described as a local variable). |
-| 19 | Type `ls \| map { f -> var s = f.name; (s.length()) + (s) }` without pressing Enter | Nothing in red: `(s)` is an expression on the local, not a command. |
-| 20 | With `language=fr`: `$b = { p -> var s = p; }`, then `$b = { p -> while (p) 1 }` | `syntaxe : un bloc se termine par une expression, sa valeur : après var s = …; écrire ce que donne le bloc, ex. s`, then `syntaxe : while n'est pas pris en charge dans un bloc (position 2) : écrire une condition cond ? a : b, une boucle avec un stream`. |
+| 13 | Type `$zz = { p -> var s = "Hello";` and Enter, `s = s + " " + p;` and Enter, `return s.toUpperCase();` and Enter, `}` and Enter; then `$zz("bob")` | `HELLO BOB`: a local is reassigned, as in Java. |
+| 14 | `$b = { p -> var s = 0; s = 1; { x -> x + s } }` | `syntax: s is reassigned in this block: as in Java, a block or a lambda inside it cannot use it (position 20); copy it into a local variable that is not reassigned, var t = s, and use t`. |
+| 15 | `$b = { p -> var f = { x -> p = x; x }; p }` | `syntax: p belongs to an enclosing block: as in Java, a block or a lambda inside it can read it, not reassign it (position 2); declare a local variable, var t = …` (the position is in the inner block). |
+| 16 | `$b = { p -> String s = p; s }` | `syntax: a local variable is declared with var, without a type: var s = … (position 2)`. |
+| 17 | `$b = { p -> if (p) 1 }`, then `$b = { p -> for (x : p) 1 }` | `syntax: if is not supported in a block (position 2): write a condition as cond ? a : b, a loop with a stream`, then the same for `for`. |
+| 18 | `$b = { p -> var p = 1; p }` | `syntax: variable p is already defined (position 6)`. |
+| 19 | `$b = { p -> return 1; 2 }` | `syntax: return gives the value of the block: nothing may follow it (position 12)`. |
+| 20 | Type `ls \| map { f -> var label = f.name; label.toU` and Tab, then `ls \| map { f -> var label = f.name; la` and Tab | `toUpperCase()` is proposed, then `label` (described as a local variable). |
+| 21 | Type `ls \| map { f -> var s = f.name; (s.length()) + (s) }` without pressing Enter | Nothing in red: `(s)` is an expression on the local, not a command. |
+| 22 | With `language=fr`: `$b = { p -> var s = p; }`, then `$b = { p -> while (p) 1 }` | `syntaxe : un bloc se termine par une expression, sa valeur : après var s = …; écrire ce que donne le bloc, ex. s`, then `syntaxe : while n'est pas pris en charge dans un bloc (position 2) : écrire une condition cond ? a : b, une boucle avec un stream`. |
 
 ## Notes
 

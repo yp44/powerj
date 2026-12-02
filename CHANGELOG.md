@@ -1717,10 +1717,16 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - **A local is read as a lambda parameter is**: as `s` and as `$s` (`"<$s>"`, `$g(x)` for a block it holds, FR-80), in the
   blocks and lambdas made after it too, which keep it after the call has ended; it hides a shell variable or a Java class of
   the same name in the body. Each call of the block has its own locals (recursion, objects of a pipeline). A local cannot be
-  reassigned, nor declared twice or with the name of a parameter, as in Java; `var $x`, `var true`, `var _` are refused.
+  declared twice or with the name of a parameter, as in Java; `var $x`, `var true`, `var _` are refused.
+- **A local or a parameter of the lambda is reassigned as in Java**: `s = s + " " + p;` gives `s` a new value for the
+  items that follow. Java's rule for lambdas applies: a variable that is reassigned is used by no block or lambda written
+  in the body, before or after the reassignment (*s is reassigned in this block: as in Java, a block or a lambda inside it
+  cannot use it; copy it into a local variable that is not reassigned, var t = s, and use t*), and a block reads the
+  variables of an enclosing block without reassigning them (*p belongs to an enclosing block*). `$s = …` gives the hint
+  *a variable is reassigned without $*; `+=`, `++` and an assignment inside an expression are not supported.
 - **What a block does not have is refused with a message that says what to write**: `if`, `for`, `while`, `do` (*… is not
   supported in a block: write a condition as cond ? a : b, a loop with a stream*), a typed local (`String s = …`: *declared
-  with var, without a type*), a reassignment (*cannot reassign s*), a body that ends with a declaration, code after
+  with var, without a type*), a body that ends with a declaration or a reassignment, code after
   `return` (English and French). Control structures are not part of this change.
 - **Breaking: `s -> { … }` in a Java call or in `$f(…)` is a statement lambda, as in Java.** Its body is that of a block
   and its value is that of the body: `$l.stream().map(s -> { s.length() }).toList()` gives the lengths, where it gave one block

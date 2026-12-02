@@ -87,6 +87,8 @@ class HighlightsTest {
         assertThat(colored("ls | map { var s = 1; s } ; (s.size)", Kind.UNKNOWN)).isEqualTo("s.size");
         assertThat(colored("ls | map { avar s = 1; (s.x) }", Kind.UNKNOWN)).isEqualTo("s.x");
         assertThat(colored("ls | map { var s == 1; (s.x) }", Kind.UNKNOWN)).isEqualTo("s.x");
+        // a reassignment is no command either
+        assertThat(colored("ls | map { f -> var s = f.name; s = s + \"!\"; f = 1; (s.length) }", Kind.UNKNOWN)).isEmpty();
     }
 
     @Test

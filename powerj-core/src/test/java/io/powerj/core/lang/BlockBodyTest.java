@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import io.powerj.api.internal.LanguageSetting;
+import io.powerj.core.lang.Ast.Assignment;
 import io.powerj.core.lang.Ast.Binary;
 import io.powerj.core.lang.Ast.BlockBody;
 import io.powerj.core.lang.Ast.Effect;
@@ -156,14 +157,71 @@ class BlockBodyTest {
     }
 
     @Test
-    void aLocalOrAParameterCannotBeReassigned() {
-        assertThatThrownBy(() -> bodyOf("p -> var s = 0; s = 1; s"))
-                .hasMessage("syntax: cannot reassign s (position 15): declare another local variable, var t = …");
-        assertThatThrownBy(() -> bodyOf("p -> var s = 0; $s = 1; s")).hasMessageContaining("cannot reassign s");
-        assertThatThrownBy(() -> bodyOf("p -> p = 1; p")).hasMessageContaining("cannot reassign p");
-        // A shell variable or a property keeps the message of = in an expression.
+    void aLocalOrAParameterIsReassignedAsInJava() {
+        assertThat(bodyOf("p -> var s = \"Hello\";\n s = s + \" \" + p;\n return s.toUpperCase();")).isEqualTo(new BlockBody(
+                List.of(new LocalVariable("s", text("Hello")),
+                        new Assignment("s", new Binary(Operator.ADD, new Binary(Operator.ADD, S, text(" ")), P))),
+                new Invoke(S, "toUpperCase", List.of())));
+        assertThat(bodyOf("p -> p = p + 1; p = p * 2; p")).isEqualTo(new BlockBody(
+                List.of(new Assignment("p", new Binary(Operator.ADD, P, new Literal(1))),
+                        new Assignment("p", new Binary(Operator.MUL, P, new Literal(2)))),
+                P));
+        // A block that does not use it, before or after; a lambda whose parameter of the same name hides it.
+        assertThat(bodyOf("p -> var s = 0; var f = { x -> x + 1 }; s = 1; { x -> x + p }")).isInstanceOf(BlockBody.class);
+        assertThat(bodyOf("p -> var s = 0; s = 1; List.of(1).stream().map(s -> s + 1)")).isInstanceOf(BlockBody.class);
+        // Neither is a block that names it only as a command, a word, a string or the parameter of its own lambda.
+        for (String use : List.of("{ (echo s a$s \"s\") }", "{ s -> s }", "{ x -> var f = { s -> s }; 1 }",
+                "List.of(1).stream().map((x, s) -> s)", "{ x -> 1 }", "{ x -> \"text\" + now }")) {
+            assertThat(bodyOf("p -> var s = 0; s = 1; " + use)).as(use).isInstanceOf(BlockBody.class);
+        }
+        // A block reassigns its own variables.
+        assertThat(bodyOf("p -> var f = { x -> var y = x; y = y + x; x = y; x }; $f(p)")).isInstanceOf(BlockBody.class);
+        assertThat(bodyOf("p -> List.of(1).forEach(x -> { x = x + 1; x }); p")).isInstanceOf(BlockBody.class);
+    }
+
+    @Test
+    void aVariableThatIsReassignedIsUsedByNoBlockOrLambda() {
+        String message = "syntax: %s is reassigned in this block: as in Java, a block or a lambda inside it cannot use it"
+                + " (position %d); copy it into a local variable that is not reassigned, var t = %1$s, and use t";
+        // The block comes first: the error is on the reassignment; it comes after: on the item that holds it.
+        assertThatThrownBy(() -> bodyOf("p -> var s = 0; var f = { x -> x + s }; s = 1; s"))
+                .hasMessage(message.formatted("s", 37));
+        assertThatThrownBy(() -> bodyOf("p -> var s = 0; s = 1; { x -> x + s }")).hasMessage(message.formatted("s", 20));
+        assertThatThrownBy(() -> bodyOf("p -> var s = 0; s = { x -> s }; s")).hasMessage(message.formatted("s", 13));
+        assertThatThrownBy(() -> bodyOf("p -> var f = { x -> p }; p = 2; p")).hasMessage(message.formatted("p", 22));
+        // Every way a block or a lambda uses it, however deep.
+        for (String use : List.of("{ x -> s }", "{ x -> $s }", "{ x -> \"<$s>\" }", "{ x -> $s.length() }",
+                "List.of(1).stream().map(x -> s)", "List.of(1).forEach(x -> { var t = s; t })", "{ x -> { y -> s } }",
+                "{ (ls | where { f -> f.name == s }) }", "{ x -> var t = 1; s }", "{ x -> var t = 1; t = s; t }",
+                "{ x -> new StringBuilder(s) }", "{ x -> [String] s }", "{ x -> [1, s][0] }", "{ x -> x ? s : 0 }",
+                "{ x -> x ? 0 : -s }", "{ x -> s ? 0 : 1 }", "{ x -> s::toString }", "{ x -> s.length }", "{ x -> s*.length }",
+                "{ x -> x*.compareTo(s) }", "{ x -> $f(s) }", "{ x -> \"$(s)\" }", "{ x -> (echo $s) }",
+                "{ x -> (echo $s/x b) }", "{ (s) }", "{ x -> (echo a > $s) }", "{ x -> ($s | where { $_ }) }")) {
+            assertThatThrownBy(() -> bodyOf("p -> var s = 0; s = 1; " + use)).as(use)
+                    .hasMessageContaining("s is reassigned in this block");
+        }
+    }
+
+    @Test
+    void aBlockReadsTheVariablesOfAnEnclosingBlockWithoutReassigningThem() {
+        String message = "syntax: %s belongs to an enclosing block: as in Java, a block or a lambda inside it can read it,"
+                + " not reassign it (position %d); declare a local variable, var t = …";
+        assertThatThrownBy(() -> bodyOf("p -> var s = 0; var f = { x -> s = x; x }; s"))
+                .hasMessage(message.formatted("s", 2));
+        assertThatThrownBy(() -> bodyOf("p -> List.of(1).forEach(x -> { p = x; }); p")).hasMessage(message.formatted("p", 2));
+        assertThatThrownBy(() -> bodyOf("p -> var s = 0; { x -> $s = 1; x }")).hasMessage(message.formatted("s", 5));
+        // $s = … in the body: the hint to write it without $.
+        assertThatThrownBy(() -> bodyOf("p -> var s = 0; $s = 1; s"))
+                .hasMessage("syntax: a variable is reassigned without $: s = … (position 16)");
+        // A shell variable, a name that is not a variable or a property keep the message of = in an expression.
         assertThatThrownBy(() -> bodyOf("p -> $x = 1; p")).hasMessageContaining("to compare, use ==");
+        assertThatThrownBy(() -> bodyOf("p -> x = 1; p")).hasMessageContaining("to compare, use ==");
         assertThatThrownBy(() -> bodyOf("p -> var s = p; s.x = 1; s")).hasMessageContaining("to compare, use ==");
+        // A reassignment is not the value of the block.
+        for (String body : List.of("p -> var s = 0; s = 1", "p -> var s = 0; s = 1;")) {
+            assertThatThrownBy(() -> bodyOf(body)).hasMessage(
+                    "syntax: a block ends with an expression, its value: after s = …; write what the block gives, e.g. s");
+        }
     }
 
     @Test
@@ -193,8 +251,15 @@ class BlockBodyTest {
         assertThatThrownBy(() -> bodyOf("p -> var = 1; 2")).hasMessage("syntaxe : nom attendu après var (position 6)");
         assertThatThrownBy(() -> bodyOf("p -> var null = 0; 1"))
                 .hasMessage("syntaxe : null ne peut pas nommer une variable locale (position 6)");
-        assertThatThrownBy(() -> bodyOf("p -> var s = 0; s = 1; s")).hasMessage(
-                "syntaxe : impossible de réaffecter s (position 15) : déclarer une autre variable locale, var t = …");
+        assertThatThrownBy(() -> bodyOf("p -> var s = 0; s = 1; { x -> s }")).hasMessage("syntaxe : s est réaffectée dans ce bloc :"
+                + " comme en Java, un bloc ou une lambda qu'il contient ne peut pas l'utiliser (position 20) ; la copier dans une"
+                + " variable locale non réaffectée, var t = s, et utiliser t");
+        assertThatThrownBy(() -> bodyOf("p -> { x -> p = x; x }")).hasMessage("syntaxe : p appartient à un bloc englobant :"
+                + " comme en Java, un bloc ou une lambda qu'il contient peut la lire, pas la réaffecter (position 2) ;"
+                + " déclarer une variable locale, var t = …");
+        assertThatThrownBy(() -> bodyOf("p -> $p = 1; p")).hasMessage("syntaxe : une variable se réaffecte sans $ : p = … (position 5)");
+        assertThatThrownBy(() -> bodyOf("p -> p = 1")).hasMessage(
+                "syntaxe : un bloc se termine par une expression, sa valeur : après p = …; écrire ce que donne le bloc, ex. p");
         assertThatThrownBy(() -> bodyOf("p -> String s = p; s"))
                 .hasMessage("syntaxe : une variable locale se déclare avec var, sans type : var s = … (position 2)");
         assertThatThrownBy(() -> bodyOf("p -> while (p) 1")).hasMessage("syntaxe : while n'est pas pris en charge dans un bloc"
