@@ -161,7 +161,8 @@ class JavaInteropTest {
         assertThat(value("{ (a, b, c) -> a + b + c }.invoke(1, 2, 3)")).isEqualTo(6);
         assertThat(value("{ x -> x }.invoke(\"v\")")).isEqualTo("v");
         assertThat(value("{ $_ }.invoke(\"w\")")).isEqualTo("w");
-        assertThat(value("{ x -> x }.invoke()")).isNull();
+        assertThat(value("{ x -> x }.invoke(null)")).isNull();
+        assertThat(value("{ () -> \"x\" }.invoke()")).isEqualTo("x");
         assertThat(value("{ x -> x }.invoke(null)")).isNull();
         assertThat(value("{ (a, b) -> b }.invoke(null, 5)")).isEqualTo(5);
         run("$c = String::concat");
@@ -171,6 +172,157 @@ class JavaInteropTest {
         assertThat(errors).singleElement().asString().contains("declares 2 parameters, 1 received");
         run("{ $_ }.invoke(1, 2)");
         assertThat(errors).singleElement().asString().contains("this block receives 2 arguments");
+    }
+
+    @Test
+    void aBlockHeldByAVariableIsCalledByItsName() throws Exception {
+        run("$hello = { p -> \"Hello \" + p }");
+        assertThat(run("$hello(\"Peter\")")).isEqualTo("Hello Peter\n");
+        assertThat(value("$hello(\"Peter\").length()")).isEqualTo(11);
+        assertThat(value("$hello(\"a\") + $hello(\"b\")")).isEqualTo("Hello aHello b");
+        run("$add = { (a, b) -> a + b }");
+        assertThat(value("$add(1, 2)")).isEqualTo(3);
+        assertThat(value("$add($add(1, 2), 3)")).isEqualTo(6);
+        assertThat(value("Math.max($add(1, 2), 0)")).isEqualTo(3);
+        run("$three = { (a, b, c) -> a + b + c }");
+        assertThat(value("$three(1, 2, 3)")).isEqualTo(6);
+        run("$s = { () -> \"x\" }");
+        assertThat(value("$s()")).isEqualTo("x");
+        run("$b = { $_ }");
+        assertThat(value("$b(5)")).isEqualTo(5);
+        assertThat(value("$b()")).isNull();
+        run("$c = String::concat");
+        assertThat(value("$c(\"a\", \"b\")")).isEqualTo("ab");
+        run("$apply = { (f, x) -> f.invoke(x) }");
+        assertThat(value("$apply(s -> s.toUpperCase(), \"abc\")")).isEqualTo("ABC");
+        assertThat(value("$apply({ $_.length() }, \"abcd\")")).isEqualTo(4);
+        assertThat(run("items | filter { $hello($_.name).endsWith(\"item2\") } | count")).isEqualTo("1\n");
+    }
+
+    @Test
+    void aBlockIsCalledWithTheArgumentsAsGiven() throws Exception {
+        run("$t = { (a, b, c) -> c }");
+        assertThat(value("$t(1, 2, [3, 4])")).isEqualTo(List.of(3, 4));
+        assertThat(value("$t(1, 2, [])")).isEqualTo(List.of());
+        assertThat(value("$t(1, 2, null)")).isNull();
+        // $t.invoke(…) is $t(…): the list is not spread into the array of invoke(first, second, more...)
+        assertThat(value("$t.invoke(1, 2, [3, 4])")).isEqualTo(List.of(3, 4));
+        assertThat(value("$t.invoke(1, 2, [])")).isEqualTo(List.of());
+        assertThat(value("$t.invoke(1, 2, null)")).isNull();
+        assertThat(value("{ x -> x }.invoke([1, 2])")).isEqualTo(List.of(1, 2));
+        assertThat(value("[$t]*.invoke(1, 2, [3, 4])")).isEqualTo(List.of(List.of(3, 4))); // *.invoke as .invoke
+        assertThat(value("[$t]*.invoke(1, 2, null)")).isEqualTo(java.util.Arrays.asList((Object) null));
+        run("$r = $t::invoke"); // $f::invoke is $f
+        assertThat(value("$r(1, 2, [3, 4])")).isEqualTo(List.of(3, 4));
+        run("$hello = { p -> \"Hi \" + p }");
+        assertThat(value("List.of(1, 2).stream().map($hello::invoke).toList()")).isEqualTo(List.of("Hi 1", "Hi 2"));
+        run("$t.invoke(1, 2, 3, 4)");
+        assertThat(errors).singleElement().asString().contains("declares 3 parameters, 4 received");
+        run("$apply = { (g, x) -> $g(x) }"); // a lambda parameter is called with its $
+        assertThat(value("$apply({ $_ * 2 }, 3)")).isEqualTo(6);
+    }
+
+    @Test
+    void aMethodReferenceWithoutArgumentsReceivesNone() throws Exception {
+        run("$u = UUID::randomUUID");
+        assertThat(value("$u()")).isInstanceOf(java.util.UUID.class);
+        assertThat(value("$u.invoke()")).isInstanceOf(java.util.UUID.class);
+        run("$l = List.of(1, 2)");
+        run("$s = $l::size");
+        assertThat(value("$s()")).isEqualTo(2);
+    }
+
+    @Test
+    void aBlockIsCalledWithoutAnObjectByInvokeWithoutArguments() throws Exception {
+        run("$now = { () -> \"x\" }");
+        assertThat(value("$now()")).isEqualTo("x");
+        var now = (io.powerj.api.ScriptBlock) session.variable("now");
+        assertThat(now.invoke()).isEqualTo("x");
+        assertThat(now.tryInvoke().value()).isEqualTo("x"); // as join calls a side without an object
+        // invoke(null) is one argument, null, whatever it is: the arity does not depend on the data
+        assertThat(now.tryInvoke(null).error()).hasMessageContaining("declares no parameters, 1 received");
+        run("$now(null)");
+        assertThat(errors).singleElement().asString().contains("declares no parameters, 1 received");
+        run("$l = [null, \"a\"]; $l.forEach(() -> \"x\")");
+        assertThat(errors).singleElement().asString().contains("declares no parameters, 1 received");
+        run("$u = UUID::randomUUID"); // a method reference: invoke() and tryInvoke() too
+        var uuid = (io.powerj.api.ScriptBlock) session.variable("u");
+        assertThat(uuid.tryInvoke().value()).isInstanceOf(java.util.UUID.class);
+        run("$list = List.of(1, 2)");
+        run("$s = $list::stream");
+        var stream = (io.powerj.api.ScriptBlock) session.variable("s");
+        assertThat(stream.tryInvoke().value()).isInstanceOf(java.util.stream.Stream.class);
+    }
+
+    @Test
+    void noArgumentWrittenIsNoArgumentGiven() throws Exception {
+        run("$var = { p -> \"Hello \" + p }");
+        run("$var()");
+        assertThat(errors).singleElement().asString().contains("declares 1 parameter, 0 received");
+        run("$var.invoke()");
+        assertThat(errors).singleElement().asString().contains("declares 1 parameter, 0 received");
+        assertThat(value("$var(null)")).isEqualTo("Hello null"); // written: one null
+        run("$two = { (a, b) -> a }");
+        run("$two()");
+        assertThat(errors).singleElement().asString().contains("declares 2 parameters, 0 received");
+        run("$b = { $_ }");
+        assertThat(value("$b()")).isNull(); // a $_ block without an object
+        run("[$var]*.invoke()");
+        assertThat(errors).singleElement().asString().contains("declares 1 parameter, 0 received");
+        run("$r = $var::invoke; $r()");
+        assertThat(errors).singleElement().asString().contains("declares 1 parameter, 0 received");
+        // Java code keeps invoke() = invoke(null): a cmdlet calls a block without an object so.
+        var block = (io.powerj.api.ScriptBlock) session.variable("var");
+        assertThat(block.invoke()).isEqualTo("Hello null");
+    }
+
+    /** FR-56: a short error, not a Java exception nor an internal error, in any stage. */
+    @Test
+    void aRecursionTooDeepSaysSo() throws Exception {
+        run("$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }");
+        assertThat(value("$fact(20)")).isEqualTo(2_432_902_008_176_640_000L);
+        run("$fact(100000)");
+        assertThat(errors).containsExactly("recursion too deep");
+        run("$deep = { n -> n <= 1 ? 1L : n * Optional.of(n - 1).map($deep).get() }"); // through reflection: Optional.map
+        assertThat(value("$deep(20)")).isEqualTo(2_432_902_008_176_640_000L);
+        run("$deep(100000)");
+        assertThat(errors).containsExactly("recursion too deep");
+        // An intermediate stage: the cmdlet reports the error for each object and goes on (FR-36).
+        assertThat(run("items | eval-each { $fact(100000) } | count")).isEqualTo("0\n");
+        assertThat(errors).hasSize(3).allSatisfy(e -> assertThat(e).isEqualTo("eval-each: recursion too deep"));
+    }
+
+    @Test
+    void callingABlockChecksItsArityAsInvokeDoes() throws Exception {
+        run("$add = { (a, b) -> a + b }");
+        run("$add(1)");
+        assertThat(errors).singleElement().asString().contains("declares 2 parameters, 1 received");
+        run("$b = { $_ }");
+        run("$b(1, 2)");
+        assertThat(errors).singleElement().asString().contains("this block receives 2 arguments");
+    }
+
+    @Test
+    void onlyABlockCanBeCalledByItsName() throws Exception {
+        run("$x = \"abc\"");
+        run("$x(1)");
+        assertThat(errors).singleElement().asString()
+                .isEqualTo("$x does not hold a block (String \"abc\"): it cannot be called with (…);"
+                        + " call a method of a Java object by its name, e.g. $x.apply(…)");
+        run("$n = null");
+        run("$n(1)");
+        assertThat(errors).singleElement().asString().startsWith("$n does not hold a block (null)");
+        run("$nothing(1)");
+        assertThat(errors).singleElement().asString().doesNotContain("block"); // the unknown variable, as for $nothing.x
+        run("$f = java.util.function.Function.identity()");
+        run("$f(1)");
+        assertThat(errors).singleElement().asString().startsWith("$f does not hold a block (");
+        assertThat(value("$f.apply(1)")).isEqualTo(1);
+        run("$m = \"\".getClass().getMethod(\"length\")");
+        run("$m(\"abc\")");
+        assertThat(errors).singleElement().asString().startsWith("$m does not hold a block (Method");
+        run("$x($undefinedSideEffect.toString())");
+        assertThat(errors).singleElement().asString().startsWith("$x does not hold a block"); // before the arguments
     }
 
     @Test

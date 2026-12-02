@@ -1661,6 +1661,52 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - Tests: `JavaInteropTest.aBlockIsInvokedWithAsManyArgumentsAsItsParameters`,
   `SpanAndScriptBlockTest.aBlockOfOneArgumentRefusesTwoOrMore`.
 
+### Added (calling a block held by a variable: `$f(a, b)`, [#259](https://github.com/yp44/powerj/issues/259))
+- **`$f(a, b)` calls the block held by `$f`**, as `$f.invoke(a, b)` does (FR-80): `$hello = { p -> "Hello " + p };
+  $hello("Peter")` gives `Hello Peter`, `$add = { (a, b) -> a + b }; $add(1, 2)` gives `3`. Lambdas, `$_` blocks and method
+  references (`$c = String::concat; $c("a", "b")`) can be called; the arguments are those of a Java call (a lambda without
+  braces too), the arity is checked as for `invoke`. The `(` comes right after the name of the variable, without a blank. The
+  block is called directly, not through the reflective choice of `invoke`: a list, an array or `null` given as the third
+  argument is that argument (`$t(1, 2, [3, 4])`). **`$f.invoke(…)` takes the same path in the shell**: `$t.invoke(1, 2, [3, 4])`,
+  which spread the list into the array `more` of `invoke(first, second, more...)` (`declares 3 parameters, 4 received`), and
+  `$t.invoke(1, 2, null)`, which failed with a `NullPointerException`, now give `[3, 4]` and `null`. The API keeps its three
+  `invoke`, which Java code keeps calling as before. In the same way, `$f()` and `$f.invoke()` give **no** argument: with
+  `$var = { p -> "Hello " + p }`, `$var()` is the error `declares 1 parameter, 0 received` (it gave `Hello null`); write
+  `$var(null)`. `$list*.invoke(…)` and `$f::invoke` are the same call too (`$f::invoke` is `$f`). A lambda parameter is called
+  with its `$`: `{ (g, x) -> $g(x) }`.
+- **Only a block is called so**, which the line checks when it runs: `$x = "abc"; $x(1)` is the error `$x does not hold a
+  block (String "abc"): it cannot be called with (…)…` (English and French, `block.notCallable`). A `Function`, a `Method` or any
+  object with an `invoke` method keeps its methods called by their name. Only a variable as written is called: `$f(1)(2)` is a
+  syntax error (`syntax.callOnCall`), `($f)(1)` is not a call; `$o.name(1)` is still a Java method; a string is unchanged
+  (`"$f(1)"`).
+- **Breaking: a variable glued to parentheses in the argument of a command is now a call.** `cmd /c echo $f(1)` passed two
+  arguments, the value of `$f` and `1`; it passes one, the value of the call (an error if `$f` does not hold a block). With a
+  blank, `cmd /c echo $f (1)`, nothing changes. Before, `$f(1)` was a syntax error everywhere else.
+- **Breaking: typed in the shell, `$f.invoke()` gives a lambda `p -> …` no argument any more**: it is the error `declares 1
+  parameter, 0 received` (it gave `null`); write `$f.invoke(null)`. Java code, which calls `ScriptBlock.invoke()`, is not
+  concerned.
+- **Fixed: a block is called without an object by `invoke()`** (`powerj-api`). `{ () -> "x" }.invoke()` was refused with
+  `declares 0 parameters, 1 received`: the default `ScriptBlock.invoke()` passes `null`. Now `invoke()` means "without an
+  object": a `() -> …` lambda and a method reference without parameters (`UUID::randomUUID`, `$list::stream`) receive no
+  argument, a block that takes one still receives `null`. `invoke(null)` is one argument, `null`, for every block: the arity
+  of a lambda does not depend on the data. API addition: `ScriptBlock.tryInvoke()`, which `join` (its sides) and the sample
+  `echo-options` now call instead of `tryInvoke(null)`, so a side written `{ () -> … }` or `$list::stream` works.
+- **Fixed: a recursion too deep says so** (FR-56). `$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }; $fact(100000)` gives
+  `recursion too deep`, in every stage: `ls | map { f -> $fact(100000) }` reports it for each object and goes on, where an
+  intermediate stage gave `internal error` and a log SEVERE. A `StackOverflowError` becomes that short error where a block ends
+  and where a Java method, getter or constructor called by reflection ends (it was the Java exception
+  `java.lang.StackOverflowError`). An `OutOfMemoryError` there is thrown as it is, so that the supervisor frees its reserve,
+  and an intermediate stage reports both with the messages of FR-56. Other `VirtualMachineError`s (`InternalError`) stay Java
+  exceptions (FR-53).
+- **Fixed, in French: "0 reçu", "ne déclare aucun paramètre"** (`block.arity.none.*`): 0 takes the singular.
+- `Ast.CallBlock` (`powerj-core`); the specification has FR-80, its grammar, FR-32c and FR-33b say it; acceptance sheet
+  [block-call.md](docs/acceptance/block-call.md).
+- Tests: `ExpressionParserTest` (`aVariableFollowedByParenthesesCallsItsBlock`, `onlyAVariableIsCalledWithParentheses`),
+  `LexerTest.aVariableFollowedByParenthesesIsOneCallAsAnArgument`, `JavaInteropTest` (`aBlockHeldByAVariableIsCalledByItsName`,
+  `aBlockIsCalledWithTheArgumentsAsGiven` (with `.invoke`), `aMethodReferenceWithoutArgumentsReceivesNone`,
+  `aBlockIsCalledWithoutAnObjectByInvokeWithoutArguments`, `noArgumentWrittenIsNoArgumentGiven`, `aRecursionTooDeepSaysSo`,
+  `callingABlockChecksItsArityAsInvokeDoes`, `onlyABlockCanBeCalledByItsName`), `HighlightsTest.aBlockCallIsColoredAsAJavaCall`.
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

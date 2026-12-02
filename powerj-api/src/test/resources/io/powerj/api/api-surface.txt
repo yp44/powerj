@@ -95,6 +95,7 @@ public abstract interface io.powerj.api.ScriptBlock
   public abstract java.lang.String io.powerj.api.ScriptBlock.source()
   public default boolean io.powerj.api.ScriptBlock.test(java.lang.Object)
   public default io.powerj.api.Attempt<java.lang.Boolean> io.powerj.api.ScriptBlock.tryTest(java.lang.Object)
+  public default io.powerj.api.Attempt<java.lang.Object> io.powerj.api.ScriptBlock.tryInvoke()
   public default io.powerj.api.Attempt<java.lang.Object> io.powerj.api.ScriptBlock.tryInvoke(java.lang.Object)
   public default java.lang.Object io.powerj.api.ScriptBlock.invoke()
   public default java.lang.Object io.powerj.api.ScriptBlock.invoke(java.lang.Object,java.lang.Object,java.lang.Object...)

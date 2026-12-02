@@ -17,6 +17,7 @@ import io.powerj.core.error.PjException;
 import io.powerj.core.format.ValueUnroller;
 import io.powerj.core.format.Values;
 import io.powerj.core.i18n.Messages;
+import io.powerj.core.java.Applicable;
 import io.powerj.core.java.CallPolicy;
 import io.powerj.core.java.ClassRef;
 import io.powerj.core.java.PackageRef;
@@ -212,11 +213,22 @@ public final class Evaluator {
                 List<Object> args = values(arguments);
                 List<Object> results = new ArrayList<>();
                 for (Object element : receivers) {
-                    results.add(invoke(element, method, args));
+                    results.add(element instanceof ScriptBlock block && method.equals("invoke")
+                            ? call(block, args) // as $f.invoke(…) (FR-80): each argument as written
+                            : invoke(element, method, args));
                 }
                 yield ShellLists.of(results);
             }
-            case Ast.Invoke(var target, var method, var arguments) -> invoke(eval(target), method, values(arguments));
+            case Ast.Invoke(var target, var method, var arguments) -> {
+                Object receiver = eval(target);
+                yield receiver instanceof ScriptBlock block && method.equals("invoke")
+                        ? call(block, values(arguments)) // $f.invoke(…) is $f(…): each argument as written (FR-80)
+                        : invoke(receiver, method, values(arguments));
+            }
+            case Ast.CallBlock(var target, var arguments) -> {
+                ScriptBlock block = callable(target, evaluate(target)); // before the arguments are evaluated
+                yield call(block, values(arguments));
+            }
             case Ast.New(var type, var arguments) -> JavaInvoker.construct(session.java().require(type), values(arguments));
             case Ast.Cast(var type, var operand) -> cast(session.java().require(type), evaluate(operand));
             case Ast.Binary(var op, var left, var right) -> switch (op) {
@@ -289,6 +301,37 @@ public final class Evaluator {
         };
     }
 
+    /**
+     * The value of {@code $f} in {@code $f(arguments)} (FR-80), which must be a block. Anything else is refused, even an
+     * object that has a method named {@code invoke} ({@code Method}): the methods of an object are called by their name.
+     */
+    private static ScriptBlock callable(Expression target, Object value) {
+        if (value instanceof ScriptBlock block) {
+            return block;
+        }
+        String name = target instanceof Ast.VariableExpression(var variable, _) ? variable : "?";
+        throw new PjException(Messages.get("block.notCallable", name, Values.describe(value)));
+    }
+
+    /**
+     * {@code $f(arguments)} and {@code $f.invoke(arguments)} (FR-80): the block called directly, with as many arguments as
+     * written. The reflective choice of {@code invoke} would take a list, an array or {@code null} given as the third argument
+     * for the array {@code more} of {@code invoke(first, second, more...)}, and would wrap a {@link StackOverflowError} (FR-56)
+     * in a Java exception. Java code (cmdlets, modules) keeps the three {@code invoke} of the API, chosen by the compiler.
+     */
+    private Object call(ScriptBlock block, List<Object> args) {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new CancellationException();
+        }
+        PreviewGuard.deny(Messages.get("preview.off.java", "ScriptBlock.invoke")); // the preview stops, as for $f.invoke(…)
+        if (block instanceof Applicable applicable) {
+            // Lambdas, method references: as many arguments as written, none for $f() (a lambda p -> … refuses it, where
+            // the invoke() of the API, for Java code, gives it null).
+            return applicable.apply(args.toArray());
+        }
+        return args.isEmpty() ? block.invoke() : invoke(block, "invoke", args); // a block of a module: its own overloads
+    }
+
     /** {@code Class::method}, {@code $object::method}, {@code FileEntry::name} (FR-33b). */
     private Object methodReference(Object target, String method) {
         return switch (target) {
@@ -296,7 +339,9 @@ public final class Evaluator {
             case PackageRef(var name) when !name.contains(".") -> new MethodReference.ByTypeName(name, method, policy);
             case PackageRef(var name) -> throw new PjException(Messages.get("java.classNotFound", name));
             case null -> throw new PjException(Messages.get("methodref.onNull", method));
-            default -> new MethodReference.Bound(target, method, policy);
+            default -> target instanceof ScriptBlock block && method.equals("invoke")
+                    ? block // $f::invoke is $f: called as $f(…), converted as $f to a functional interface
+                    : new MethodReference.Bound(target, method, policy);
         };
     }
 

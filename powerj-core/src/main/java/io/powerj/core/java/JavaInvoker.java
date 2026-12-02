@@ -137,10 +137,27 @@ public final class JavaInvoker {
         try {
             return constructor.newInstance(convertAll(constructor, args));
         } catch (InvocationTargetException e) {
-            throw javaException(e.getCause());
+            throw javaException(vmError(e.getCause()));
         } catch (ReflectiveOperationException e) {
             throw new PjException(PjError.of(Messages.get("java.constructFailed", type.getSimpleName(), e.getMessage()), e));
         }
+    }
+
+    /**
+     * {@code cause}, the failure of a Java method called by reflection, unless the machine itself failed (FR-56): an
+     * {@link OutOfMemoryError} is thrown as it is, for the supervisor to free its reserve; a {@link StackOverflowError}
+     * becomes the short error {@code recursion too deep}, so that a cmdlet such as {@code map} reports it for one object and
+     * goes on, in any stage. The other {@link VirtualMachineError}s ({@link InternalError} of an unsafe memory access) stay
+     * Java exceptions (FR-53).
+     */
+    static Throwable vmError(Throwable cause) {
+        if (cause instanceof OutOfMemoryError error) {
+            throw error;
+        }
+        if (cause instanceof StackOverflowError) {
+            throw new PjException(PjError.of(Messages.get("error.stackOverflow"), cause));
+        }
+        return cause;
     }
 
     /** Exception thrown by Java code: short blocking error (FR-53). */
@@ -165,7 +182,7 @@ public final class JavaInvoker {
         try {
             return method.invoke(target, args);
         } catch (InvocationTargetException e) {
-            throw javaException(e.getCause());
+            throw javaException(vmError(e.getCause()));
         } catch (IllegalAccessException e) {
             throw new PjException(PjError.of(Messages.get("java.inaccessible", method.getName(), e.getMessage()), e));
         }

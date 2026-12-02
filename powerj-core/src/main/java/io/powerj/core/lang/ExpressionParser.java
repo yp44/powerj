@@ -20,7 +20,7 @@ import io.powerj.core.lang.Ast.Operator;
  * <p>
  * Precedence, from lowest to highest: ternary, {@code ||}, {@code &&}, equality, comparison,
  * addition, multiplication, unary and {@code [type]} conversion, access ({@code .name}, {@code .method(…)},
- * {@code [i]}).
+ * {@code [i]}, and {@code $f(…)}: the call of the block held by a variable, FR-80).
  * <p>
  * In a command line, outside parentheses, an expression stops where the command syntax resumes:
  * {@code |}, {@code ;}, {@code &&}, {@code ||}, {@code >} (redirection), or a word that is not
@@ -326,6 +326,8 @@ public final class ExpressionParser {
                 expect("]");
                 depth--;
                 current = new Ast.At(current, index);
+            } else if (isSymbol(token, "(") && token.at() == pos && current instanceof Ast.CallBlock) {
+                throw new SyntaxException(Messages.get("syntax.callOnCall", column(token.at())), token.at());
             } else {
                 return current;
             }
@@ -391,7 +393,7 @@ public final class ExpressionParser {
         return switch (token) {
             case Value(var value, _, _) -> new Ast.Literal(value);
             case Text(var parts, _, _) -> new Ast.StringExpression(parts);
-            case Variable(var name, _, _) -> new Ast.VariableExpression(name, List.of());
+            case Variable(var name, _, var end) -> variableOrCall(name, end);
             case Ident(var name, _, _) when name.equals("true") -> new Ast.Literal(Boolean.TRUE);
             case Ident(var name, _, _) when name.equals("false") -> new Ast.Literal(Boolean.FALSE);
             case Ident(var name, _, _) when name.equals("null") -> new Ast.Literal(null);
@@ -403,6 +405,19 @@ public final class ExpressionParser {
             case Symbol(var text, _, _) when text.equals("{") -> block(token);
             case Symbol _ -> throw unexpected(token);
         };
+    }
+
+    /**
+     * {@code $f}, or {@code $f(…)} if a {@code (} is written right after the name (FR-80): only a variable as written is
+     * called, not {@code ($f)(…)}.
+     */
+    private Expression variableOrCall(String name, int end) {
+        var variable = new Ast.VariableExpression(name, List.of());
+        if (!atEnd() && isSymbol(peek(), "(") && peek().at() == end) {
+            next();
+            return new Ast.CallBlock(variable, callArguments());
+        }
+        return variable;
     }
 
     /** {@code new qualified.Name(arguments)}. */
