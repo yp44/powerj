@@ -30,7 +30,7 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 13 | `$f = java.util.function.Function.identity(); $f(1)`, then `$f.apply(1)` | The same error for `$f`, then `1`. |
 | 14 | `$hello(1)(2)` | `only a variable can be called with (…) (position 10): write $f(…).invoke(…)`. |
 | 15 | Type `$apply(s -> s.length(), "abc")` without pressing Enter | The line is colored as a Java call: `$apply` as a variable, the string in yellow; nothing in red. |
-| 16 | `$t = { (a, b, c) -> c }; $t(1, 2, [3, 4])`, then `$t(1, 2, null)` | `3` and `4` (the list is the third argument, as given), then nothing (`null`). |
+| 16 | `$t = { (a, b, c) -> c }; $t(1, 2, [3, 4])`, then `$t(1, 2, null)`, then `$t.invoke(1, 2, [3, 4])` | `3` and `4` (the list is the third argument, as given), then nothing (`null`), then `3` and `4` again: `.invoke(…)` gives the same. |
 | 17 | `$u = UUID::randomUUID; $u()`, then `$l = List.of(1, 2); $s = $l::size; $s()` | A new UUID, then `2`: a method reference without arguments receives none. |
 | 18 | `$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }; $fact(20)`, then `$fact(100000)` | `2432902008176640000`, then `recursion too deep`. |
 

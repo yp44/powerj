@@ -1667,8 +1667,10 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   references (`$c = String::concat; $c("a", "b")`) can be called; the arguments are those of a Java call (a lambda without
   braces too), the arity is checked as for `invoke`. The `(` comes right after the name of the variable, without a blank. The
   block is called directly, not through the reflective choice of `invoke`: a list, an array or `null` given as the third
-  argument is that argument (`$t(1, 2, [3, 4])`), where `$t.invoke(1, 2, [3, 4])` spreads it. A lambda parameter is called with
-  its `$`: `{ (g, x) -> $g(x) }`.
+  argument is that argument (`$t(1, 2, [3, 4])`). **`$f.invoke(…)` takes the same path in the shell**: `$t.invoke(1, 2, [3, 4])`,
+  which spread the list into the array `more` of `invoke(first, second, more...)` (`declares 3 parameters, 4 received`), and
+  `$t.invoke(1, 2, null)`, which failed with a `NullPointerException`, now give `[3, 4]` and `null`. The API keeps its three
+  `invoke`, which Java code keeps calling as before. A lambda parameter is called with its `$`: `{ (g, x) -> $g(x) }`.
 - **Only a block is called so**, which the line checks when it runs: `$x = "abc"; $x(1)` is the error `$x does not hold a
   block (String "abc"): it cannot be called with (…)…` (English and French, `block.notCallable`). A `Function`, a `Method` or any
   object with an `invoke` method keeps its methods called by their name. Only a variable as written is called: `$f(1)(2)` is a
@@ -1689,7 +1691,7 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   [block-call.md](docs/acceptance/block-call.md).
 - Tests: `ExpressionParserTest` (`aVariableFollowedByParenthesesCallsItsBlock`, `onlyAVariableIsCalledWithParentheses`),
   `LexerTest.aVariableFollowedByParenthesesIsOneCallAsAnArgument`, `JavaInteropTest` (`aBlockHeldByAVariableIsCalledByItsName`,
-  `aBlockIsCalledWithTheArgumentsAsGiven`, `aMethodReferenceWithoutArgumentsReceivesNone`,
+  `aBlockIsCalledWithTheArgumentsAsGiven` (with `.invoke`), `aMethodReferenceWithoutArgumentsReceivesNone`,
   `aLambdaWithoutParametersIsCalledWithoutAnObject`, `aRecursionTooDeepIsAStackOverflowNotAJavaException`,
   `callingABlockChecksItsArityAsInvokeDoes`, `onlyABlockCanBeCalledByItsName`), `HighlightsTest.aBlockCallIsColoredAsAJavaCall`.
 

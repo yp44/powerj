@@ -206,6 +206,13 @@ class JavaInteropTest {
         assertThat(value("$t(1, 2, [3, 4])")).isEqualTo(List.of(3, 4));
         assertThat(value("$t(1, 2, [])")).isEqualTo(List.of());
         assertThat(value("$t(1, 2, null)")).isNull();
+        // $t.invoke(…) is $t(…): the list is not spread into the array of invoke(first, second, more...)
+        assertThat(value("$t.invoke(1, 2, [3, 4])")).isEqualTo(List.of(3, 4));
+        assertThat(value("$t.invoke(1, 2, [])")).isEqualTo(List.of());
+        assertThat(value("$t.invoke(1, 2, null)")).isNull();
+        assertThat(value("{ x -> x }.invoke([1, 2])")).isEqualTo(List.of(1, 2));
+        run("$t.invoke(1, 2, 3, 4)");
+        assertThat(errors).singleElement().asString().contains("declares 3 parameters, 4 received");
         run("$apply = { (g, x) -> $g(x) }"); // a lambda parameter is called with its $
         assertThat(value("$apply({ $_ * 2 }, 3)")).isEqualTo(6);
     }
@@ -237,8 +244,9 @@ class JavaInteropTest {
         run("$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }");
         assertThat(value("$fact(20)")).isEqualTo(2_432_902_008_176_640_000L);
         assertThatThrownBy(() -> run("$fact(100000)")).isInstanceOf(StackOverflowError.class);
-        run("$deep = { n -> n <= 1 ? 1L : n * $deep.invoke(n - 1) }");
-        assertThatThrownBy(() -> run("$deep(100000)")).isInstanceOf(StackOverflowError.class); // through reflection too
+        run("$deep = { n -> n <= 1 ? 1L : n * Optional.of(n - 1).map($deep).get() }"); // through reflection: Optional.map
+        assertThat(value("$deep(20)")).isEqualTo(2_432_902_008_176_640_000L);
+        assertThatThrownBy(() -> run("$deep(100000)")).isInstanceOf(StackOverflowError.class);
     }
 
     @Test

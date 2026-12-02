@@ -217,7 +217,12 @@ public final class Evaluator {
                 }
                 yield ShellLists.of(results);
             }
-            case Ast.Invoke(var target, var method, var arguments) -> invoke(eval(target), method, values(arguments));
+            case Ast.Invoke(var target, var method, var arguments) -> {
+                Object receiver = eval(target);
+                yield receiver instanceof ScriptBlock block && method.equals("invoke")
+                        ? call(block, values(arguments)) // $f.invoke(…) is $f(…): each argument as written (FR-80)
+                        : invoke(receiver, method, values(arguments));
+            }
             case Ast.CallBlock(var target, var arguments) -> {
                 ScriptBlock block = callable(target, evaluate(target)); // before the arguments are evaluated
                 yield call(block, values(arguments));
@@ -307,9 +312,10 @@ public final class Evaluator {
     }
 
     /**
-     * {@code $f(arguments)} (FR-80): the block called directly, with as many arguments as given. The reflective choice of
-     * {@code invoke} would take a list, an array or {@code null} given as the third argument for the array {@code more} of
-     * {@code invoke(first, second, more...)}, and would wrap a {@link StackOverflowError} (FR-56) in a Java exception.
+     * {@code $f(arguments)} and {@code $f.invoke(arguments)} (FR-80): the block called directly, with as many arguments as
+     * written. The reflective choice of {@code invoke} would take a list, an array or {@code null} given as the third argument
+     * for the array {@code more} of {@code invoke(first, second, more...)}, and would wrap a {@link StackOverflowError} (FR-56)
+     * in a Java exception. Java code (cmdlets, modules) keeps the three {@code invoke} of the API, chosen by the compiler.
      */
     private Object call(ScriptBlock block, List<Object> args) {
         if (Thread.currentThread().isInterrupted()) {
