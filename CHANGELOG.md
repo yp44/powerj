@@ -1670,7 +1670,9 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   argument is that argument (`$t(1, 2, [3, 4])`). **`$f.invoke(…)` takes the same path in the shell**: `$t.invoke(1, 2, [3, 4])`,
   which spread the list into the array `more` of `invoke(first, second, more...)` (`declares 3 parameters, 4 received`), and
   `$t.invoke(1, 2, null)`, which failed with a `NullPointerException`, now give `[3, 4]` and `null`. The API keeps its three
-  `invoke`, which Java code keeps calling as before. A lambda parameter is called with its `$`: `{ (g, x) -> $g(x) }`.
+  `invoke`, which Java code keeps calling as before. In the same way, `$f()` and `$f.invoke()` give **no** argument: with
+  `$var = { p -> "Hello " + p }`, `$var()` is the error `declares 1 parameter, 0 received` (it gave `Hello null`); write
+  `$var(null)`. For Java code, `invoke()` is still `invoke(null)`. A lambda parameter is called with its `$`: `{ (g, x) -> $g(x) }`.
 - **Only a block is called so**, which the line checks when it runs: `$x = "abc"; $x(1)` is the error `$x does not hold a
   block (String "abc"): it cannot be called with (…)…` (English and French, `block.notCallable`). A `Function`, a `Method` or any
   object with an `invoke` method keeps its methods called by their name. Only a variable as written is called: `$f(1)(2)` is a
@@ -1692,7 +1694,7 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - Tests: `ExpressionParserTest` (`aVariableFollowedByParenthesesCallsItsBlock`, `onlyAVariableIsCalledWithParentheses`),
   `LexerTest.aVariableFollowedByParenthesesIsOneCallAsAnArgument`, `JavaInteropTest` (`aBlockHeldByAVariableIsCalledByItsName`,
   `aBlockIsCalledWithTheArgumentsAsGiven` (with `.invoke`), `aMethodReferenceWithoutArgumentsReceivesNone`,
-  `aLambdaWithoutParametersIsCalledWithoutAnObject`, `aRecursionTooDeepIsAStackOverflowNotAJavaException`,
+  `aLambdaWithoutParametersIsCalledWithoutAnObject`, `noArgumentWrittenIsNoArgumentGiven`, `aRecursionTooDeepIsAStackOverflowNotAJavaException`,
   `callingABlockChecksItsArityAsInvokeDoes`, `onlyABlockCanBeCalledByItsName`), `HighlightsTest.aBlockCallIsColoredAsAJavaCall`.
 
 ## [0.1.0] — never released (baseline)

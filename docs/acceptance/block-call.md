@@ -33,6 +33,7 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 16 | `$t = { (a, b, c) -> c }; $t(1, 2, [3, 4])`, then `$t(1, 2, null)`, then `$t.invoke(1, 2, [3, 4])` | `3` and `4` (the list is the third argument, as given), then nothing (`null`), then `3` and `4` again: `.invoke(…)` gives the same. |
 | 17 | `$u = UUID::randomUUID; $u()`, then `$l = List.of(1, 2); $s = $l::size; $s()` | A new UUID, then `2`: a method reference without arguments receives none. |
 | 18 | `$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }; $fact(20)`, then `$fact(100000)` | `2432902008176640000`, then `recursion too deep`. |
+| 19 | `$var = { p -> "Hello " + p }; $var()`, then `$var(null)` | `the lambda { p -> "Hello " + p } declares 1 parameter, 0 received`: no argument written, none given. Then `Hello null`. |
 
 ## Notes
 

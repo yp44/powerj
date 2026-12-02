@@ -322,13 +322,12 @@ public final class Evaluator {
             throw new CancellationException();
         }
         PreviewGuard.deny(Messages.get("preview.off.java", "ScriptBlock.invoke")); // the preview stops, as for $f.invoke(…)
-        if (args.isEmpty()) {
-            return block.invoke();
-        }
         if (block instanceof Applicable applicable) {
-            return applicable.apply(args.toArray()); // lambdas, method references: as many arguments as given
+            // Lambdas, method references: as many arguments as written, none for $f() (a lambda p -> … refuses it, where
+            // the invoke() of the API, for Java code, gives it null).
+            return applicable.apply(args.toArray());
         }
-        return invoke(block, "invoke", args); // a block of a module: its own overloads
+        return args.isEmpty() ? block.invoke() : invoke(block, "invoke", args); // a block of a module: its own overloads
     }
 
     /** {@code Class::method}, {@code $object::method}, {@code FileEntry::name} (FR-33b). */

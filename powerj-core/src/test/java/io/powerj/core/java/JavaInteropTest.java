@@ -162,7 +162,7 @@ class JavaInteropTest {
         assertThat(value("{ (a, b, c) -> a + b + c }.invoke(1, 2, 3)")).isEqualTo(6);
         assertThat(value("{ x -> x }.invoke(\"v\")")).isEqualTo("v");
         assertThat(value("{ $_ }.invoke(\"w\")")).isEqualTo("w");
-        assertThat(value("{ x -> x }.invoke()")).isNull();
+        assertThat(value("{ x -> x }.invoke(null)")).isNull();
         assertThat(value("{ () -> \"x\" }.invoke()")).isEqualTo("x");
         assertThat(value("{ x -> x }.invoke(null)")).isNull();
         assertThat(value("{ (a, b) -> b }.invoke(null, 5)")).isEqualTo(5);
@@ -236,6 +236,24 @@ class JavaInteropTest {
         assertThat(block.tryInvoke(null).value()).isEqualTo("x"); // as join calls a side without an object
         run("$now(1)");
         assertThat(errors).singleElement().asString().contains("declares 0 parameters, 1 received");
+    }
+
+    @Test
+    void noArgumentWrittenIsNoArgumentGiven() throws Exception {
+        run("$var = { p -> \"Hello \" + p }");
+        run("$var()");
+        assertThat(errors).singleElement().asString().contains("declares 1 parameter, 0 received");
+        run("$var.invoke()");
+        assertThat(errors).singleElement().asString().contains("declares 1 parameter, 0 received");
+        assertThat(value("$var(null)")).isEqualTo("Hello null"); // written: one null
+        run("$two = { (a, b) -> a }");
+        run("$two()");
+        assertThat(errors).singleElement().asString().contains("declares 2 parameters, 0 received");
+        run("$b = { $_ }");
+        assertThat(value("$b()")).isNull(); // a $_ block without an object
+        // Java code keeps invoke() = invoke(null): a cmdlet calls a block without an object so.
+        var block = (io.powerj.api.ScriptBlock) session.variable("var");
+        assertThat(block.invoke()).isEqualTo("Hello null");
     }
 
     /** The error goes up as it is, so that the supervisor gives it the message of FR-56 ({@code SupervisorTest}). */
