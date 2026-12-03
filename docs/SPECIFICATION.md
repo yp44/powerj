@@ -454,7 +454,8 @@ Note: `!` at the beginning of a line remains history expansion (FR-11); inside a
 | Single-parameter lambda | `{ f -> f.size > 1mb }` | `f` is the received object. Parameters without `$`, as in Java; shell variables keep their `$`: `{ f -> f.size > $min }`. |
 | Multi-parameter lambda | `{ (a, b) -> a.length() - b.length() }` | For `Comparator`, `BiFunction`, `reduce`… No parameters: `{ () -> "x" }`. |
 | `$_` shorthand | `{ $_.dir }` | Block with no declared parameter: `$_` is the received object (single parameter). Handy for short filters. |
-| Lambda without braces | `$l.stream().map(s -> s.length())` | Only **between the parentheses of a Java call**; as a cmdlet argument, braces remain mandatory (the `>` of `->` would otherwise be a redirection). |
+| Lambda without braces | `$l.stream().map(s -> s.length())` | Only **between the parentheses of a Java call**; as a cmdlet argument, braces remain mandatory (the `>` of `->` would otherwise be a redirection). With a body in braces, `s -> { var t = s.strip(); return t.length(); }`, it is a statement lambda (FR-81). |
+| Local variables | `{ p -> var s = "Hello " + p; s.toUpperCase() }` | `var name = …;`, `name = …;` and expressions run for their effect before the value of the block (FR-81). |
 | Method reference | `String::length`, `Path::of`, `ArrayList::new`, `$x::equals` | As in Java: static, unbound instance, bound to an object, constructor. |
 
 **When to use `$_`, a lambda or a method reference.** All three forms do the same thing; choose the most readable:
@@ -497,6 +498,29 @@ Short rule: **`$_` for one-line filters typed at the keyboard, a named lambda as
 - **`$f(…)`, `$f.invoke(…)`, `$list*.invoke(…)` and `$f::invoke` are the same call**: in the shell, all give the block **each argument as written**, without choosing among the `invoke` methods of the API; so a list, an array or `null` written as an argument is that argument (`$t = { (a, b, c) -> c }; $t.invoke(1, 2, [3, 4])` gives `[3, 4]`). Java code (cmdlets, modules) keeps the three `invoke` of `ScriptBlock`, chosen by the compiler. The number of arguments is checked against the parameters of the lambda (`the lambda { (a, b) -> a + b } declares 2 parameters, 1 received`), `$f()` gives no argument (`$f = { p -> … }; $f()` is the error `declares 1 parameter, 0 received`: write `$f(null)`), a `$_` block takes no more than one argument (none: `$_` is `null`), a lambda `() -> …` takes none (`$f(null)` is one argument: `declares no parameters, 1 received`); Java code, a cmdlet, calls a block **without an object** with `invoke()` or `tryInvoke()` (a side of `join`): a lambda `() -> …` and a method reference without parameters receive no argument, a block that takes one receives `null`; and the Java calls made by the block go through the same checks (FR-57, FR-58). A recursion too deep (`$fact = { n -> n <= 1 ? 1L : n * $fact(n - 1) }; $fact(100000)`) is the short error `recursion too deep` of FR-56, in every stage: `ls | map { f -> $fact(100000) }` reports it for each object and goes on (FR-36).
 - **Only a variable is called.** `$f(1)(2)` is a syntax error (`only a variable can be called with (…)`: write `$f(1).invoke(2)`); `$m["k"](1)`, `(expression)(1)` (even `($f)(1)`) and a block `{ … }(1)` are not calls either (write `.invoke(…)`). `$o.name(1)` is still the Java method `name` of `$o`, even if a property of `$o` holds a block. A lambda parameter is called with its `$`, as a variable: `{ (g, x) -> $g(x) }`; without it, `g(x)` is a syntax error (write `g.invoke(x)`).
 - **In a string, nothing changes**: `"$f(1)"` is the text of `$f` followed by `(1)`; write `"$($f(1))"`.
+
+**FR-81 — Local variables in a block.** The body of a block or a lambda may hold, before its value, **local variables** `var name = expression;`, their **reassignments** `name = expression;` and **expressions run for their effect** `expression;`. The value of the block is that of its **last expression**, which `return` may precede.
+
+| Line | Result |
+|---|---|
+| `$aa = { p -> var s = "Hello " + p + "!"; s.toUpperCase() }; $aa("bob")` | `HELLO BOB!` |
+| `ls \| map { f -> var n = f.name.toLowerCase(); n.length() > 10 ? n.substring(0, 10) + "…" : n }` | the name of each file, cut to 10 characters |
+| `ls \| map { var n = $_.name; n.substring(n.lastIndexOf(".") + 1) }` | the extension of each file |
+| `$l.stream().map(s -> { var t = s.strip(); return t.length(); }).toList()` | the length of each stripped text |
+| `$l.forEach(s -> { System.out.println(s); })` | each element printed |
+| `$fact = { n -> var m = n - 1; n <= 1 ? 1L : n * $fact(m) }; $fact(20)` | `2432902008176640000` |
+| `$zz = { p -> var s = "Hello"; s = s + " " + p; return s.toUpperCase(); }; $zz("bob")` | `HELLO BOB` |
+
+- **Syntax.** `body = { item ";" } [ "return" ] expression [ ";" ]`, where an item is `var name = expression`, `name = expression` or an expression. A newline is a blank, as everywhere in a block: only `;` ends an item, the block may be written on several lines (the prompt waits for its `}`). A `;` after the last expression is allowed. `var` and `return` are keywords at the start of an item only; elsewhere they are names.
+- **The value** of the block is that of its last expression, with or without `return`. A body that ends with a declaration or a reassignment is an error (`{ p -> var s = p; }`: *a block ends with an expression, its value*), as is anything after `return` (*return gives the value of the block: nothing may follow it*).
+- **Scope.** A local is known from the item after its declaration to the end of the body, **in the blocks and lambdas nested in it too**, which capture it as they capture a parameter (`{ p -> var suffix = "!"; $l.stream().map(x -> x + suffix).toList() }`); a block made in the body keeps it after the call has ended, as a Java lambda does. It is not known in its own value: `var s = $s + "!"` reads the shell variable `$s`.
+- **Read as a parameter is**: as `s` and as `$s` — in an interpolation `"<$s>"`, a call of the block it holds `$g(x)` (FR-80; `g(x)` is a syntax error, as for a parameter). In the body it hides a shell variable of the same name, which does not change, and a Java class of the same name.
+- **Reassignment, as in Java.** `name = expression;` gives a new value to a local of the body or to a parameter of its lambda (`{ p -> p = p.strip(); … }`), as often as needed; the items after it read the new value, of any type (completion keeps the type of the declaration). Java's rule for lambdas applies: **a variable that is reassigned is used by no block or lambda written in the body**, whether before or after the reassignment, however deep, and however it is read (`s`, `$s`, `"$s"`, `(s.x)`); a lambda whose parameter has the same name does not use it. `var s = 0; s = 1; { x -> x + s }` is the error *s is reassigned in this block: as in Java, a block or a lambda inside it cannot use it; copy it into a local variable that is not reassigned, var t = s, and use t*, at the reassignment if the block comes first, at the item that holds the block otherwise. Hence a block made in the body never sees a value change, and a variable that no block uses changes only in the call that reassigns it. A block reads the variables of an enclosing block, it does not reassign them: `{ p -> var f = { x -> p = x; x }; … }` is the error *p belongs to an enclosing block: as in Java, a block or a lambda inside it can read it, not reassign it*. A variable is reassigned without `$`: `$s = 1` in the body is the error *a variable is reassigned without $: s = …* (`$x = …` on a shell variable stays the error of `=` in an expression, FR-31). A reassignment is an item, not an expression: `a = b = 1`, `f(s = 1)`, `s += 1` and `s++` are not supported.
+- **Names.** A local is a Java identifier written without `$` (`var $x = 1` is an error: a shell variable is set at the start of a line, FR-31). `var`, `return`, `true`, `false`, `null`, `now`, `new`, `_`, `if`, `else`, `for`, `while` and `do` cannot name one. A name already declared in the body, or a parameter of the lambda or of an enclosing lambda, cannot be declared again (*variable s is already defined*), as in Java.
+- **Not supported**, with a message that says what to write: an explicit type (`String s = …` gives *a local variable is declared with var, without a type: var s = …*), `if`, `for`, `while` and `do` at the start of an item (*… is not supported in a block: write a condition as cond ? a : b, a loop with a stream*). Neither `if`/`else` nor loops are part of a block.
+- **Evaluation.** The items run in order, once per call of the block; each call has its own locals, so that recursive calls (`$fact(m)`) and the objects of a pipeline share none. An error in an item ends the block with that error, as an error of its value would (a non-blocking error, the object skipped by `where`, `map`… — FR-36). A block that a cmdlet compiles from a text (`CmdletContext.compile`) has the same body.
+- **A lambda with braces in a Java call or in `$f(…)`** (`s -> { … }`) is a statement lambda, as in Java: its body is that of a block and its value is that of the body. A lambda that has to return a block writes it between parentheses: `s -> ({ … })`.
+- **Completion** (FR-24) proposes the locals declared before the cursor, with the keywords `var` and `return` in a block; after `s.` or `$s.`, the members of the type of the value of `s`.
 
 **FR-34 — Redirections (outside blocks).** `> file` (overwrites), `>> file` (appends) for the output stream; `2> file`, `2>&1` for the error stream. Objects redirected to a file are written in their displayed form.
 
@@ -1992,6 +2016,7 @@ The backlog cmdlets (§12.3) are added **one per mini-iteration**, each with a s
 | 29 | The shell is case-sensitive: options, enum values, units, literals, settings, `ps`, `env` | FR-12, FR-18, FR-19, FR-20 | `docs/acceptance/case-sensitivity.md` |
 | 30 | Configurable prompt: `$prompt`, `$POWERJ_MODE_CURRENT`, `$ansi`, `POWERJ_PROMPT_TIMEOUT_MS` | FR-79 | `docs/acceptance/prompt.md` |
 | 31 | Calling a block held by a variable: `$f(a, b)` | FR-80 | `docs/acceptance/block-call.md` |
+| 32 | Local variables in a block: `{ p -> var s = …; s.toUpperCase() }` | FR-81 | `docs/acceptance/local-variables.md` |
 
 Version 2 will introduce scripting (`if`, `foreach`, functions, `.pj` files).
 
@@ -2017,8 +2042,10 @@ option            = "-" letter { letter } | "--" ident [ "=" value ] | "--" ;
 value             = compound_word | string | number | unit | variable_access | list | word ;
 compound_word     = piece piece { piece } ;   (* pieces without a blank: "my docs"/*, $dir/*.txt, --message="a b" (FR-32c) *)
 piece             = string | variable_access | word ;   (* a variable only at the start of the word or after a string or a variable; a word ends at '"' *)
-block             = "{" ( lambda | expression ) "}" ;
-lambda            = params "->" expression ;                 (* FR-33b *)
+block             = "{" [ params "->" ] body "}" ;
+body              = { body_item ";" } [ "return" ] expression [ ";" ] ;   (* FR-81 *)
+body_item         = "var" ident "=" expression | ident "=" expression | expression ;
+lambda            = params "->" ( expression | "{" body "}" ) ;   (* FR-33b; with braces: a statement lambda, FR-81 *)
 params            = ident | "(" [ ident { "," ident } ] ")" ;
 redirection       = ( ">" | ">>" | "2>" | "2>>" ) path | "2>&1" ;
 

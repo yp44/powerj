@@ -113,6 +113,7 @@ PJ> $l = List.of("b", "a", "ccc")
 PJ> $l.stream().filter(s -> s.length() > 1).toList()  # lambdas → functional interfaces
 PJ> $l | map String::toUpperCase                     # method references
 PJ> $add = { (a, b) -> a + b }; $add(1, 2)           # a block in a variable is called as a function
+PJ> $hi = { p -> var s = "Hi " + p; s.toUpperCase() }  # local variables, then the value of the block
 PJ> (ls)*.name                                       # *. applies .name to each element
 PJ> [long] 5 ; import java.security.*                # casts, imports (java.util, java.io, java.nio.file, java.time… by default)
 PJ> "today is $(LocalDate.now().dayOfWeek)"         # $( … ) inside strings, """ text blocks
@@ -276,7 +277,7 @@ PowerJ keeps its files in `~/.powerj/` (`%USERPROFILE%\.powerj\` on Windows, or 
 $git = { args -> new String(new ProcessBuilder(args).directory($pwd.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD)
                  .start().getInputStream().readAllBytes()).strip() }
 # "1\t2" from git rev-list → " ↑2 ↓1": commits ahead of and behind the upstream
-$aheadBehind = { counts -> counts.isEmpty() ? "" : " ↑" + counts.split("\t")[1] + " ↓" + counts.split("\t")[0] }
+$aheadBehind = { counts -> var c = counts.split("\t"); counts.isEmpty() ? "" : " ↑" + c[1] + " ↓" + c[0] }
 $prompt = { ($? ? "" : $ansi.red("✗ ")) + "PJ " + $pwd + " " + $ansi.green($git(["git", "branch", "--show-current"]))
             + $aheadBehind($git(["git", "rev-list", "--left-right", "--count", "@{u}...HEAD"])) + "> " }
 ```

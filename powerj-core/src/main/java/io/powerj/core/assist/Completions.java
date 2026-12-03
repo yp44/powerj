@@ -133,7 +133,7 @@ public final class Completions {
         }
         if (before == ':' && identStart >= 2 && line.charAt(identStart - 2) == ':') {
             String receiver = LineText.receiverText(line, identStart - 2);
-            return new Result(identStart, fragment, MemberCompleter.methodReferences(types.typeOf(receiver, types.scope(line, frame))));
+            return new Result(identStart, fragment, MemberCompleter.methodReferences(types.typeOf(receiver, types.scope(line.substring(0, identStart), frame))));
         }
         boolean head = frame.kind == Frame.Kind.COMMAND && LineText.isHead(line, frame, identStart);
         if (before == '.') {
@@ -146,7 +146,7 @@ public final class Completions {
             }
             if (frame.kind != Frame.Kind.COMMAND || head || isExpressionReceiver(receiver)
                     || isExpressionStage(line, frame, dot)) {
-                TypeInfo type = types.typeOf(receiver, types.scope(line, frame));
+                TypeInfo type = types.typeOf(receiver, types.scope(line.substring(0, identStart), frame));
                 if (spread) {
                     type = TypeInference.elementOf(type);
                 }

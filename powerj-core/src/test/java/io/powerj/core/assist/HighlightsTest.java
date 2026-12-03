@@ -78,6 +78,19 @@ class HighlightsTest {
         assertThat(colored("ls | map { f -> f.name } ; (f.size)", Kind.UNKNOWN)).isEqualTo("f.size");
     }
 
+    /** FR-81: a local variable is an expression in parentheses, as a parameter is, until its block ends. */
+    @Test
+    void parenthesizedLocalVariablesAreNotCommands() {
+        assertThat(colored("ls | map { f -> var s = f.name; (s.length) + (s) }", Kind.UNKNOWN)).isEmpty();
+        assertThat(colored("ls | map { var n = $_.size;\n  (n) }", Kind.UNKNOWN)).isEmpty();
+        // outside the block, or a word that only ends with var, is no local
+        assertThat(colored("ls | map { var s = 1; s } ; (s.size)", Kind.UNKNOWN)).isEqualTo("s.size");
+        assertThat(colored("ls | map { avar s = 1; (s.x) }", Kind.UNKNOWN)).isEqualTo("s.x");
+        assertThat(colored("ls | map { var s == 1; (s.x) }", Kind.UNKNOWN)).isEqualTo("s.x");
+        // a reassignment is no command either
+        assertThat(colored("ls | map { f -> var s = f.name; s = s + \"!\"; f = 1; (s.length) }", Kind.UNKNOWN)).isEmpty();
+    }
+
     @Test
     void aStringWithAnInterpolationOfStringsIsOneString() {
         String line = "git commit -m \"on $(f(\"y\")) done\" ; ls";

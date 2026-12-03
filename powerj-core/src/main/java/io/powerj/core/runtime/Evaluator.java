@@ -4,6 +4,7 @@ import java.io.File;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -39,14 +40,15 @@ import io.powerj.fs.Globs;
 /**
  * Evaluates expressions: arguments, values at the start of a line, contents of {@code { … }} blocks, Java
  * calls (specification §3.13). The current object {@code $_} is bound by {@link #CURRENT} during the evaluation
- * of a block; the parameters of a lambda ({@code f -> …}) by {@link #LOCALS} (FR-33b).
+ * of a block; the parameters of a lambda ({@code f -> …}) and the local variables of a block ({@code var s = …;}) by
+ * {@link #LOCALS} (FR-33b, FR-81).
  */
 public final class Evaluator {
 
     /** Current object {@code $_} of a block. */
     static final ScopedValue<Object> CURRENT = ScopedValue.newInstance();
 
-    /** Parameters of the lambda being evaluated, by name. */
+    /** Parameters of the lambda being evaluated and its local variables (FR-81), by name. */
     static final ScopedValue<Map<String, Object>> LOCALS = ScopedValue.newInstance();
 
     /** {@code null} value in {@link #LOCALS}. */
@@ -241,12 +243,46 @@ public final class Evaluator {
                     Operators.bool(Operator.AND, evaluate(condition)) ? evaluate(whenTrue) : evaluate(whenFalse);
             case Ast.ListLiteral(var elements) -> ShellLists.of(values(elements));
             case Ast.Now() -> Instant.now();
+            case Ast.BlockBody(var items, var result) -> body(items, result);
         };
     }
 
-    /** Parameters of the current lambdas, captured by a block or a lambda created here. */
+    /** Parameters and local variables of the current lambdas, captured by a block or a lambda created here. */
     private static Map<String, Object> captured() {
         return LOCALS.isBound() ? LOCALS.get() : Map.of();
+    }
+
+    /**
+     * A body with local variables (FR-81): its items in order, then its value. A local is bound in {@link #LOCALS} from
+     * the next item on, as a parameter is: read as {@code s} or {@code $s}, captured by a block created after it; a
+     * reassignment {@code s = …} binds it again for the items that follow. Each call of the block runs its body afresh,
+     * so its locals belong to that call.
+     */
+    private Object body(List<Ast.BlockItem> items, Expression result) throws InterruptedException {
+        Map<String, Object> locals = captured();
+        for (Ast.BlockItem item : items) {
+            switch (item) {
+                case Ast.LocalVariable(var name, var value) -> locals = bound(locals, name, within(locals, value));
+                case Ast.Assignment(var name, var value) -> locals = bound(locals, name, within(locals, value));
+                case Ast.Effect(var expression) -> within(locals, expression);
+            }
+        }
+        return within(locals, result);
+    }
+
+    /**
+     * {@code locals} with {@code name} bound to {@code value}. A block already made keeps the value it captured: the
+     * parser makes sure that no block uses a variable that is reassigned (FR-81).
+     */
+    private static Map<String, Object> bound(Map<String, Object> locals, String name, Object value) {
+        Map<String, Object> next = new HashMap<>(locals);
+        next.put(name, value == null ? NULL : value);
+        return Map.copyOf(next);
+    }
+
+    /** {@code expression} evaluated with these locals. */
+    private Object within(Map<String, Object> locals, Expression expression) throws InterruptedException {
+        return ScopedValue.where(LOCALS, locals).call(() -> evaluate(expression));
     }
 
     private List<Object> values(List<Expression> expressions) throws InterruptedException {
