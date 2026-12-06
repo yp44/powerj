@@ -3,6 +3,7 @@ package io.powerj.core.runtime;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -15,7 +16,10 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -72,8 +76,17 @@ public final class Interpreter implements CommandCatalog {
      * number is still the latest; {@code null} if no line failed while an {@code err} handler waited.
      */
     private final AtomicReference<LineFailure> failure = new AtomicReference<>();
+    /**
+     * The turn of the session (FR-82): a line with its handlers, or the {@code job-end} handlers, never both at once.
+     * Fair: the handlers of a job that ends while a line runs come right after it, before the next line.
+     */
+    private final ReentrantLock turn = new ReentrantLock(true);
+    /** Under whom the {@code job-end} handlers run: the shell's supervisor; {@code null}: in their thread, inline. */
+    private volatile Supervisor jobEndSupervisor;
     /** Where the output of the {@code job-end} handlers goes, in one text; {@code null}: straight to {@link #io}. */
-    private volatile Consumer<String> asynchronousOutput;
+    private volatile Consumer<String> jobEndOutput;
+    /** {@code true} while {@code job-end} handlers run. */
+    private final AtomicBoolean jobEndRunning = new AtomicBoolean();
     /** The thread of the {@code job-end} handlers, created when the first one is needed (FR-82). */
     private ExecutorService jobEnds;
 
@@ -126,11 +139,44 @@ public final class Interpreter implements CommandCatalog {
     }
 
     /**
-     * Where what the {@code job-end} handlers show goes (FR-82): they run while the user types, so the shell prints it
-     * above the line being typed. Without one, it goes to the outputs of the shell as it comes.
+     * How the {@code job-end} handlers run (FR-82). They wait for the {@linkplain #turn() turn}: they run when no line
+     * does, at the prompt or between two lines of a script. Each runs under {@code supervisor}, the shell's, which Ctrl+C
+     * reaches at the prompt; a Ctrl+C that stops one of them is then forgotten, so that it does not cancel the next line.
+     * What they show goes to {@code output} in one text, since the user may be typing (the interactive shell prints it
+     * above the line being typed), or to the outputs of the shell if {@code output} is {@code null}. Without this call
+     * they run in their own thread ({@link Supervisor#inline}), and show on the outputs.
      */
-    public void asynchronousOutput(Consumer<String> output) {
-        this.asynchronousOutput = output;
+    public void jobEnds(Supervisor supervisor, Consumer<String> output) {
+        this.jobEndSupervisor = supervisor;
+        this.jobEndOutput = output;
+    }
+
+    /** The turn of the session, held until {@link #close()}: given back once. */
+    @FunctionalInterface
+    public interface Turn extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /**
+     * Takes the turn of the session, waiting for it if need be, until {@link Turn#close()}. The shell holds it for each
+     * line with its handlers, and the {@code job-end} handlers wait for it (FR-82): they never run while a line does, so
+     * a {@code cd}, an {@code env --set} or an assignment of theirs never changes the session under a running line.
+     * Reentrant: the thread that holds it may take it again.
+     */
+    public Turn turn() {
+        turn.lock();
+        return turn::unlock;
+    }
+
+    /** {@code true} if another thread holds the turn: {@link #turn()} would wait for it. */
+    public boolean turnTaken() {
+        return turn.isLocked() && !turn.isHeldByCurrentThread();
+    }
+
+    /** As {@link #turn()}, waiting {@code timeout} at most: empty if the turn did not come by then. */
+    public Optional<Turn> turn(Duration timeout) throws InterruptedException {
+        return turn.tryLock(timeout.toNanos(), TimeUnit.NANOSECONDS) ? Optional.of(turn::unlock) : Optional.empty();
     }
 
     /** Consent asked before loading a module that uses native code (FR-77); none by default: it is not loaded. */
@@ -425,26 +471,56 @@ public final class Interpreter implements CommandCatalog {
     }
 
     /**
-     * A background job has ended (FR-75): the {@code job-end} handlers run at once (FR-82), one job after the other, on a
-     * thread of their own, since the shell may be waiting for a line. Ctrl+C does not reach them.
+     * A background job has ended (FR-75): the {@code job-end} handlers run as soon as no line runs (FR-82), one job after
+     * the other, on a thread of their own, since the shell may be waiting for a line; see {@link #jobEnds}. If the
+     * handlers of a job before still run, a message says that this job's wait for them.
      */
     private void jobEnded(Job job) {
-        if (session.eventHandlers().has(ShellEvent.JOB_END)) {
-            jobEnds().execute(() -> {
-                Consumer<String> output = asynchronousOutput;
-                if (output == null) {
-                    fire(JobEvent.of(job), io, Supervisor::inline);
-                    return;
-                }
-                var text = new StringWriter();
-                var buffer = new PrintWriter(text);
-                fire(JobEvent.of(job), new ShellIo(buffer, buffer::println, false, io.width(), ConsoleInput.NONE,
-                        io.colors()), Supervisor::inline);
-                String shown = text.toString().stripTrailing();
-                if (!shown.isEmpty()) {
-                    output.accept(shown);
-                }
-            });
+        if (!session.eventHandlers().has(ShellEvent.JOB_END)) {
+            return;
+        }
+        if (jobEndRunning.get()) {
+            show(Messages.get("onEvent.jobEndWaits", job.id()));
+        }
+        jobEnds().execute(() -> {
+            try (var _ = turn()) {
+                jobEndRunning.set(true);
+                runJobEnd(job);
+            } finally {
+                jobEndRunning.set(false);
+                Thread.interrupted(); // a Ctrl+C that stopped an inline handler stops nothing else of this thread
+            }
+        });
+    }
+
+    private void runJobEnd(Job job) {
+        Supervisor supervisor = jobEndSupervisor;
+        BiFunction<String, Supervisor.Task, Outcome> runner = supervisor == null ? Supervisor::inline : supervisor::run;
+        Consumer<String> output = jobEndOutput;
+        if (output == null) {
+            fire(JobEvent.of(job), io, runner);
+        } else {
+            var text = new StringWriter();
+            var buffer = new PrintWriter(text);
+            fire(JobEvent.of(job), new ShellIo(buffer, buffer::println, false, io.width(), ConsoleInput.NONE,
+                    io.colors()), runner);
+            String shown = text.toString().stripTrailing();
+            if (!shown.isEmpty()) {
+                output.accept(shown);
+            }
+        }
+        if (supervisor != null) {
+            supervisor.interrupted(); // a Ctrl+C at the prompt that stopped one of them does not cancel the next line
+        }
+    }
+
+    /** A message of the {@code job-end} handlers, which comes while the user may type. */
+    private void show(String message) {
+        Consumer<String> output = jobEndOutput;
+        if (output == null) {
+            io.errors().accept(message);
+        } else {
+            output.accept(message);
         }
     }
 

@@ -76,6 +76,10 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 51 | Put `on-event line-start { "profile start" } --name start` and `"profile line"` in `profile.pj`; restart | `profile line`, with no `profile start` before it; `profile start` comes before the first line typed. Remove the lines from `profile.pj`. |
 | 52 | `on-event --remove start,end`; `on-event job-end { e -> "job " + e.job.id + " ended, exit " + e.job.exitCode } --name jobs-done`; then `cmd /c "timeout /t 2 >nul & exit 3" &` (Windows) or `sh -c "sleep 2; exit 3" &`, and start typing `"abc` without pressing Enter | `[1] <pid>`; about two seconds later `job 1 ended, exit 3` is printed above the line, which keeps `"abc`. |
 | 53 | Finish the line, `"abc"`, then Enter | `abc`, then `[1] done … (exit 3)` before the prompt: the notice stays. |
+| 54 | `cmd /c "timeout /t 1 >nul" &` (Windows) or `sh -c "sleep 1" &`, then at once `"start"; Thread.sleep(3000); "end"` | `start`, `end`, then `job 1 ended, exit 0`: the handler waited for the line. |
+| 55 | `on-event job-end { Thread.sleep(60000) } --name slow`; `sh -c "sleep 1" &` (or `cmd /c "timeout /t 1 >nul" &`) twice; wait 2 s | `on-event: job … has ended; its job-end handlers wait for those that still run (Ctrl+C at the prompt stops the one that runs)`. |
+| 56 | Press Ctrl+C at the prompt, twice, with a second between; then `"next"` | `on-event job-end slow (prompt): interrupted`, twice (one per job); then `next`, without `^C`: the next line is not cancelled. |
+| 57 | `sh -c "sleep 1" &` (or `cmd /c "timeout /t 1 >nul" &`); wait 2 s; `"next"`; then Ctrl+C | `the line waits for the job-end handlers that run (Ctrl+C stops the one that runs)`; after Ctrl+C, `on-event job-end slow (prompt): interrupted`, then `next`. `on-event --remove slow,jobs-done`. |
 
 ## Notes
 
@@ -83,7 +87,8 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
   duplicates, and `--remove` takes names only.
 - The handlers run outside of any line, as `$prompt`: `$?`, `$exit`, `$last` and `$errors` stay those of the last line.
 - No handler triggers an event: a `cd` in a `cd` handler, or a handler that fails, runs no handler.
-- Ctrl+C in a `cd` handler stops the line of the `cd` too; Ctrl+C does not reach a `job-end` handler.
+- Ctrl+C in a `cd` handler stops the line of the `cd` too; Ctrl+C at the prompt stops a `job-end` handler.
+- A `job-end` handler never runs while a line does: it waits for the line and its handlers to end.
 - The `line` of the event is the text the user typed: it is never written to the log.
 - Nothing runs after `SIGKILL` (`kill -9`), a crash of the JVM or a power cut.
 - Ctrl+C reaches the native command and the shell together: a native command that ends on the signal before the shell

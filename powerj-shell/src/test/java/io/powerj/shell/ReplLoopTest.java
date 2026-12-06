@@ -17,6 +17,8 @@ import org.jline.reader.UserInterruptException;
 import org.jline.terminal.Terminal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.powerj.core.BuildInfo;
@@ -73,6 +75,7 @@ class ReplLoopTest {
         var session = new Session(tmp, tmp, Map.of("PATH", ""));
         var interpreter = new Interpreter(session, new ShellIo(out, errors::print, false, () -> 120), Map.of(),
                 CmdletRegistry.discover());
+        interpreter.jobEnds(supervisor, null); // as InteractiveShell does, without a line editor to print above
         var prompt = new PromptRenderer(session, new ModeController(), terminal, false);
         LineEditor editor = text -> {
             prompts.add(text);
@@ -239,6 +242,82 @@ class ReplLoopTest {
             }
             terminal.raise(Terminal.Signal.INT);
         });
+    }
+
+    /** Review of #268: a job-end handler waits for the line that runs, then runs before the next prompt (FR-82). */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // sleep
+    void aJobEndHandlerRunsWhileTheShellWaitsForALineNeverDuringOne() throws Exception {
+        line("on-event job-end { e -> \"job \" + e.job.id + \" ended\" } --name told");
+        line("/bin/sleep 0.1 &"); // the session has no PATH
+        line("\"line starts\"; Thread.sleep(1500); \"line ends\"");
+        line("exit 0");
+
+        assertThat(run()).isZero();
+
+        int ends = lastScreen.indexOf("line ends");
+        assertThat(ends).isPositive();
+        assertThat(lastScreen.indexOf("job 1 ended")).isGreaterThan(ends);
+    }
+
+    /** Ctrl+C while a line is typed stops a job-end handler that runs, and cancels no line (review of #268, FR-82). */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // sleep
+    void ctrlCAtThePromptStopsAJobEndHandlerThatRuns() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event job-end { e -> var w = " + sleeper(started) + " } --name slow");
+        line("/bin/sleep 0.1 &"); // the session has no PATH
+        events.add(_ -> {
+            long deadline = System.nanoTime() + 20_000_000_000L;
+            while (!java.nio.file.Files.exists(started) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            throw new UserInterruptException(""); // Ctrl+C while the handler sleeps, the user being at the prompt
+        });
+        line("\"next line\"");
+        line("exit 0");
+
+        assertThat(run()).isZero();
+
+        assertThat(lastScreen).contains("on-event job-end slow (prompt): interrupted", "next line")
+                .doesNotContain("^C"); // the Ctrl+C that stopped the handler did not cancel the next line
+        assertThat(lastScreen.indexOf("interrupted")).isLessThan(lastScreen.indexOf("next line"));
+    }
+
+    /** A line typed while a job-end handler runs waits for it and says so; Ctrl+C then stops the handler, not the line. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // sleep
+    void aLineTypedWhileAJobEndHandlerRunsWaitsForIt() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event job-end { e -> var w = " + sleeper(started) + " } --name slow");
+        line("/bin/sleep 0.1 &"); // the session has no PATH
+        events.add(_ -> {
+            long deadline = System.nanoTime() + 20_000_000_000L;
+            while (!java.nio.file.Files.exists(started) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            return "\"next line\""; // typed while the handler sleeps
+        });
+        line("exit 0");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            Thread.ofVirtual().start(() -> { // Ctrl+C once the line says that it waits
+                long deadline = System.nanoTime() + 20_000_000_000L;
+                while (!screen.screen().contains("the line waits") && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                screen.terminal().raise(Terminal.Signal.INT);
+            });
+
+            assertThat(repl.run(BUILD)).isZero();
+
+            String shown = screen.screen();
+            assertThat(shown).contains("the line waits for the job-end handlers that run (Ctrl+C stops the one that runs)",
+                    "on-event job-end slow (prompt): interrupted", "next line").doesNotContain("^C");
+            assertThat(shown.indexOf("the line waits")).isLessThan(shown.indexOf("interrupted"));
+            assertThat(shown.indexOf("interrupted")).isLessThan(shown.lastIndexOf("next line"));
+        }
     }
 
     /** FR-82: Ctrl+C cancels the line, then the int handlers run, the last declared first, with the cancelled line. */

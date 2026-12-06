@@ -20,7 +20,12 @@ public final class Jobs {
     /** Told of the end of each job, on the thread that sees it end (FR-82, {@code job-end}). */
     private volatile Consumer<Job> ended = _ -> { };
 
-    /** Who is told of the end of a job, on the JDK thread that sees its process end; replaces the one before. */
+    /**
+     * Who is told of the end of a job, on the JDK thread that sees its process end. One only, which replaces the one before:
+     * the {@code job-end} handlers belong to the session, so a second listener would run them twice. Each
+     * {@link Interpreter} sets itself, so the last one built on the session runs them (FR-82); a nested interpreter would
+     * have to give the listener back.
+     */
     void onEnd(Consumer<Job> listener) {
         this.ended = listener;
     }

@@ -51,6 +51,8 @@ final class ScriptMode {
         // Native commands write directly to the process output, even when redirected.
         this.interpreter = new Interpreter(session, new ShellIo(out, errors, true, () -> width), Map.of(), registry);
         input.ifPresent(interpreter::useStandardInput);
+        // The job-end handlers run between two lines, under the supervisor that Ctrl+C reaches (FR-82).
+        interpreter.jobEnds(supervisor, null);
         this.exitHandlers = new ExitHandlers(interpreter, supervisor, errors);
     }
 
@@ -112,48 +114,51 @@ final class ScriptMode {
         for (Profile.Command command : Profile.commands(lines)) {
             String line = command.text();
             String origin = file == null ? "-c" : file + ":" + command.line();
-            NativeRun nativeBefore = session.lastNative().orElse(null);
-            Outcome outcome = supervisor.run(line, () -> {
-                interpreter.execute(line, origin);
-                return List.of();
-            });
-            if (session.exitRequest().isPresent()) {
-                return new End(session.exitRequest().getAsInt());
-            }
-            if (supervisor.interrupted() || outcome instanceof Outcome.Cancelled) {
-                if (!session.eventHandlers().has(ShellEvent.INT)) {
-                    return new End(130, null, "INT");
-                }
-                interpreter.fire(InterruptEvent.of(line), supervisor);
-                supervisor.interrupted(); // a Ctrl+C during the handlers stopped one of them, not the next line
+            // each line holds the turn with its handlers: the job-end handlers run between two lines (FR-82)
+            try (var _ = interpreter.turn()) {
+                NativeRun nativeBefore = session.lastNative().orElse(null);
+                Outcome outcome = supervisor.run(line, () -> {
+                    interpreter.execute(line, origin);
+                    return List.of();
+                });
                 if (session.exitRequest().isPresent()) {
                     return new End(session.exitRequest().getAsInt());
                 }
-                code = 130;
-                continue;
-            }
-            if (outcome instanceof Outcome.Failure(var error)) {
-                errors.accept(error.message());
-            }
-            var failed = interpreter.failure(line, outcome);
-            if (failed.isPresent()) { // before the exit handlers, if the failure stops the script
-                interpreter.fire(failed.get(), supervisor);
-                supervisor.interrupted(); // a Ctrl+C during the handlers stopped one of them, not the next line
-                if (session.exitRequest().isPresent()) {
-                    return new End(session.exitRequest().getAsInt());
+                if (supervisor.interrupted() || outcome instanceof Outcome.Cancelled) {
+                    if (!session.eventHandlers().has(ShellEvent.INT)) {
+                        return new End(130, null, "INT");
+                    }
+                    interpreter.fire(InterruptEvent.of(line), supervisor);
+                    supervisor.interrupted(); // a Ctrl+C during the handlers stopped one of them, not the next line
+                    if (session.exitRequest().isPresent()) {
+                        return new End(session.exitRequest().getAsInt());
+                    }
+                    code = 130;
+                    continue;
                 }
-            }
-            if (outcome instanceof Outcome.Failure(var error)) {
-                return new End(1, error.cause().orElseGet(() -> new PjException(error)), null);
-            }
-            if (session.lastSucceeded()) {
-                code = 0;
-            } else if (interpreter.hadBlockingError()) {
-                return new End(1, interpreter.blockingError().orElse(null), null);
-            } else {
-                NativeRun nativeAfter = session.lastNative().orElse(null);
-                code = nativeAfter != null && nativeAfter != nativeBefore && nativeAfter.exitCode() != null
-                        && nativeAfter.exitCode() != 0 ? nativeAfter.exitCode() : 1;
+                if (outcome instanceof Outcome.Failure(var error)) {
+                    errors.accept(error.message());
+                }
+                var failed = interpreter.failure(line, outcome);
+                if (failed.isPresent()) { // before the exit handlers, if the failure stops the script
+                    interpreter.fire(failed.get(), supervisor);
+                    supervisor.interrupted(); // a Ctrl+C during the handlers stopped one of them, not the next line
+                    if (session.exitRequest().isPresent()) {
+                        return new End(session.exitRequest().getAsInt());
+                    }
+                }
+                if (outcome instanceof Outcome.Failure(var error)) {
+                    return new End(1, error.cause().orElseGet(() -> new PjException(error)), null);
+                }
+                if (session.lastSucceeded()) {
+                    code = 0;
+                } else if (interpreter.hadBlockingError()) {
+                    return new End(1, interpreter.blockingError().orElse(null), null);
+                } else {
+                    NativeRun nativeAfter = session.lastNative().orElse(null);
+                    code = nativeAfter != null && nativeAfter != nativeBefore && nativeAfter.exitCode() != null
+                            && nativeAfter.exitCode() != 0 ? nativeAfter.exitCode() : 1;
+                }
             }
         }
         return new End(code);

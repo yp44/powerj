@@ -328,7 +328,7 @@ on-event --remove tmp,skip
 - An `err` handler runs after the error message of the line, with `$?`, `$exit` and `$errors` still those of the line; in a script, the error that stops it runs the `err` handlers, then the `exit` handlers. An object that a stage skips is not a failure of the line.
 - A `cd` handler runs right after the `cd`, before the rest of the line: `cd proj && mvn package` already sees what it set. A `cd` to the current directory, or made by `$prompt` or a handler, runs none.
 - A `line-end` handler runs after the `err` or `int` handlers of the line, and before the prompt: a slow one delays the prompt until it ends or Ctrl+C stops it.
-- What a `job-end` handler shows is printed above the line being typed; the `[1] done …` notice still comes before the next prompt ([on-event](docs/acceptance/on-event.md)).
+- A `job-end` handler runs when no line runs: a job that ends during a line is handled once the line has ended, so a `cd` or an `env --set` of the handler never changes the session under it. What it shows is printed above the line being typed, and a line typed while it runs waits for it; Ctrl+C at the prompt stops it; the `[1] done …` notice still comes before the next prompt ([on-event](docs/acceptance/on-event.md)).
 
 **Language.** By default PowerJ follows the display language of the system (French → French, anything else → English). Precedence: system property `-Dpowerj.language`, then `POWERJ_LANG`, then the `language` key of `config.properties`, then the system ([i18n](docs/acceptance/i18n.md)).
 

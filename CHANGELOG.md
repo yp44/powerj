@@ -1866,6 +1866,17 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   the plan, the acceptance sheet and the smoke test follow.
 
 ### Fixed (review of #268)
+- **`job-end` handlers no longer run while a line does** (FR-82): a `cd`, an `env --set` or an assignment of theirs could
+  change the session under a running line (a `cd` during `rm -r *`). The interpreter has a turn (`Interpreter.turn()`, a
+  fair lock): the shell holds it for each line typed with its handlers, a script and the profile for each line; the
+  handlers of a job that ends meanwhile run when it is given back, before the next line. The prompt shows while they
+  run; a line typed then waits for them, and says so (`line.waitsForJobEnd`).
+- **A `job-end` handler that never ends no longer blocks the others silently**: the handlers run under the shell's
+  supervisor (`Interpreter.jobEnds(supervisor, output)`, which replaces `asynchronousOutput`), so Ctrl+C at the prompt stops
+  the one that runs, without cancelling the next line, as does Ctrl+C while a line waits for them; a job that ends meanwhile says that its handlers wait.
+  `Jobs.onEnd` documents that the last interpreter built on a session runs them, once. Tests: `OnJobEndEventTest` (the
+  turn, Ctrl+C, the message, the last interpreter), `ReplLoopTest` and `ScriptModeTest` (the order around a line, Ctrl+C
+  at the prompt).
 - The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
   later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
   as the other writes of an abandoned line are.

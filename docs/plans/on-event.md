@@ -41,7 +41,9 @@ the completion share one description.
    moment of the event. `line` is never logged (FR-60).
 4. **The signals `term`, `hup`, `usr1` are #266.** Here they end the shell and run the `exit` handlers.
 5. **`line-start` and `line-end` run only for the lines typed at the prompt** (as zsh), never for the profile or a script.
-6. **`job-end` runs as soon as the job ends**, printed above the line being typed.
+6. **`job-end` runs as soon as the job ends and no line runs**, printed above the line being typed. The review of #268
+   found that running it during a line let a `cd` of the handler change the directory under a `rm -r *`: the handlers
+   wait for the turn of the session, which a line holds with its handlers, and Ctrl+C at the prompt stops them.
 7. **The handlers that delay the prompt have no time limit**; Ctrl+C stops the one that runs.
 
 The open questions of #265 were not answered explicitly; the recommendations of the issue are applied:
@@ -136,10 +138,16 @@ FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
   unless an `exit` was asked. `ProfileRunner` and `ScriptMode` fire neither.
 - **`job-end`**: `Jobs` tells a listener (`Jobs.onEnd`) of the end of each job, on the JDK thread that sees its process
   end, with the `Job` as it ended. The `Interpreter` listens; if a `job-end` handler waits, it hands the event to a thread
-  of its own, `powerj-job-end`, created when first needed, which runs the handlers one job after the other, with
-  `Supervisor.inline` (nothing to cancel them: Ctrl+C goes to the line or to the line editor). Their output goes in one
-  text to `Interpreter.asynchronousOutput`, which the interactive shell sets to `LineReader.printAbove`; without one
-  (scripts), straight to the outputs of the shell. A block cannot start a job (`&` ends a statement), so no handler starts
+  of its own, `powerj-job-end`, created when first needed, which runs the handlers one job after the other. It first
+  takes the turn of the session (`Interpreter.turn()`, a fair `ReentrantLock`), which `Repl` holds from the end of the
+  input of a line to its last handler (the prompt shows while the handlers run, and a line typed meanwhile waits for
+  them, `line.waitsForJobEnd`), and `ProfileRunner`, `ScriptMode` and `ExitHandlers.run` for each line with its
+  handlers: the handlers never run while a line does. They run under the shell's supervisor, given by
+  `Interpreter.jobEnds(supervisor, output)`, so Ctrl+C at the prompt (`UserInterruptException`, which now cancels too)
+  stops the one that runs; the Ctrl+C is then forgotten. A job that ends while they run prints `onEvent.jobEndWaits`.
+  Their output goes in one text to `output`, `LineReader.printAbove` in the interactive shell; without one (scripts, a
+  dumb terminal), straight to the outputs of the shell. `Jobs.onEnd` keeps one listener, the last interpreter built: the
+  handlers belong to the session, so a second listener would run them twice. A block cannot start a job (`&` ends a statement), so no handler starts
   a job whose end would run the handlers again.
 
 ## Tests
