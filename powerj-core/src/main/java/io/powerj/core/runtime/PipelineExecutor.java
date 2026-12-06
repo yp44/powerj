@@ -9,7 +9,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -200,12 +200,12 @@ final class PipelineExecutor {
         for (int i = 0; i < n - 1; i++) {
             pipes.add(observed.pipe(stages.get(i), stages.get(i + 1)));
         }
-        var blockingErrors = new AtomicBoolean();
+        var blockingError = new AtomicReference<Throwable>(); // the first blocking error of an intermediate stage
         List<Thread> threads = new ArrayList<>(n - 1);
         for (int i = 0; i < n - 1; i++) {
             Source input = i == 0 ? standardInput : pipes.get(i - 1);
             threads.add(stageThread(segments.get(i), input, pipes.get(i), intermediate, stages.get(i), errorSink,
-                    blockingErrors));
+                    blockingError));
         }
         threads.forEach(Thread::start);
         Pipe lastInput = pipes.getLast();
@@ -216,15 +216,15 @@ final class PipelineExecutor {
             lastInput.abort();
             joinAll(threads);
         }
-        if (blockingErrors.get() && !PreviewGuard.active()) {
-            reporter.blocking();
+        if (blockingError.get() != null && !PreviewGuard.active()) {
+            reporter.blocking(blockingError.get());
         }
-        return succeeded && !blockingErrors.get();
+        return succeeded && blockingError.get() == null;
     }
 
     /** The thread of a stage that is not the last one: it runs the segment, then closes its output, however it ends. */
     private Thread stageThread(Segment segment, Source input, Pipe output, ExecutionContext context, StageObserver stage,
-                               Consumer<String> errorSink, AtomicBoolean blockingErrors) {
+                               Consumer<String> errorSink, AtomicReference<Throwable> blockingError) {
         Runnable body = () -> {
             output.onAbort(Thread.currentThread()::interrupt);
             try {
@@ -233,15 +233,15 @@ final class PipelineExecutor {
             } catch (InterruptedException | CancellationException e) {
                 closeQuietly(output);
             } catch (PjException e) {
-                blockingErrors.set(true);
+                blockingError.compareAndSet(null, e);
                 errorSink.accept(reporter.describe(e.error()));
                 closeQuietly(output);
             } catch (StackOverflowError | OutOfMemoryError e) {
-                blockingErrors.set(true);
+                blockingError.compareAndSet(null, e);
                 errorSink.accept(Supervisor.messageOf(e)); // FR-56, as for the last stage: not an internal error
                 closeQuietly(output);
             } catch (Throwable t) {
-                blockingErrors.set(true);
+                blockingError.compareAndSet(null, t);
                 Logger.getLogger(PipelineExecutor.class.getName()).log(Level.SEVERE, "Internal error in a pipeline stage",
                         t);
                 errorSink.accept(Messages.get("error.internal", t));

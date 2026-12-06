@@ -80,11 +80,23 @@ class ErrorReporterTest {
     void theBlockingErrorIsRememberedUntilTheNextLine() {
         assertThat(reporter.hadBlocking()).isFalse();
 
-        reporter.blocking();
+        reporter.blocking(new PjException("failed"));
         assertThat(reporter.hadBlocking()).isTrue();
 
         reporter.reset();
         assertThat(reporter.hadBlocking()).isFalse();
+        assertThat(reporter.blockingError()).isEmpty();
+    }
+
+    /** FR-82: the {@code error} of the exit event is the first one, and the original exception, as {@code $errors} has it. */
+    @Test
+    void theFirstBlockingErrorIsKeptAsItsOriginalException() {
+        var original = new IllegalStateException("boom");
+
+        reporter.blocking(new PjException(PjError.of("failed", original)));
+        reporter.blocking(new IllegalArgumentException("second"));
+
+        assertThat(reporter.blockingError()).containsSame(original);
     }
 
     @Test

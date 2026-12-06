@@ -4,5 +4,9 @@ package io.powerj.shell;
 @FunctionalInterface
 interface LineRunner {
 
-    void run(String line) throws Exception;
+    /**
+     * @param origin where the line comes from, for the handlers that it declares with {@code on-event} (FR-82):
+     *               {@code prompt}, {@code profile.pj:3}
+     */
+    void run(String line, String origin) throws Exception;
 }

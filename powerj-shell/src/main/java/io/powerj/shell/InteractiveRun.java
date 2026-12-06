@@ -21,14 +21,16 @@ final class InteractiveRun {
     private final PowerJHome home;
     private final ShellConfig config;
     private final Session session;
+    private final ProcessEnd process;
 
     InteractiveRun(Environment environment, ShellBootstrap.Terminals terminals, PowerJHome home, ShellConfig config,
-                   Session session) {
+                   Session session, ProcessEnd process) {
         this.environment = environment;
         this.terminals = terminals;
         this.home = home;
         this.config = config;
         this.session = session;
+        this.process = process;
     }
 
     /** @return the exit code of the shell */
@@ -47,6 +49,10 @@ final class InteractiveRun {
             repl.nativeAccess(home.configFile());
             repl.loadModules(home.modulesDir());
             repl.useProfile(home.profileFile(), runProfile);
+            // A signal that ends the process runs the exit handlers (FR-82), before the terminal is restored: the hook
+            // runs its tasks the last added first. Ctrl+C belongs to the line editor.
+            process.atShutdown(() -> repl.exitHandlers().atShutdown(process.signal().orElse(null)));
+            process.watch("TERM", "HUP");
             int code = repl.run(BuildInfo.current());
             try {
                 reader.getHistory().save();

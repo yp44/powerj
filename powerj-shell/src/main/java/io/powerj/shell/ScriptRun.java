@@ -22,11 +22,13 @@ final class ScriptRun {
     private final Environment environment;
     private final PowerJHome home;
     private final Session session;
+    private final ProcessEnd process;
 
-    ScriptRun(Environment environment, PowerJHome home, Session session) {
+    ScriptRun(Environment environment, PowerJHome home, Session session, ProcessEnd process) {
         this.environment = environment;
         this.home = home;
         this.session = session;
+        this.process = process;
     }
 
     /** @return the exit code of the script, 2 if the command line is wrong or the file cannot be read */
@@ -34,6 +36,7 @@ final class ScriptRun {
         var messages = environment.messages();
         List<String> lines;
         List<String> arguments;
+        String source = null; // -c
         if (args.getFirst().equals("-c")) {
             if (args.size() < 2) {
                 messages.println(Messages.get("usage"));
@@ -50,6 +53,7 @@ final class ScriptRun {
                 return 2;
             }
             arguments = args.subList(1, args.size());
+            source = file(args.getFirst()).toString();
         }
         session.setVariable("args", List.copyOf(arguments)); // $args (FR-04d)
         var out = environment.stdoutWriter();
@@ -66,9 +70,23 @@ final class ScriptRun {
         var script = new ScriptMode(session, CmdletRegistry.discover(), out, err::println, width, input);
         script.nativeAccess(home.configFile());
         script.loadModules(home.modulesDir());
-        int code = script.run(lines);
+        // A signal that ends the process runs the exit handlers of the script (FR-82); Ctrl+C is one, as the script has no
+        // line editor to take it.
+        process.atShutdown(() -> {
+            script.exitHandlers().atShutdown(process.signal().orElse(null));
+            out.flush();
+            err.flush();
+        });
+        process.watch("TERM", "HUP", "INT");
+        int code = script.run(lines, source);
         out.flush();
         err.flush();
         return code;
+    }
+
+    /** The name of the file, as the origin of a handler shows it: {@code deploy.pj}. */
+    private static Path file(String typed) {
+        Path name = Path.of(typed).getFileName();
+        return name == null ? Path.of(typed) : name;
     }
 }

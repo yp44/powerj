@@ -21,7 +21,7 @@ import io.powerj.core.runtime.Session;
  * of the shell: {@link Main} only hands it the real process, and a test hands it a folder and a few streams.
  * <p>
  * The pieces that touch the machine are parameters: the {@link Environment} (variables, folders, streams), the way to
- * open a {@link Terminal} and the way to install the log.
+ * open a {@link Terminal}, the way to install the log, and the {@link ProcessEnd} (shutdown hook and signals).
  */
 final class ShellBootstrap {
 
@@ -120,16 +120,26 @@ final class ShellBootstrap {
     private final Environment environment;
     private final Terminals terminals;
     private final Logs logs;
+    private final ProcessEnd process;
 
+    /** A shell that is not the process: no shutdown hook, no signal (the tests). */
     ShellBootstrap(Environment environment, Terminals terminals, Logs logs) {
+        this(environment, terminals, logs, ProcessEnd.NONE);
+    }
+
+    /** @param process what runs when the process ends, and the signals that end it (FR-59, FR-82) */
+    ShellBootstrap(Environment environment, Terminals terminals, Logs logs, ProcessEnd process) {
         this.environment = environment;
         this.terminals = terminals;
         this.logs = logs;
+        this.process = process;
     }
 
     /** The shell of this process. */
     static ShellBootstrap system() {
-        return new ShellBootstrap(Environment.system(), SystemTerminals::open, DiagnosticLog::install);
+        var process = new SystemProcessEnd();
+        return new ShellBootstrap(Environment.system(), environment -> SystemTerminals.open(environment, process),
+                DiagnosticLog::install, process);
     }
 
     /** @return the exit code of the process */
@@ -184,9 +194,9 @@ final class ShellBootstrap {
         var session = new Session(environment.userHome(), startDirectory, environment.variables());
         session.configDirectory(home.dir());
         if (options.script().isEmpty()) {
-            return new InteractiveRun(environment, terminals, home, config, session).run(!options.noProfile());
+            return new InteractiveRun(environment, terminals, home, config, session, process).run(!options.noProfile());
         }
-        return new ScriptRun(environment, home, session).run(options.script());
+        return new ScriptRun(environment, home, session, process).run(options.script());
     }
 
     private int print(String text) {

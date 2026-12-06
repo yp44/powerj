@@ -11,6 +11,7 @@
 #   ci/smoke/languages.sh                English and French messages
 #   ci/smoke/tilde.sh                    ~ is the home folder
 #   ci/smoke/wildcards.sh                wildcards in the arguments of a native command, and the case rule
+#   ci/smoke/on-event.sh                 the exit handlers of on-event, after an error and after SIGTERM (Linux, macOS)
 #   ci/smoke/fx.sh                       the optional JavaFX module, under a virtual display (xvfb)
 #
 # Windows runs the same sessions written for PowerShell (#183): common.ps1, launcher.ps1, profiler.ps1, modules.ps1,

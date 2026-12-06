@@ -1741,6 +1741,40 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `onlyTheLocalsDeclaredBeforeTheCursorAtTheTopLevelOfABlockCount`), `HighlightsTest.parenthesizedLocalVariablesAreNotCommands`,
   `CompletionsTest.localVariablesAndTheirMembers` (`powerj-shell`).
 
+### Added (handlers of the shell's events: `on-event exit { … }`, first step of [#265](https://github.com/yp44/powerj/issues/265))
+- **`on-event` runs a block when the shell ends**, whatever ends it (FR-82): `exit`, Ctrl+D, the end of the input or a
+  terminal that is gone; the last line of a script, `exit`, the terminating error that stops it; a signal that ends the
+  process: `SIGTERM`, `SIGHUP`, the console window closed, and Ctrl+C in a script. `$tmp = Files.createTempDirectory("b");
+  on-event exit { (rm -r $tmp) }` cleans up after a script that fails; `on-event exit { (jobs | kill) }` in `profile.pj`
+  stops the background jobs, which otherwise keep running after the shell (FR-75).
+- **The handlers add up**, unlike bash's `trap`: one typed at the prompt does not replace the profile's. They run from the
+  last declared to the first, once, each under the supervisor (Ctrl+C stops one, the next ones run), outside of any line,
+  as `$prompt` (`$?`, `$exit`, `$last`, `$errors` do not change). `--name` replaces a handler in place, `--remove` takes an
+  id, a name or an event, and `on-event` alone lists them as `EventHandler(id, event, name, action, origin)` records, with
+  where each was declared (`profile.pj:3`, `prompt`, `deploy.pj:12`, `-c`). The arguments are bound as a cmdlet's
+  (`on-event --event exit --action { … }`); an unknown event, an action that is not a block, a lambda of two parameters, a
+  name that is a number or an event are refused with a message that says what to write (English and French).
+- **The block receives the event**: `{ e -> e.exitCode }`, or `$_`. `Event` is a sealed interface (`name`, `line`) with one
+  record per event; `ExitEvent` adds `exitCode`, `error` (the exception that stopped a script, as `$errors` keeps it) and
+  `signal` (`TERM`, `HUP`, `INT`, or `null`). Completion offers its fields after `on-event exit { e -> e.`, and the options
+  and the events of `on-event`.
+- **Errors and exit code**: a handler that fails is reported as `on-event exit #2 (tmp, prompt): …` and the others still
+  run; `exit n` in a handler sets the exit code, as in bash.
+- **Signals**: the shutdown hook runs the handlers within `POWERJ_EXIT_TIMEOUT_MS` (default 3000 ms, at most 30000), and
+  the process still ends with 128 + the number of the signal (143 for `SIGTERM`). A signal that the process ignores
+  (`nohup`) stays ignored.
+- **Changed: one shutdown hook.** The JVM starts its hooks together and in no order; the exit handlers and the restoration
+  of the terminal (FR-59) are now tasks of one hook, the terminal last, and JLine's own hook, which closed the terminal at
+  the same time, is turned off. `ShellBootstrap` takes a `ProcessEnd` (hook and signals; `NONE` in the tests).
+- `OnEvent`, `EventHandlers`, `EventHandler`, `Event`, `ExitEvent`, `ShellEvent`, `ProcessSignals` (`powerj-core`);
+  `ExitHandlers`, `ProcessEnd`, `SystemProcessEnd` (`powerj-shell`); `Interpreter.execute(line, origin)`, `fire`,
+  `lastLine`, `blockingError`. The specification has FR-82 (`Status: partial`) and updates FR-04, FR-04d, FR-59, FR-75;
+  plan [on-event.md](docs/plans/on-event.md); acceptance sheet [on-event.md](docs/acceptance/on-event.md); README. The
+  events `int`, `err`, `cd`, `line-start`, `line-end` and `job-end` are the next steps.
+- Tests: `OnEventTest` (19), `OnEventCompletionTest` (5), `ExitHandlersTest` (6), `ErrorReporterTest` (the first blocking
+  error), `ReplLoopTest` (3), `ReplTest.aHandlerOfTheProfileKnowsWhereItWasDeclared`, `ScriptModeTest` (6),
+  `ExitSignalTest` (a real `SIGTERM` to a child JVM, Linux and macOS); smoke test `ci/smoke/on-event.sh`.
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

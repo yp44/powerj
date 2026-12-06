@@ -187,6 +187,44 @@ class ReplLoopTest {
         assertThat(lastScreen).contains("history: no command matches !nothing");
     }
 
+    /** FR-82: the exit handlers run when the loop ends, the last declared first, and keep the exit code. */
+    @Test
+    void theExitHandlersRunAfterExit() throws Exception {
+        line("on-event exit { e -> \"bye \" + e.exitCode }");
+        line("on-event exit { \"first\" }");
+        line("exit 3");
+
+        assertThat(run()).isEqualTo(3);
+
+        assertThat(lastScreen).contains("first");
+        assertThat(lastScreen.indexOf("first")).isLessThan(lastScreen.indexOf("bye 3"));
+    }
+
+    /** FR-82: Ctrl+D ends the shell too, and {@code exit n} in a handler sets the code, as in bash. */
+    @Test
+    void theExitHandlersRunAfterCtrlDAndMaySetTheCode() throws Exception {
+        line("on-event exit { (exit 4) }");
+        ctrlD();
+
+        assertThat(run()).isEqualTo(4);
+    }
+
+    /** FR-82: the handlers run once, even if the shutdown hook comes after the loop. */
+    @Test
+    void theExitHandlersRunOnce() throws Exception {
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            line("on-event exit { \"once\" }");
+            ctrlD();
+
+            repl.run(BUILD);
+            repl.exitHandlers().atShutdown("TERM");
+            ExitHandlersTest.settle();
+
+            assertThat(screen.screen().split("once", -1)).hasSize(2);
+        }
+    }
+
     @Test
     void theSignalHandlerThatWasThereIsPutBackWhenTheLoopEnds() throws Exception {
         try (var screen = new TestTerminal("")) {
