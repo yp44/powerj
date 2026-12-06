@@ -95,10 +95,13 @@ FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
   (`ShutdownHooks.runTasks()`, `SystemTerminals.restore`). JLine reads the property each time it is given a task, until
   its hook is added, so it stays set for the life of the process: a terminal that a module builds later adds no hook that
   would close ours beside the handlers, and is still restored. The tests use `ProcessEnd.NONE`.
-- **Which signal**: `ProcessSignals` (core) records `TERM` and `HUP` (`INT` in a script until step 2, which handles it),
+- **Which signal**: `JvmSignals` (shell) records `TERM` and `HUP` (`INT` in a script until step 2, which handles it),
   then calls the JVM's own handler, which ends the process with 143 or 129 and runs the hooks.
-  Through `sun.misc.Signal` by reflection, as JLine does: compiling against it is a warning that `-Werror` refuses, and
-  only the core may use reflection (ArchUnit). A signal that the process ignores (`nohup`, `SIGINT` of a background job
+  Through `sun.misc.Signal` by reflection, as JLine does: compiling against it is a warning that `-Werror` refuses.
+  ArchUnit allows reflection in the engine only (#130, about reading objects): `JvmSignals` is exempt by name. It was
+  `io.powerj.core.runtime.ProcessSignals` until the review of #268, which found that the signals of the process are a
+  concern of the shell, not of the engine; the new name tells it from `io.powerj.fs.ProcessSignals`, which signals other
+  processes. A signal that the process ignores (`nohup`, `SIGINT` of a background job
   of a non-interactive shell) keeps being ignored; a platform without the signal (`HUP` on Windows) skips it.
 - **Completion**: the options, the events after `--event` or as the first argument (`exit,` too), the events and the
   names after `--remove`; `on-event exit { e -> e.` and `$_.` offer the fields of `ExitEvent`, `Event`'s for several events.
@@ -114,7 +117,7 @@ FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
   once per line, so the second Ctrl+C that abandons it runs them no more. `ProfileRunner` stops the profile, then calls the
   same method outside of the prefix `profile.pj:3: ` of its errors.
 - **Script**: Ctrl+C used to reach the JVM's own handler, which ended the process (130) and ran the `exit` handlers from the
-  shutdown hook, while the line still ran. The script now takes `SIGINT` (`ProcessEnd.handle`, `ProcessSignals.handle`:
+  shutdown hook, while the line still ran. The script now takes `SIGINT` (`ProcessEnd.handle`, `JvmSignals.handle`:
   the handler that was there does not run) and calls `ScriptMode.interrupt()`, which cancels the line as the interactive
   shell does. After a cancelled line: without an `int` handler, the end `End(130, null, "INT")`, so the `exit` handlers
   run in the thread of the script, without a time limit, after the line has stopped; with one, the handlers, then the

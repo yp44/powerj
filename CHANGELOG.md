@@ -1766,8 +1766,8 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - **Changed: one shutdown hook.** The JVM starts its hooks together and in no order; the exit handlers and the restoration
   of the terminal (FR-59) are now tasks of one hook, the terminal last, and JLine's own hook, which closed the terminal at
   the same time, is turned off. `ShellBootstrap` takes a `ProcessEnd` (hook and signals; `NONE` in the tests).
-- `OnEvent`, `EventHandlers`, `EventHandler`, `Event`, `ExitEvent`, `ShellEvent`, `ProcessSignals` (`powerj-core`);
-  `ExitHandlers`, `ProcessEnd`, `SystemProcessEnd` (`powerj-shell`); `Interpreter.execute(line, origin)`, `fire`,
+- `OnEvent`, `EventHandlers`, `EventHandler`, `Event`, `ExitEvent`, `ShellEvent` (`powerj-core`);
+  `ExitHandlers`, `ProcessEnd`, `SystemProcessEnd`, `JvmSignals` (`powerj-shell`); `Interpreter.execute(line, origin)`, `fire`,
   `lastLine`, `blockingError`. The specification has FR-82 (`Status: partial`) and updates FR-04, FR-04d, FR-59, FR-75;
   plan [on-event.md](docs/plans/on-event.md); acceptance sheet [on-event.md](docs/acceptance/on-event.md); README. The
   events `int`, `err`, `cd`, `line-start`, `line-end` and `job-end` are the next steps.
@@ -1787,7 +1787,7 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   whose last line was cancelled ends with 130. A script started with `SIGINT` ignored keeps ignoring it.
 - A line counts as cancelled when Ctrl+C came while it ran, even if it ended by itself: the `SIGINT` of the terminal
   reaches its native command too, which can end before the line sees the cancellation. `Supervisor.interrupted()` tells
-  it; `ProcessSignals.handle` takes a signal instead of letting it end the process (`ProcessEnd.handle`).
+  it; `JvmSignals.handle` takes a signal instead of letting it end the process (`ProcessEnd.handle`).
 - `InterruptEvent` (`powerj-core`); the specification updates FR-03, FR-04d and FR-82; the plan, the acceptance sheet,
   the README and the smoke test have the event.
 - Tests: `SupervisorTest.interruptedTellsOnceThatACtrlCCame`, `OnEventTest.aHandlerOfSeveralEventsIsOneHandlerPerEvent`,
@@ -1896,6 +1896,10 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - **In a script, a Ctrl+C between two lines cancels the next one before it starts** (FR-82): that line ran in full, then
   counted as cancelled, so the script stopped with 130 or the `int` handlers ran, after it. It now does not run.
   Test: `ScriptModeTest`.
+- **The signals of the JVM moved to the shell** (`refactor`): `io.powerj.core.runtime.ProcessSignals` is now
+  `io.powerj.shell.JvmSignals`, package-private. Only the shell used it; it was in the engine because ArchUnit allows
+  reflection there only. The rule of #130 now exempts this one class by name, with the reason (ADR 0011): it reflects on
+  `sun.misc.Signal`, not on the objects of a command. The new name tells it from `io.powerj.fs.ProcessSignals`.
 - The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
   later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
   as the other writes of an abandoned line are.
