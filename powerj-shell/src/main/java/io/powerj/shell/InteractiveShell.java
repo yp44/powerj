@@ -67,13 +67,14 @@ final class InteractiveShell {
             var previewer = new Previewer(reader, interpreter, completions, terminal::getColumns, colors, modes);
             previewer.bind(prompt::forJLine);
             new Perfer(interpreter, modes).bind(reader, prompt::forJLine);
-            // What the job-end handlers show comes while the user types: above the line, as JLine does (FR-82).
-            interpreter.asynchronousOutput(reader::printAbove);
             afterInput = () -> {
                 previewer.reset(); // stops the evaluation of the line being previewed (FR-66)
                 reader.notice(null);
             };
         }
+        // The job-end handlers run while the shell waits for a line, under its supervisor: Ctrl+C at the prompt stops the
+        // one that runs. What they show comes while the user types: above the line, as JLine does (FR-82).
+        interpreter.jobEnds(supervisor, interactive ? reader::printAbove : null);
         return new Repl(reader::readLine, terminal, supervisor, session, interpreter, prompt, errors, afterInput);
     }
 

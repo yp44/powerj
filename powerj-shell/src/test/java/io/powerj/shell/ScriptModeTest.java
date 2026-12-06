@@ -203,6 +203,17 @@ class ScriptModeTest {
         assertThat(output()).isEqualTo("-c\n");
     }
 
+    /** Review of #268: a job-end handler waits for the line that runs, then runs before the next one (FR-82). */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // sleep
+    void aJobEndHandlerRunsBetweenTwoLinesNeverDuringOne() {
+        int code = runFile("deploy.pj", "on-event job-end { e -> \"job \" + e.job.id + \" ended\" } --name told",
+                "sleep 0.1 &", "\"line starts\"; Thread.sleep(1500); \"line ends\"", "\"next line\"");
+
+        assertThat(code).isZero();
+        assertThat(output()).startsWith("[1] ").endsWith("\nline starts\nline ends\njob 1 ended\nnext line\n");
+    }
+
     /** Amendment 1 of #265: a script can always remove what it may have declared, and goes on. */
     @Test
     void aScriptRemovesAHandlerThatDoesNotExistAndGoesOn() {

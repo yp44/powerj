@@ -58,7 +58,7 @@ final class ExitHandlers {
      */
     int run(int code, Throwable error, String signal) {
         if (started.compareAndSet(false, true)) {
-            try {
+            try (var _ = interpreter.turn()) { // a job-end handler that runs ends first, under Ctrl+C (FR-82)
                 interpreter.fire(ExitEvent.of(interpreter.lastLine(), code, error, signal), supervisor);
             } finally {
                 finished.countDown();

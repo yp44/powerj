@@ -62,7 +62,7 @@ public final class Repl {
         this.afterInput = Objects.requireNonNull(afterInput, "afterInput");
         this.out = terminal.writer();
         this.profileRunner = new ProfileRunner(supervisor, session, this::execute, errors, out, this::interrupted,
-                this::ended);
+                this::ended, interpreter::turn);
         this.exitHandlers = new ExitHandlers(interpreter, supervisor, errors::print);
     }
 
@@ -108,6 +108,10 @@ public final class Repl {
      * Around each line typed that is not blank, the {@code line-start} handlers run before it and the {@code line-end}
      * handlers after it, after those of {@code int} or {@code err} and before the next prompt (FR-82). Not after
      * {@code exit}: the {@code exit} handlers come then.
+     * <p>
+     * The shell holds the {@linkplain Interpreter#turn() turn} from the end of the input of a line to its last handler:
+     * the {@code job-end} handlers run only while it waits for a line (FR-82), and a line typed meanwhile waits for them.
+     * Ctrl+C, at the prompt or while the line waits, stops the one that runs.
      *
      * @return the shell's exit code: that of {@code exit n}, possibly called by a handler
      */
@@ -143,7 +147,8 @@ public final class Repl {
             try {
                 line = editor.readLine(prompt.forJLine());
             } catch (UserInterruptException _) {
-                continue; // Ctrl+C during input: the line is cleared
+                supervisor.cancel(); // Ctrl+C during input: the line is cleared, and a job-end handler that runs stops
+                continue;
             } catch (EndOfFileException _) {
                 return 0; // Ctrl+D on an empty line, or end of input
             } catch (IOError e) {
@@ -152,46 +157,61 @@ public final class Repl {
             } finally {
                 afterInput.run();
             }
-            boolean typed = !line.isBlank();
-            if (typed && session.eventHandlers().has(ShellEvent.LINE_START)) {
-                interpreter.fire(LineStartEvent.of(line), supervisor); // a handler that fails does not prevent the line
-                if (session.exitRequest().isPresent()) {
-                    break;
-                }
-            }
-            // a Ctrl+C that came before the line, while $prompt or the line-start handlers ran, is not the line's
-            supervisor.interrupted();
-            long start = System.nanoTime();
-            Outcome outcome = supervisor.run(line, () -> {
-                execute(line, Interpreter.PROMPT);
-                return List.of();
-            });
-            Duration duration = Duration.ofNanos(System.nanoTime() - start);
-            boolean interrupted = supervisor.interrupted() || outcome instanceof Outcome.Cancelled;
-            switch (outcome) {
-                case Outcome.Success _ -> { }
-                case Outcome.Failure(var error) -> {
-                    errors.print(error.message());
-                    if (error.offset() >= 0) {
-                        ErrorLocation.show(line, error.offset()).forEach(errors::print); // the line and a ^ under the place
-                    }
-                }
-                case Outcome.Cancelled() -> errors.print("^C");
-                case Outcome.Abandoned(var commandLine) ->
-                        errors.print(Messages.get("command.abandoned", commandLine));
-            }
-            out.flush();
-            if (interrupted) {
-                interrupted(line);
-            } else {
-                ended(line, outcome);
-            }
-            if (typed && session.exitRequest().isEmpty() && session.eventHandlers().has(ShellEvent.LINE_END)) {
-                boolean succeeded = !interrupted && outcome instanceof Outcome.Success && session.lastSucceeded();
-                interpreter.fire(LineEndEvent.of(line, duration, succeeded, interrupted), supervisor);
+            try (var _ = turn()) {
+                runTyped(line);
             }
         }
         return session.exitRequest().getAsInt();
+    }
+
+    /** The turn of the session, for a line typed: if {@code job-end} handlers run, the line waits for them, and says so. */
+    private Interpreter.Turn turn() {
+        if (interpreter.turnTaken()) {
+            errors.print(Messages.get("line.waitsForJobEnd")); // Ctrl+C stops the handler that runs (FR-82)
+        }
+        return interpreter.turn();
+    }
+
+    /** Runs a line read at the prompt, with its handlers (FR-82), holding the turn. */
+    private void runTyped(String line) {
+        boolean typed = !line.isBlank();
+        if (typed && session.eventHandlers().has(ShellEvent.LINE_START)) {
+            interpreter.fire(LineStartEvent.of(line), supervisor); // a handler that fails does not prevent the line
+            if (session.exitRequest().isPresent()) {
+                return;
+            }
+        }
+        // a Ctrl+C that came before the line, while $prompt or the line-start handlers ran, is not the line's
+        supervisor.interrupted();
+        long start = System.nanoTime();
+        Outcome outcome = supervisor.run(line, () -> {
+            execute(line, Interpreter.PROMPT);
+            return List.of();
+        });
+        Duration duration = Duration.ofNanos(System.nanoTime() - start);
+        boolean interrupted = supervisor.interrupted() || outcome instanceof Outcome.Cancelled;
+        switch (outcome) {
+            case Outcome.Success _ -> { }
+            case Outcome.Failure(var error) -> {
+                errors.print(error.message());
+                if (error.offset() >= 0) {
+                    ErrorLocation.show(line, error.offset()).forEach(errors::print); // the line and a ^ under the place
+                }
+            }
+            case Outcome.Cancelled() -> errors.print("^C");
+            case Outcome.Abandoned(var commandLine) ->
+                    errors.print(Messages.get("command.abandoned", commandLine));
+        }
+        out.flush();
+        if (interrupted) {
+            interrupted(line);
+        } else {
+            ended(line, outcome);
+        }
+        if (typed && session.exitRequest().isEmpty() && session.eventHandlers().has(ShellEvent.LINE_END)) {
+            boolean succeeded = !interrupted && outcome instanceof Outcome.Success && session.lastSucceeded();
+            interpreter.fire(LineEndEvent.of(line, duration, succeeded, interrupted), supervisor);
+        }
     }
 
     /** {@code line}, typed or of the profile, ended with {@code outcome}: if it failed, the {@code err} handlers run (FR-82). */
