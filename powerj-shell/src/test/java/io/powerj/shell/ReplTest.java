@@ -315,6 +315,17 @@ class ReplTest {
         assertThat(screen).contains("λ dev $ ").doesNotContain("PJ " + tmp.resolve("dev") + "> ");
     }
 
+    /** Amendment 2 of #265: the cd handlers run at startup before the first prompt is computed, which sees what they set. */
+    @Test
+    void theFirstPromptSeesWhatACdHandlerSetAtStartup() throws Exception {
+        profile("$state = new java.util.HashMap()\n"
+                + "on-event cd { e -> $state.put(\"where\", \"in \" + e.directory.fileName) } --name where\n"
+                + "$prompt = { $state.get(\"where\") + \" $ \" }\n");
+        session("exit" + ENTER);
+
+        assertThat(screen).contains("in dev $ ");
+    }
+
     /** FR-79: Alt+V computes the prompt again, with {@code $POWERJ_MODE_CURRENT} set to the new mode. */
     @Test
     void thePromptIsComputedAgainWhenTheModeChanges() throws Exception {

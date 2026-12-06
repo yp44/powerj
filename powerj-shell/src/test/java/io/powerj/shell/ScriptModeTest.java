@@ -372,6 +372,14 @@ class ScriptModeTest {
         assertThat(errors).isEmpty();
     }
 
+    /** Amendment 2 of #265: a script, as -c, runs no cd handler for the directory where it starts. */
+    @Test
+    void aScriptRunsNoCdHandlerWhenItStarts() {
+        assertThat(runFile("deploy.pj", "on-event cd { \"ran\" } --name h33", "\"end\"")).isZero();
+
+        assertThat(output()).isEqualTo("end\n");
+    }
+
     /** FR-82: without an int handler, Ctrl+C stops the script with 130, and the exit handlers know it was SIGINT. */
     @Test
     @Timeout(30)

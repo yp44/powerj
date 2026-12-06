@@ -105,6 +105,9 @@ public final class Repl {
      * handlers run; during a handler, it stops that handler; during input, the line editor reports it and the line is
      * only cleared. The handler of the signal that was there is put back when the exit handlers have run.
      * <p>
+     * Before the first prompt, after the profile, the {@code cd} handlers that the profile did not run run for the
+     * directory where the shell starts, with {@code previous} {@code null} (FR-82): {@link Interpreter#started}.
+     * <p>
      * Around each line typed that is not blank, the {@code line-start} handlers run before it and the {@code line-end}
      * handlers after it, after those of {@code int} or {@code err} and before the next prompt (FR-82). Not after
      * {@code exit}: the {@code exit} handlers come then. Ctrl+C during the {@code line-start} handlers cancels the line
@@ -136,7 +139,12 @@ public final class Repl {
         out.println(buildInfo.banner()); // the banner, then the prompt (FR-01)
         moduleWarnings.forEach(errors::print);
         out.flush();
+        interpreter.startup(); // the cd handlers that the profile runs are remembered
         profileRunner.run(profile, runProfile);
+        try (var _ = interpreter.turn()) {
+            interpreter.started(supervisor); // the others, for the directory where the shell starts (FR-82)
+            out.flush();
+        }
         while (session.exitRequest().isEmpty() && !interpreter.ending()) {
             String line;
             if (terminal.paused()) {

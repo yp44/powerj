@@ -1865,6 +1865,17 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   variable, `where`); every test that declares a handler names it. The specification (FR-82, the variables), the README,
   the plan, the acceptance sheet and the smoke test follow.
 
+### Added (review of #268: `cd` at startup, amendment 2 of [#265](https://github.com/yp44/powerj/issues/265))
+- **The interactive shell enters the directory where it starts** (FR-82): on the first prompt, each `cd` handler has run
+  once for the current directory, so the direnv of a terminal opened in a project works at once. After `profile.pj` and
+  the modules, before the first `$prompt`, the shell runs the `cd` handlers that the profile did not run, with
+  `e.previous` and `e.line` `null`, the last declared first. A handler that the profile ran (even if it failed) does not
+  run again; one replaced after that does. Nothing runs in a script, with `-c`, or after an `exit` of the profile.
+  `Interpreter.startup()` and `Interpreter.started(supervisor)`; `help on-event` warns that `e.previous` is `null` then.
+  Tests: `OnCdEventTest`, `ReplLoopTest` (once, before and after a `cd` of the profile, a handler replaced, a failure in
+  the profile and at startup, the order, after `exit`), `ReplTest` (the first prompt sees what a handler set),
+  `ScriptModeTest`.
+
 ### Fixed (review of #268)
 - **`job-end` handlers no longer run while a line does** (FR-82): a `cd`, an `env --set` or an assignment of theirs could
   change the session under a running line (a `cd` during `rm -r *`). The interpreter has a turn (`Interpreter.turn()`, a
@@ -1900,6 +1911,9 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `io.powerj.shell.JvmSignals`, package-private. Only the shell used it; it was in the engine because ArchUnit allows
   reflection there only. The rule of #130 now exempts this one class by name, with the reason (ADR 0011): it reflects on
   `sun.misc.Signal`, not on the objects of a command. The new name tells it from `io.powerj.fs.ProcessSignals`.
+- **`cd` is an event of the session, not of the command** (FR-82): the handlers ran only for the built-in `cd`, so a
+  command of a module that changes the directory ran none. `Session.changeDirectory` now tells the interpreter
+  (`Session.onDirectoryChange`), whoever changes it; the built-in `cd` is `Builtins.cd` again. Test: `OnCdEventTest`.
 - The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
   later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
   as the other writes of an abandoned line are.

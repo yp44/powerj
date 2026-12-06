@@ -383,7 +383,8 @@ class OnEventTest {
     @Test
     void helpDescribesTheCommand() throws Exception {
         assertThat(run("help on-event")).contains("on-event — ", "--name <name>", "--remove <name>[,<name>…]",
-                "the exit handlers have POWERJ_EXIT_TIMEOUT_MS milliseconds to finish: 3000 by default, 30000 at most");
+                "the exit handlers have POWERJ_EXIT_TIMEOUT_MS milliseconds to finish: 3000 by default, 30000 at most",
+                "on-event cd { e -> e.previous == null ? null : \"now in \" + e.directory.fileName } --name where");
         assertThat(run("help")).contains("on-event");
     }
 }

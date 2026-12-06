@@ -470,6 +470,95 @@ class ReplLoopTest {
         }
     }
 
+    /** Runs the shell with these lines as its profile, then {@code exit 0}; gives what it showed. */
+    private String startWithProfile(String... profileLines) throws Exception {
+        Path profile = tmp.resolve("profile.pj");
+        java.nio.file.Files.write(profile, List.of(profileLines));
+        line("exit 0");
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            repl.useProfile(profile, true);
+            repl.run(BUILD);
+            return screen.screen();
+        }
+    }
+
+    private static int count(String text, String part) {
+        return text.split(java.util.regex.Pattern.quote(part), -1).length - 1;
+    }
+
+    /** Amendment 2 of #265: before the first prompt, a cd handler runs once for the directory, without previous nor line. */
+    @Test
+    void aCdHandlerOfTheProfileRunsOnceBeforeTheFirstPrompt() throws Exception {
+        String shown = startWithProfile(
+                "on-event cd { e -> \"cd \" + e.directory.fileName + \" \" + e.previous + \" \" + e.line } --name where");
+
+        assertThat(count(shown, "cd " + tmp.getFileName() + " null null")).isEqualTo(1);
+    }
+
+    /**
+     * Amendment 2 of #265: a handler that a cd of the profile ran does not run again at startup; one declared after that
+     * cd runs then, once. A handler replaced after it ran is a new handler: it runs at startup.
+     */
+    @Test
+    void aHandlerThatTheProfileRanDoesNotRunAgainOneDeclaredAfterRunsOnce() throws Exception {
+        java.nio.file.Files.createDirectories(tmp.resolve("sub"));
+
+        String shown = startWithProfile(
+                "on-event cd { e -> e.previous == null ? \"before at startup\" : \"before on cd\" } --name before",
+                "on-event cd { \"old action\" } --name replaced",
+                "cd sub",
+                "on-event cd { e -> e.previous == null ? \"after at startup\" : \"after on cd\" } --name after",
+                "on-event cd { e -> \"new action \" + e.previous } --name replaced");
+
+        assertThat(count(shown, "before on cd")).isEqualTo(1);
+        assertThat(count(shown, "before at startup")).isZero();
+        assertThat(count(shown, "after at startup")).isEqualTo(1);
+        assertThat(count(shown, "after on cd")).isZero();
+        assertThat(count(shown, "old action")).isEqualTo(1);
+        assertThat(count(shown, "new action null")).isEqualTo(1);
+    }
+
+    /** Amendment 2 of #265: a handler that failed in the profile has run: it does not run again, its error shows once. */
+    @Test
+    void aHandlerThatFailedInTheProfileDoesNotRunAgain() throws Exception {
+        java.nio.file.Files.createDirectories(tmp.resolve("sub"));
+
+        String shown = startWithProfile("on-event cd { 1 / 0 } --name fails", "cd sub");
+
+        assertThat(count(shown, "on-event cd fails (profile.pj:1)")).isEqualTo(1);
+    }
+
+    /**
+     * Amendment 2 of #265: at startup, the last declared runs first; one that fails is reported, the next ones run, and
+     * the prompt comes.
+     */
+    @Test
+    void atStartupTheLastDeclaredRunsFirstAndAFailureStopsNothing() throws Exception {
+        String shown = startWithProfile("on-event cd { \"first declared\" } --name first",
+                "on-event cd { 1 / 0 } --name fails", "on-event cd { \"last declared\" } --name last");
+
+        assertThat(shown).contains("last declared", "on-event cd fails (profile.pj:2)", "first declared");
+        assertThat(shown.indexOf("last declared")).isLessThan(shown.indexOf("on-event cd fails"));
+        assertThat(shown.indexOf("on-event cd fails")).isLessThan(shown.indexOf("first declared"));
+        assertThat(prompts).hasSize(1);
+    }
+
+    /** Amendment 2 of #265: after an exit of the profile, nothing runs: the shell ends. */
+    @Test
+    void nothingRunsAtStartupAfterAnExitOfTheProfile() throws Exception {
+        Path profile = tmp.resolve("profile.pj");
+        java.nio.file.Files.write(profile, List.of("on-event cd { \"ran\" } --name h", "exit 3"));
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            repl.useProfile(profile, true);
+
+            assertThat(repl.run(BUILD)).isEqualTo(3);
+
+            assertThat(screen.screen()).doesNotContain("ran");
+        }
+    }
+
     /** FR-82: Ctrl+C cancels the line, then the int handlers run, the last declared first, with the cancelled line. */
     @Test
     void ctrlCDuringALineRunsTheIntHandlersAfterTheCancellation() throws Exception {
