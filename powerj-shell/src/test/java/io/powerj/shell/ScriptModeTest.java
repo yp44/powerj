@@ -215,6 +215,44 @@ class ScriptModeTest {
         assertThat(output()).isEmpty(); // they ran at the end of the script
     }
 
+    /** FR-82: the error that stops a script runs the err handlers, then the exit handlers. */
+    @Test
+    void aBlockingErrorRunsTheErrHandlersThenTheExitHandlers() {
+        int code = runFile("deploy.pj", "on-event exit { e -> \"exit \" + e.exitCode }",
+                "on-event err { e -> \"err \" + e.error.getClass().simpleName }", "Files.readString(Path.of(\"absent\"))",
+                "\"never\"");
+
+        assertThat(code).isEqualTo(1);
+        assertThat(output()).isEqualTo("err NoSuchFileException\nexit 1\n");
+    }
+
+    /** FR-82: exit in an err handler sets the code of the script, as {@code trap 'exit 5' ERR} in bash. */
+    @Test
+    void exitInAnErrHandlerSetsTheCode() {
+        assertThat(runFile("deploy.pj", "on-event err { (exit 5) }", "1 +", "\"never\"")).isEqualTo(5);
+        assertThat(output()).isEmpty();
+    }
+
+    /** FR-82: a native command that fails does not stop the script; the err handlers run and the script goes on. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void aNativeCommandThatFailsRunsTheErrHandlersAndTheScriptGoesOn() {
+        int code = runFile("deploy.pj", "on-event err { e -> \"err \" + e.exitCode }", "sh -c \"exit 3\"", "\"next\"");
+
+        assertThat(code).isZero();
+        assertThat(output()).isEqualTo("err 3\nnext\n");
+    }
+
+    /** FR-82: a non-blocking error (an object that a stage skips) is not the err event. */
+    @Test
+    void aNonBlockingErrorIsNotAFailure() {
+        int code = runFile("deploy.pj", "on-event err { \"err\" }", "ls nope"); // a path that does not exist
+
+        assertThat(code).isEqualTo(1); // $? is false
+        assertThat(output()).doesNotContain("err");
+        assertThat(errors).isNotEmpty();
+    }
+
     /** A line that writes {@code name} in the temporary folder, then sleeps a minute; it displays nothing. */
     private String sleeper(String name) {
         return "$s = Files.writeString(Path.of(\"" + tmp.resolve(name).toString().replace('\\', '/')

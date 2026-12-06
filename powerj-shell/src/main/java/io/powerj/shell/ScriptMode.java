@@ -29,7 +29,8 @@ import io.powerj.core.runtime.Supervisor;
  * <p>
  * Ctrl+C cancels the line that runs, as in the interactive shell (FR-03). Without an {@code int} handler the script stops
  * with 130; with one, the handlers run and the script goes on with the next line, as bash does after a {@code trap … INT},
- * unless one of them calls {@code exit} (FR-82).
+ * unless one of them calls {@code exit} (FR-82). After a line that failed, the {@code err} handlers run, before the
+ * {@code exit} handlers if the failure stops the script; one that calls {@code exit n} sets the code.
  */
 final class ScriptMode {
 
@@ -133,6 +134,16 @@ final class ScriptMode {
             }
             if (outcome instanceof Outcome.Failure(var error)) {
                 errors.accept(error.message());
+            }
+            var failed = interpreter.failure(line, outcome);
+            if (failed.isPresent()) { // before the exit handlers, if the failure stops the script
+                interpreter.fire(failed.get(), supervisor);
+                supervisor.interrupted(); // a Ctrl+C during the handlers stopped one of them, not the next line
+                if (session.exitRequest().isPresent()) {
+                    return new End(session.exitRequest().getAsInt());
+                }
+            }
+            if (outcome instanceof Outcome.Failure(var error)) {
                 return new End(1, error.cause().orElseGet(() -> new PjException(error)), null);
             }
             if (session.lastSucceeded()) {

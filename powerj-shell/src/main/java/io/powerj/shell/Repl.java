@@ -57,7 +57,8 @@ public final class Repl {
         this.errors = Objects.requireNonNull(errors, "errors");
         this.afterInput = Objects.requireNonNull(afterInput, "afterInput");
         this.out = terminal.writer();
-        this.profileRunner = new ProfileRunner(supervisor, session, this::execute, errors, out, this::interrupted);
+        this.profileRunner = new ProfileRunner(supervisor, session, this::execute, errors, out, this::interrupted,
+                this::ended);
         this.exitHandlers = new ExitHandlers(interpreter, supervisor, errors::print);
     }
 
@@ -164,9 +165,19 @@ public final class Repl {
             out.flush();
             if (interrupted) {
                 interrupted(line);
+            } else {
+                ended(line, outcome);
             }
         }
         return session.exitRequest().getAsInt();
+    }
+
+    /** {@code line}, typed or of the profile, ended with {@code outcome}: if it failed, the {@code err} handlers run (FR-82). */
+    private void ended(String line, Outcome outcome) {
+        interpreter.failure(line, outcome).ifPresent(failed -> {
+            interpreter.fire(failed, supervisor);
+            out.flush();
+        });
     }
 
     /**

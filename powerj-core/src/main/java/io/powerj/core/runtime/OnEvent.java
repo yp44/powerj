@@ -11,12 +11,14 @@ import io.powerj.core.command.OptionBinder;
 import io.powerj.core.error.PjException;
 import io.powerj.core.i18n.Messages;
 import io.powerj.core.java.Applicable;
+import io.powerj.core.java.JavaClasses;
 
 /**
  * {@code on-event}: runs a block when something happens to the shell (specification FR-82). It follows the model of
  * {@code env}: without arguments it lists the handlers, with arguments it changes them.
  * <pre>
  * on-event exit { (rm -r $tmp) } --name tmp
+ * on-event err --type IOException { e -> "I/O problem: " + e.error.message }
  * on-event --event exit --action { "bye" }
  * on-event --remove tmp
  * on-event | where { $_.event == "exit" }
@@ -36,9 +38,11 @@ public final class OnEvent {
      * @param action the block to run; it receives the {@link Event} as its parameter, or as {@code $_}
      * @param name   replaces the handler of the same event that has this name, keeping its id and its place
      * @param remove an id, a name or an event: removes that handler, those handlers, or every handler of the event
+     * @param type   for {@code err}: the handler runs only when the error of the line is an instance of one of these
+     *               classes, separated by commas ({@code IOException,TimeoutException}), resolved with the imports
      */
     public record Parameters(@Option(position = 0) String event, @Option(position = 1) Object action,
-                             @Option String name, @Option String remove) { }
+                             @Option String name, @Option String remove, @Option String type) { }
 
     private OnEvent() {
     }
@@ -46,12 +50,13 @@ public final class OnEvent {
     /** The command, which records where each handler is declared: {@code origin} gives the place of the running line. */
     static Builtin builtin(Supplier<String> origin) {
         return (args, session) -> run(OptionBinder.bind(NAME, Parameters.class, args), session.eventHandlers(),
-                origin.get());
+                session.java(), origin.get());
     }
 
-    static List<Object> run(Parameters parameters, EventHandlers handlers, String origin) {
+    static List<Object> run(Parameters parameters, EventHandlers handlers, JavaClasses java, String origin) {
         if (parameters.remove() != null) {
-            if (parameters.event() != null || parameters.action() != null || parameters.name() != null) {
+            if (parameters.event() != null || parameters.action() != null || parameters.name() != null
+                    || parameters.type() != null) {
                 throw new PjException(Messages.get("onEvent.removeAlone"));
             }
             if (handlers.remove(parameters.remove()).isEmpty()) {
@@ -59,7 +64,8 @@ public final class OnEvent {
             }
             return List.of();
         }
-        if (parameters.event() == null && parameters.action() == null && parameters.name() == null) {
+        if (parameters.event() == null && parameters.action() == null && parameters.name() == null
+                && parameters.type() == null) {
             return new ArrayList<>(handlers.list());
         }
         if (parameters.event() == null) {
@@ -71,10 +77,32 @@ public final class OnEvent {
         if (name != null) {
             checkName(name);
         }
+        ErrorTypes type = null;
+        if (parameters.type() != null) {
+            if (!events.equals(Set.of(ShellEvent.ERR))) {
+                throw new PjException(Messages.get("onEvent.typeOnlyForErr"));
+            }
+            type = types(parameters.type(), java);
+        }
         for (ShellEvent event : events) {
-            handlers.declare(event, name, action, origin);
+            handlers.declare(event, name, type, action, origin);
         }
         return List.of();
+    }
+
+    /** {@code IOException,java.util.concurrent.TimeoutException}: classes of the imports or fully qualified, Throwables. */
+    private static ErrorTypes types(String text, JavaClasses java) {
+        List<Class<? extends Throwable>> classes = new ArrayList<>();
+        for (String part : text.split(",", -1)) {
+            String name = part.strip();
+            java.checkAmbiguity(name);
+            Class<?> type = java.find(name).orElseThrow(() -> new PjException(Messages.get("onEvent.typeNotFound", name)));
+            if (!Throwable.class.isAssignableFrom(type)) {
+                throw new PjException(Messages.get("onEvent.notThrowable", type.getName()));
+            }
+            classes.add(type.asSubclass(Throwable.class));
+        }
+        return new ErrorTypes(classes);
     }
 
     /** {@code exit}, or {@code exit,int}: each written exactly, none twice. */
@@ -131,7 +159,7 @@ public final class OnEvent {
                 break;
             } else if (word.startsWith("--event=")) {
                 event = word.substring("--event=".length());
-            } else if (word.equals("--name") || word.equals("--remove")) {
+            } else if (word.equals("--name") || word.equals("--remove") || word.equals("--type")) {
                 i++; // its value
             } else if (!word.startsWith("-")) {
                 event = word; // the first positional: the event

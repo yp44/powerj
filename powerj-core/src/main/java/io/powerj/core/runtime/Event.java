@@ -10,7 +10,7 @@ package io.powerj.core.runtime;
  * {@link #line()} holds the text of a line the user typed. It is given to the user's own handler only, and never written to
  * the log (FR-60).
  */
-public sealed interface Event permits ExitEvent, InterruptEvent {
+public sealed interface Event permits ExitEvent, InterruptEvent, ErrorEvent {
 
     /** The name of the event, as {@code on-event} spells it: {@code exit}. */
     String name();

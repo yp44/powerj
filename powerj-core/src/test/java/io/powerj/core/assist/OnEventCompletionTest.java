@@ -41,16 +41,17 @@ class OnEventCompletionTest {
 
     @Test
     void theOptionsAreOfferedOnceEach() {
-        assertThat(after("on-event --")).containsExactlyInAnyOrder("--event", "--action", "--name", "--remove");
+        assertThat(after("on-event --")).containsExactlyInAnyOrder("--event", "--action", "--name", "--remove", "--type");
         assertThat(after("on-event exit { 1 } --name tmp --")).doesNotContain("--name").contains("--remove");
     }
 
     @Test
     void theEventsAreOfferedAsTheFirstArgumentAndAfterEvent() {
-        assertThat(after("on-event ")).containsExactly("exit", "int");
-        assertThat(after("on-event --event ")).containsExactly("exit", "int");
-        assertThat(after("on-event --name tmp ")).containsExactly("exit", "int");
-        assertThat(after("on-event --event exit,")).containsExactly("exit,exit", "exit,int");
+        assertThat(after("on-event ")).containsExactly("exit", "int", "err");
+        assertThat(after("on-event --event ")).containsExactly("exit", "int", "err");
+        assertThat(after("on-event --name tmp ")).containsExactly("exit", "int", "err");
+        assertThat(after("on-event --type IOException ")).containsExactly("exit", "int", "err");
+        assertThat(after("on-event --event exit,")).containsExactly("exit,exit", "exit,int", "exit,err");
         assertThat(after("on-event --name ")).isEmpty();
         assertThat(after("on-event exit ")).isEmpty();
     }
@@ -59,7 +60,7 @@ class OnEventCompletionTest {
     void removeOffersTheEventsAndTheNamesOfTheHandlers() throws Exception {
         interpreter.execute("on-event exit { 1 } --name tmp");
 
-        assertThat(after("on-event --remove ")).containsExactly("exit", "int", "tmp");
+        assertThat(after("on-event --remove ")).containsExactly("exit", "int", "err", "tmp");
     }
 
     @Test
@@ -68,6 +69,8 @@ class OnEventCompletionTest {
         assertThat(after("on-event --event exit --action { e -> e.")).contains("exitCode");
         assertThat(after("on-event exit { $_.")).contains("exitCode", "signal");
         assertThat(after("on-event int { e -> e.")).contains("line", "name").doesNotContain("exitCode");
+        assertThat(after("on-event err { e -> e.")).contains("error", "exitCode", "line", "name");
+        assertThat(after("on-event err --type IOException { e -> e.")).contains("error", "exitCode");
     }
 
     @Test
