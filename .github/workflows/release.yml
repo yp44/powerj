@@ -78,6 +78,7 @@ jobs:
           ci/smoke/languages.sh
           ci/smoke/tilde.sh
           ci/smoke/wildcards.sh
+          ci/smoke/on-event.sh
 
       - name: Add the files to the draft
         run: |

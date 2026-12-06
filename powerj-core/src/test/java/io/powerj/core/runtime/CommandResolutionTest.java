@@ -151,6 +151,7 @@ class CommandResolutionTest {
 
         List<String> lines = out.toString().lines().takeWhile(line -> !line.isBlank()).skip(1).toList();
         assertThat(lines).extracting(line -> line.strip().split("\\s+")[0])
-                .containsExactly("cd", "pwd", "which", "help", "import", "mod-load", "mod-list", "jobs", "exit");
+                .containsExactly("cd", "pwd", "which", "help", "import", "mod-load", "mod-list", "jobs", "on-event",
+                        "exit");
     }
 }

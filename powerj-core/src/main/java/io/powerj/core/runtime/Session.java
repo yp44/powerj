@@ -16,8 +16,8 @@ import io.powerj.fs.Host;
 /**
  * State of a shell session. It is what the interpreter, the cmdlets and the shell hold on to, and it is made of
  * {@link SessionState} (directories and environment), {@link Variables} (what the user defines),
- * {@link ShellStatistics} (what happened: last command, recent errors, measured lines), the Java classes, the jobs and
- * the exit request.
+ * {@link ShellStatistics} (what happened: last command, recent errors, measured lines), the Java classes, the jobs, the
+ * handlers of {@code on-event} and the exit request.
  * The command thread changes it while the stages of a pipeline, a background job or the completion read it; each part
  * says how it is guarded (review C-13).
  */
@@ -29,6 +29,7 @@ public final class Session {
     private final Lines lines = new Lines();
     private final JavaClasses java = new JavaClasses();
     private final Jobs jobs = new Jobs();
+    private final EventHandlers eventHandlers = new EventHandlers();
     private volatile Integer exitRequest;
 
     /**
@@ -175,6 +176,11 @@ public final class Session {
     /** Commands launched in the background with {@code &} (FR-75). */
     public Jobs jobs() {
         return jobs;
+    }
+
+    /** The handlers declared with {@code on-event} (FR-82). */
+    public EventHandlers eventHandlers() {
+        return eventHandlers;
     }
 
     /** Requests that the shell close with this code ({@code exit}). */

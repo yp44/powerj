@@ -38,6 +38,7 @@ public final class Repl {
     private final PromptRenderer prompt;
     private final ErrorPrinter errors;
     private final ProfileRunner profileRunner;
+    private final ExitHandlers exitHandlers;
     /** Run after each line is read: what the line editor showed below the line (the preview) is stopped (FR-66). */
     private final Runnable afterInput;
     private List<String> moduleWarnings = List.of();
@@ -56,6 +57,7 @@ public final class Repl {
         this.afterInput = Objects.requireNonNull(afterInput, "afterInput");
         this.out = terminal.writer();
         this.profileRunner = new ProfileRunner(supervisor, session, this::execute, errors, out);
+        this.exitHandlers = new ExitHandlers(interpreter, supervisor, errors::print);
     }
 
     /**
@@ -70,6 +72,11 @@ public final class Repl {
                     out.println(line);
                     out.flush();
                 }));
+    }
+
+    /** The {@code exit} handlers of the shell, which the shutdown hook also runs if a signal ends it (FR-82). */
+    ExitHandlers exitHandlers() {
+        return exitHandlers;
     }
 
     /** Loads third-party modules (§4.4); warnings are displayed below the banner. */
@@ -87,11 +94,12 @@ public final class Repl {
     }
 
     /**
-     * Runs the loop until {@code exit} or Ctrl+D on an empty line. Ctrl+C during execution cancels the command without
-     * leaving the shell (FR-03); during input, the line editor reports it. The handler of the signal that was there is
-     * put back when the loop ends.
+     * Runs the loop until {@code exit} or Ctrl+D on an empty line, then the {@code exit} handlers of {@code on-event}
+     * (FR-82). Ctrl+C during execution cancels the command without leaving the shell (FR-03), and stops the handler that
+     * runs; during input, the line editor reports it. The handler of the signal that was there is put back when the
+     * handlers have run.
      *
-     * @return the shell's exit code
+     * @return the shell's exit code: that of {@code exit n}, possibly called by a handler
      */
     public int run(BuildInfo buildInfo) {
         var previous = terminal.handle(Terminal.Signal.INT, _ -> {
@@ -99,7 +107,8 @@ public final class Repl {
             prompt.cancel(); // Ctrl+C while $prompt is evaluated: the default prompt at once (FR-79)
         });
         try {
-            return loop(buildInfo);
+            int code = loop(buildInfo);
+            return exitHandlers.run(code, null);
         } finally {
             terminal.handle(Terminal.Signal.INT, previous);
         }
@@ -134,7 +143,7 @@ public final class Repl {
                 afterInput.run();
             }
             switch (supervisor.run(line, () -> {
-                execute(line);
+                execute(line, Interpreter.PROMPT);
                 return List.of();
             })) {
                 case Outcome.Success _ -> { }
@@ -153,12 +162,12 @@ public final class Repl {
         return session.exitRequest().getAsInt();
     }
 
-    private void execute(String line) throws InterruptedException {
+    private void execute(String line, String origin) throws InterruptedException {
         var trimmed = line.strip();
         // A successful history expansion never leaves a "!" at the start of the line (FR-11).
         if (trimmed.startsWith("!") && trimmed.length() > 1 && !Character.isWhitespace(trimmed.charAt(1))) {
             throw new PjException(Messages.get("history.noMatch", trimmed.split("\\s+")[0]));
         }
-        interpreter.execute(line);
+        interpreter.execute(line, origin);
     }
 }

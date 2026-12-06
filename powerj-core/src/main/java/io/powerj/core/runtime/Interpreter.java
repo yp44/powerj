@@ -38,6 +38,9 @@ import io.powerj.core.nativeexec.NativeCommands;
  */
 public final class Interpreter implements CommandCatalog {
 
+    /** The origin of a line typed at the prompt (FR-82: the {@code origin} of a handler). */
+    public static final String PROMPT = "prompt";
+
     private final Session session;
     private final ShellIo io;
     private final Map<String, Builtin> builtins = new LinkedHashMap<>();
@@ -51,6 +54,10 @@ public final class Interpreter implements CommandCatalog {
     private final LineMeasuring perf;
     /** Who measures the line being executed. */
     private volatile ExecutionObserver observer = ExecutionObserver.NONE;
+    /** Where the running line comes from, for the handlers that {@code on-event} declares (FR-82). */
+    private volatile String origin = PROMPT;
+    /** The text of the last line executed, given to the {@code exit} handlers; {@code null} before the first one. */
+    private volatile String lastLine;
 
     /**
      * @param extraBuiltins built-in commands provided by the shell (e.g. {@code history})
@@ -90,6 +97,7 @@ public final class Interpreter implements CommandCatalog {
         builtins.put("mod-load", Builtins.modLoad(modules, io));
         builtins.put("mod-list", Builtins.modList(registry));
         builtins.put("jobs", (_, s) -> new ArrayList<>(s.jobs().list()));
+        builtins.put(OnEvent.NAME, OnEvent.builtin(() -> origin));
         builtins.putAll(extraBuiltins);
         builtins.putIfAbsent("exit", Builtins::exit);
         this.resolution = new CommandResolution(builtins, registry, resolver);
@@ -195,6 +203,18 @@ public final class Interpreter implements CommandCatalog {
      * @throws InterruptedException if the line was cancelled by Ctrl+C
      */
     public void execute(String line) throws InterruptedException {
+        execute(line, PROMPT);
+    }
+
+    /**
+     * Executes the line as {@link #execute(String)} does.
+     *
+     * @param origin where the line comes from: {@link #PROMPT}, {@code profile.pj:3}, {@code deploy.pj:12}, {@code -c};
+     *               a handler that it declares with {@code on-event} records it (FR-82)
+     */
+    public void execute(String line, String origin) throws InterruptedException {
+        this.origin = origin;
+        this.lastLine = line;
         long number = session.lines().begin(); // the line that Ctrl+C abandoned before this one is stale from now on
         session.lines().run(number, () -> {
             run(line, number);
@@ -258,6 +278,50 @@ public final class Interpreter implements CommandCatalog {
         return session.lines().detached(() -> block.apply(new Object[0]));
     }
 
+    /** The text of the last line executed, or {@code null} if none was: the {@code line} of an {@link ExitEvent}. */
+    public String lastLine() {
+        return lastLine;
+    }
+
+    /**
+     * Runs the handlers of the event (FR-82), the last declared first. Each runs under {@code supervisor}: Ctrl+C stops the
+     * one that runs, and the next ones still run. They run outside of any line, as {@link #callDetached} does, so that
+     * {@code $?}, {@code $exit}, {@code $last} and {@code $errors} stay those of the last line. The value of a handler is
+     * displayed as the value of a line would be, and {@code null} shows nothing; an error is printed with the handler's
+     * id, name and origin ({@code on-event exit #2 (tmp, prompt): …}), and does not stop the next handlers.
+     * <p>
+     * Without a handler for the event, nothing is created.
+     */
+    public void fire(Event event, Supervisor supervisor) {
+        ShellEvent kind = ShellEvent.named(event.name()).orElseThrow();
+        for (EventHandler handler : session.eventHandlers().toRun(kind)) {
+            String label = OnEvent.NAME + " " + handler.label();
+            Outcome outcome = supervisor.run(label, () -> {
+                session.lines().detached(() -> {
+                    Object value = OnEvent.call(handler.action(), event);
+                    if (value != null) {
+                        try (var output = new StatementOutput(io, Optional.empty(), ExecutionObserver.NONE)) {
+                            output.accept(value);
+                        }
+                    }
+                    return null;
+                });
+                return List.of();
+            });
+            String problem = switch (outcome) {
+                case Outcome.Success _ -> null;
+                // described outside of any line too: the original exception does not go to $errors
+                case Outcome.Failure(var error) -> session.lines().detached(() -> reporter.describe(error));
+                case Outcome.Cancelled() -> Messages.get("onEvent.cancelled");
+                case Outcome.Abandoned _ -> Messages.get("onEvent.abandoned");
+            };
+            if (problem != null) {
+                io.errors().accept(Messages.get("onEvent.handlerFailed", label, problem));
+            }
+        }
+        io.out().flush();
+    }
+
     /** Perf mode (FR-76): {@code true} while the lines executed are measured. */
     public boolean perfMode() {
         return perf.on();
@@ -299,7 +363,7 @@ public final class Interpreter implements CommandCatalog {
                 return executor.execute(statement.pipeline(), output::accept, false, redirections);
             }
         } catch (PjException e) {
-            reporter.blocking();
+            reporter.blocking(e);
             reporter.report(reporter.describe(e.error()), errTarget);
             return false;
         }
@@ -331,6 +395,14 @@ public final class Interpreter implements CommandCatalog {
     /** {@code true} if the last executed line hit a blocking error (not just a failure). */
     public boolean hadBlockingError() {
         return reporter.hadBlocking();
+    }
+
+    /**
+     * The first blocking error of the last line executed, as {@code $errors} keeps it (FR-53): the original Java exception,
+     * otherwise the {@link PjException} of the message. Empty if the line hit none.
+     */
+    public Optional<Throwable> blockingError() {
+        return reporter.blockingError();
     }
 
     /** Values of a parenthesized pipeline: {@code (ls).name}. */

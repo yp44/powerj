@@ -1,0 +1,95 @@
+# Plan — built-in command `on-event` (#265, FR-82)
+
+## Context
+PowerJ could not run code when something happens to the shell itself: clean up a temporary folder when a script ends
+(normally, after an error, after Ctrl+C or `SIGTERM`), stop the background jobs on exit, report a failed line, adapt the
+session on entering a project folder, be told when a long command or a background job ends. Bash does part of it with
+`trap 'cmd' EXIT INT ERR`, zsh with `add-zsh-hook`, fish with `--on-event`.
+
+`trap` is not copied as it is: one action per signal (a second `trap … EXIT` silently replaces the profile's), an action
+that is a string evaluated later (in PowerJ, code kept for later is a block `{ … }`, as `$prompt`, FR-79), and a name
+that means something else in PowerShell. `catch` was considered and dropped: in Java it belongs to a `try` and recovers,
+which a global handler cannot do; it stays free for #52.
+
+## Syntax
+```text
+on-event <event> <block> [--name <name>]
+on-event --event <event>[,<event>…] --action <block> [--name <name>]
+on-event --remove <id | name | event>
+on-event
+```
+
+| Argument | Description |
+|---|---|
+| `event` (position 0, `--event`) | The event; several are separated by commas, one handler each, sharing the name. Exact, case-sensitive (ADR 0012). |
+| `action` (position 1, `--action`) | The block. It receives the event as its parameter (`{ e -> e.exitCode }`) or as `$_`; `() -> …` receives nothing; two parameters or more are refused when it is declared. |
+| `--name` | Replaces the handler of the same event that has this name, keeping its id and its place. Neither a number nor an event. |
+| `--remove` | An id, a name or an event: that handler, those handlers, every handler of the event. Alone. |
+| (nothing) | The handlers, as records `EventHandler(id, event, name, action, origin)`. |
+
+No short form (FR-18b). The arguments are bound by `OptionBinder` from a record, as a cmdlet's: the help, the binding and
+the completion share one description.
+
+## Decisions
+1. **Proposition 1**: `on-event` with positional or named arguments, in the manner of `env`.
+2. **Handlers add up; `--name` replaces.** A handler of the profile is not lost when another one is typed.
+3. **The event is an object**: a sealed interface `Event` (`name`, `line`) with one record per event, with the fields of
+   that event only; completion knows the record from the event written in the command. The values are frozen at the
+   moment of the event. `line` is never logged (FR-60).
+4. **The signals `term`, `hup`, `usr1` are #266.** Here they end the shell and run the `exit` handlers.
+5. **`line-start` and `line-end` run only for the lines typed at the prompt** (as zsh), never for the profile or a script.
+6. **`job-end` runs as soon as the job ends**, printed above the line being typed.
+7. **The handlers that delay the prompt have no time limit**; Ctrl+C stops the one that runs.
+
+The open questions of #265 were not answered explicitly; the recommendations of the issue are applied, and can still be
+changed before the last step:
+
+- **Q1, Ctrl+C in a script that has an `int` handler**: as bash, the script goes on after the handlers unless one calls
+  `exit` (step 2).
+- **Q2, order**: the last declared runs first, as `atexit`, `defer`, `try`-with-resources: what was set up last is cleaned
+  up first, and the profile comes last.
+- **Q3, steps**: four, below, one commit each.
+- **Q4, time limit of the `exit` handlers run from a signal**: the variable `POWERJ_EXIT_TIMEOUT_MS` of the session
+  environment, in milliseconds, `3000` by default, `30000` at most (systemd and Docker send `SIGKILL` after 10 s by
+  default; Windows gives about 5 s after the console window is closed). Read when the signal comes, so `env --set` applies.
+
+## Steps
+1. **`on-event`, the `exit` event, the shutdown hook, the sealed `Event`** — done.
+2. `int` (`InterruptEvent`): interactive handlers after the cancellation; script mode, bash's semantics (Q1).
+3. `err` (`ErrorEvent`) and `--type`.
+4. `cd`, `line-start`, `line-end`, `job-end`.
+
+FR-82 says `Status: partial` until step 4.
+
+## Step 1 — how it works
+- **State**: `EventHandlers` in `Session` (thread-safe: the command thread declares, the shutdown hook reads). Ids are the
+  smallest free number from 1, as the jobs.
+- **Origin**: `Interpreter.execute(line, origin)`; `prompt` for a typed line, `profile.pj:3` for the profile, `deploy.pj:12`
+  or `-c` for a script.
+- **Running**: `Interpreter.fire(event, supervisor)`: the handlers of the event, last declared first, each under the
+  supervisor (Ctrl+C stops the one that runs, the next ones run), outside of any line (`Lines.detached`, as `$prompt`), the
+  value displayed as a line's; an error is printed as `on-event exit #2 (tmp, prompt): …` and the next ones still run.
+- **`exit`**, in the shell, `ExitHandlers`, which runs them **once** whichever way comes first:
+  - the shell ends by itself: at the end of `Repl.run` (`exit`, Ctrl+D, the terminal gone) while the handler of Ctrl+C is
+    still there, and at the end of `ScriptMode.run` (the last line, `exit`, the blocking error that stopped it, given as
+    `e.error`). The code of the shell is then `exit n` if a handler called it;
+  - a signal ends the process: the shutdown hook runs them on a thread of its own and waits at most
+    `POWERJ_EXIT_TIMEOUT_MS`. The process ends with 128 + the number of the signal, whatever they do.
+- **One shutdown hook** (`ProcessEnd`, `SystemProcessEnd`): the JVM starts its hooks together and in no order, so the
+  exit handlers and the restoration of the terminal (FR-59) are tasks of one hook, the last added first: the terminal,
+  opened before the shell, is restored after the handlers have written to it. JLine's own hook, which closed the terminal
+  at the same time, is turned off (`org.jline.shutdownhook.disable`): ours closes it. The tests use `ProcessEnd.NONE`.
+- **Which signal**: `ProcessSignals` (core) records `TERM` and `HUP`, and `INT` in a script (the line editor has it in the
+  interactive shell), then calls the JVM's own handler, which ends the process with 143, 129 or 130 and runs the hooks.
+  Through `sun.misc.Signal` by reflection, as JLine does: compiling against it is a warning that `-Werror` refuses, and
+  only the core may use reflection (ArchUnit). A signal that the process ignores (`nohup`, `SIGINT` of a background job
+  of a non-interactive shell) keeps being ignored; a platform without the signal (`HUP` on Windows) skips it.
+- **Completion**: the options, the events after `--event` or as the first argument (`exit,` too), the events and the
+  names after `--remove`; `on-event exit { e -> e.` and `$_.` offer the fields of `ExitEvent`, `Event`'s for several events.
+
+## Tests
+`OnEventTest` (core: declaring, listing, `--name`, ids, `--remove`, the refusals, the parameter and `$_`, order, errors,
+detached, `exit n`), `ErrorReporterTest` (the first blocking error, original exception), `OnEventCompletionTest`,
+`ExitHandlersTest` (codes of the signals, once, time limit), `ReplLoopTest`, `ReplTest` (profile origin and order),
+`ScriptModeTest` (end of script, blocking error, syntax error, `exit n`, origin, the hook after a normal end),
+`ExitSignalTest` (architecture module: a real `SIGTERM` to a child JVM, Linux and macOS), smoke test `ci/smoke/on-event.sh`.

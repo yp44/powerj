@@ -36,6 +36,16 @@ class ScriptModeTest {
         return script.run(List.of(lines));
     }
 
+    private ScriptMode script;
+
+    /** A script run from a file, as {@code powerj deploy.pj} does. */
+    private int runFile(String file, String... lines) {
+        var session = new Session(tmp, tmp, System.getenv());
+        script = new ScriptMode(session, CmdletRegistry.discover(), new PrintWriter(out, true), errors::add, 120,
+                Optional.empty());
+        return script.run(List.of(lines), file);
+    }
+
     private String output() {
         return out.toString().replace(System.lineSeparator(), "\n");
     }
@@ -145,5 +155,62 @@ class ScriptModeTest {
     void theErrorOfAMultiLineCommandStopsTheScriptLikeAnyOther() {
         assertThat(run(Optional.empty(), "nope |", "count", "\"never\"")).isEqualTo(1);
         assertThat(output()).isEmpty();
+    }
+
+    /** FR-82: the exit handlers run at the end of the script, and see its exit code. */
+    @Test
+    void theExitHandlersRunAtTheEndOfTheScript() {
+        assertThat(runFile("deploy.pj", "on-event exit { e -> \"bye \" + e.exitCode + \" \" + e.line }", "\"done\"")).isZero();
+
+        assertThat(output()).isEqualTo("done\nbye 0 \"done\"\n");
+    }
+
+    /** FR-82: a blocking error stops the script: the handlers run and receive it, the original exception. */
+    @Test
+    void theExitHandlersReceiveTheBlockingErrorThatStoppedTheScript() {
+        int code = runFile("deploy.pj", "on-event exit { e -> e.error.getClass().simpleName + \" \" + e.exitCode }",
+                "Files.readString(Path.of(\"absent\"))", "\"never\"");
+
+        assertThat(code).isEqualTo(1);
+        assertThat(output()).isEqualTo("NoSuchFileException 1\n");
+    }
+
+    /** FR-82: a line that does not parse stops the script too; its error is the PowerJ one. */
+    @Test
+    void theExitHandlersReceiveASyntaxError() {
+        int code = runFile("deploy.pj", "on-event exit { e -> e.error.message }", "1 +");
+
+        assertThat(code).isEqualTo(1);
+        assertThat(output()).isNotEmpty();
+        assertThat(errors).hasSize(1);
+    }
+
+    /** FR-82: {@code exit n} in a handler sets the code of the script, as in bash. */
+    @Test
+    void exitInAHandlerSetsTheCodeOfTheScript() {
+        assertThat(runFile("deploy.pj", "on-event exit { (exit 9) }", "exit 2")).isEqualTo(9);
+    }
+
+    /** FR-82: the origin of a handler is the file and the line, or -c. */
+    @Test
+    void theOriginOfAHandlerIsTheFileAndTheLine() {
+        runFile("deploy.pj", "# setup", "on-event exit { null }", "(on-event).origin"); // one handler: the record itself
+        assertThat(output()).isEqualTo("deploy.pj:2\n");
+
+        out.getBuffer().setLength(0);
+        run(Optional.empty(), "on-event exit { null }; (on-event).origin");
+        assertThat(output()).isEqualTo("-c\n");
+    }
+
+    /** FR-82: the JVM runs its hooks after a normal end too: the handlers, which already ran, do not run again. */
+    @Test
+    void theShutdownHookDoesNotRunTheHandlersAgain() throws Exception {
+        runFile("deploy.pj", "on-event exit { e -> \"bye \" + e.signal + \" \" + e.exitCode }", "exit 0");
+        out.getBuffer().setLength(0);
+
+        script.exitHandlers().atShutdown("TERM");
+        ExitHandlersTest.settle();
+
+        assertThat(output()).isEmpty(); // they ran at the end of the script
     }
 }

@@ -189,7 +189,8 @@
                                             <arg value="${dist.main}"/>
                                             <!-- The whole Java SE library can be called from the shell (spec FR-52). -->
                                             <arg value="--add-modules"/>
-                                            <!-- jdk.unsupported: Ctrl+C interception by JLine (sun.misc.Signal).
+                                            <!-- jdk.unsupported: Ctrl+C interception by JLine, and the signals that end the shell (FR-82),
+                                                 both through sun.misc.Signal.
                                                  jdk.jfr, jdk.management: the profiler of the perf mode (FR-76).
                                                  io.powerj.cmdlets: found by ServiceLoader, nothing requires it.
                                                  io.powerj.text: required by the modules loaded later (powerj-fx), ADR 0010. -->
@@ -205,7 +206,8 @@
                                             <arg value="--illegal-native-access=deny"/>
                                             <!-- The profiler is an optional dependency of powerj-core: it is only resolved when asked.
                                                  jdk.unsupported is in the image but nothing requires it: the third-party modules
-                                                 that do (javafx.graphics of powerj-fx) need it in the boot layer. -->
+                                                 that do (javafx.graphics of powerj-fx) need it in the boot layer, and so do JLine
+                                                 and ProcessSignals, which reach sun.misc.Signal by reflection. -->
                                             <arg value="--java-options"/>
                                             <arg value="--add-modules=jdk.jfr,jdk.management,jdk.unsupported"/>
                                             <arg value="--jlink-options"/>

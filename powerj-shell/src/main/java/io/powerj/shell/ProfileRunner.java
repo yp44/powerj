@@ -50,7 +50,7 @@ final class ProfileRunner {
             for (var command : commands) {
                 errors.prefix(name + ":" + command.line() + ": ");
                 var outcome = supervisor.run(command.text(), () -> {
-                    lines.run(command.text());
+                    lines.run(command.text(), name + ":" + command.line());
                     return List.of();
                 });
                 switch (outcome) {

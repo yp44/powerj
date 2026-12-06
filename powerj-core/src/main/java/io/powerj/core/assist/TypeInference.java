@@ -27,6 +27,7 @@ import io.powerj.core.lang.Ast;
 import io.powerj.core.lang.ExpressionParser;
 import io.powerj.core.lang.Scanning;
 import io.powerj.core.runtime.CommandCatalog;
+import io.powerj.core.runtime.OnEvent;
 import io.powerj.core.runtime.Resolved;
 import io.powerj.core.runtime.ShellLists;
 
@@ -62,7 +63,7 @@ final class TypeInference {
             if (f.kind != Frame.Kind.BLOCK) {
                 continue;
             }
-            Class<?> type = f.parent != null && f.parent.kind == Frame.Kind.COMMAND ? upstreamType(line, f.parent) : null;
+            Class<?> type = f.parent != null && f.parent.kind == Frame.Kind.COMMAND ? blockType(line, f) : null;
             if (current == null) {
                 current = type;
                 if (type == Row.class) {
@@ -171,6 +172,22 @@ final class TypeInference {
             return columns.isEmpty() ? null : Row.of(columns);
         }
         return null;
+    }
+
+    /**
+     * What a block given to a command receives: the event of {@code on-event exit { e -> … }} (FR-82), otherwise the
+     * objects that the stage receives.
+     */
+    private Class<?> blockType(String line, Frame block) {
+        Frame command = block.parent;
+        int stage = command.stageStart();
+        if (stage < block.start) {
+            List<String> words = LineText.splitWords(line.substring(stage, block.start - 1));
+            if (!words.isEmpty() && words.getFirst().equals(OnEvent.NAME)) {
+                return OnEvent.eventType(words.subList(1, words.size()));
+            }
+        }
+        return upstreamType(line, command);
     }
 
     /** Type of the objects received by the current stage: output of the previous cmdlet (FR-24). */
