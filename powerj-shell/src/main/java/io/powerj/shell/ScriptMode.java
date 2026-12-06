@@ -75,6 +75,7 @@ final class ScriptMode {
      * Ctrl+C, which the script takes instead of ending (FR-82): cancels the line that runs, and a second one abandons it,
      * as in the interactive shell (FR-03, FR-57); while handlers run, it stops the one that runs. The line then counts as
      * cancelled even if it ended by itself meanwhile: the {@code SIGINT} of the terminal reaches its native command too.
+     * Between two lines, it cancels the next one, which does not run.
      */
     void interrupt() {
         supervisor.cancel();
@@ -122,7 +123,9 @@ final class ScriptMode {
                     return new End(code);
                 }
                 NativeRun nativeBefore = session.lastNative().orElse(null);
-                Outcome outcome = supervisor.run(line, () -> {
+                // A Ctrl+C that came between two lines, once the line before had been seen to the end, cancels this
+                // one before it starts: it does not run (FR-82). Otherwise it would run in full and count as cancelled.
+                Outcome outcome = supervisor.interrupted() ? new Outcome.Cancelled() : supervisor.run(line, () -> {
                     interpreter.execute(line, origin);
                     return List.of();
                 });

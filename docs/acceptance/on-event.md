@@ -82,6 +82,7 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 57 | `sh -c "sleep 1" &` (or `cmd /c "timeout /t 1 >nul" &`); wait 2 s; `"next"`; then Ctrl+C | `the line waits for the job-end handlers that run (Ctrl+C stops the one that runs)`; after Ctrl+C, `on-event job-end slow (prompt): interrupted`, then `next`. `on-event --remove slow,jobs-done`. |
 | 58 | (Linux, macOS) `powerj -c 'on-event exit { e -> "cleanup " + e.exitCode } --name c; sh -c "sleep 60"; "never"' &`, then `kill -TERM %1`; `wait %1; echo $?`; `pgrep -f "sleep 60"` | `cleanup 143`, no `never`, then `143`; `pgrep` finds nothing: the line was stopped, its `sleep` killed, before the handler ran. |
 | 59 | (Linux, macOS) In a terminal, `powerj`, then `on-event int { "int" } --name i`, `on-event exit { "bye" } --name bye` and `Thread.sleep(60000)`; from another terminal, `kill -TERM <pid of the java process>` | `bye`, without `^C` nor `int`; the terminal is usable. `on-event --remove i,bye` is not needed: the shell has ended. |
+| 60 | `on-event line-start { Thread.sleep(3000) } --name slow-start`, `on-event int { e -> "int: " + e.line } --name i`, `on-event line-end { e -> "end " + e.cancelled + " " + e.succeeded + " " + e.duration } --name e`; type `"ran"` and press Ctrl+C within 3 s | `on-event line-start slow-start (prompt): interrupted`, `^C`, `int: "ran"`, `end true false PT0S`; no `ran`: the line did not run. `on-event --remove slow-start,i,e`. |
 
 ## Notes
 

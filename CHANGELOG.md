@@ -1889,6 +1889,13 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   which shows the new optional notes of a built-in command (`help.builtin.<name>.notes`).
 - **The terminals that a module builds are restored again**: JLine's hook, turned off for the whole process, ran their
   tasks; ours now runs them (`ShutdownHooks.runTasks()`) after it has closed the terminal of the shell.
+- **Ctrl+C during the `line-start` handlers cancels the line before it starts** (FR-82): it stopped the handler, then was
+  forgotten, and the line ran. The line now does not run; `^C`, the `int` handlers with it and the `line-end` handlers
+  (`cancelled`, no duration) follow. A Ctrl+C that came before, while `$prompt` or a `job-end` handler ran, is forgotten
+  before the `line-start` handlers instead of after them. Test: `ReplLoopTest`.
+- **In a script, a Ctrl+C between two lines cancels the next one before it starts** (FR-82): that line ran in full, then
+  counted as cancelled, so the script stopped with 130 or the `int` handlers ran, after it. It now does not run.
+  Test: `ScriptModeTest`.
 - The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
   later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
   as the other writes of an abandoned line are.
