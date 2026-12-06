@@ -298,8 +298,8 @@ class ReplTest {
     /** FR-82: a handler declared in the profile says where, and runs after those typed at the prompt. */
     @Test
     void aHandlerOfTheProfileKnowsWhereItWasDeclared() throws Exception {
-        profile("$x = 1\non-event exit { \"from the profile\" }\n");
-        session("on-event exit { \"from the prompt\" }" + ENTER + "(on-event)[0].origin + \" then \" + (on-event)[1].origin" + ENTER
+        profile("$x = 1\non-event exit { \"from the profile\" } --name h1\n");
+        session("on-event exit { \"from the prompt\" } --name h2" + ENTER + "(on-event)[0].origin + \" then \" + (on-event)[1].origin" + ENTER
                 + "exit" + ENTER);
 
         assertThat(screen).contains("profile.pj:2 then prompt");

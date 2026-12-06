@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Set;
 import java.util.Optional;
 
@@ -78,7 +77,7 @@ final class ArgumentCompleter {
 
     /**
      * {@code on-event} (FR-82): its options, the events after {@code --event} or as the first argument (several separated
-     * by commas), and for {@code --remove} the events and the names of the handlers.
+     * by commas), and for {@code --remove} the names of the handlers declared, after a comma those not written yet.
      */
     private Result onEvent(String word, int wordStart, List<String> words, int cursor) {
         if (word.startsWith("-")) {
@@ -92,20 +91,19 @@ final class ArgumentCompleter {
             }
             return new Result(wordStart, word, candidates);
         }
-        String last = words.getLast();
-        if (last.equals("--remove")) {
-            List<Candidate> candidates = new ArrayList<>();
-            ShellEvent.names().forEach(event -> candidates.add(new Candidate(event, event, "", true)));
-            catalog.session().eventHandlers().list().stream().map(EventHandler::name).filter(Objects::nonNull).distinct()
-                    .forEach(handler -> candidates.add(new Candidate(handler, handler, "", true)));
+        String typed = word.substring(word.lastIndexOf(',') + 1);
+        String before = word.substring(0, word.length() - typed.length()); // exit,
+        List<String> written = List.of(before.split(","));
+        List<Candidate> candidates = new ArrayList<>();
+        if (words.getLast().equals("--remove")) {
+            catalog.session().eventHandlers().list().stream().map(EventHandler::name)
+                    .filter(name -> !written.contains(name))
+                    .forEach(name -> candidates.add(new Candidate(before + name, name, "", true)));
             return new Result(wordStart, word, candidates);
         }
         if (!eventExpected(words)) {
             return Result.none(cursor);
         }
-        String typed = word.substring(word.lastIndexOf(',') + 1);
-        String before = word.substring(0, word.length() - typed.length()); // exit,
-        List<Candidate> candidates = new ArrayList<>();
         ShellEvent.names().forEach(event -> candidates.add(new Candidate(before + event, event, "", true)));
         return new Result(wordStart, word, candidates);
     }

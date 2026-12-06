@@ -3,8 +3,11 @@ package io.powerj.core.runtime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 import io.powerj.api.Option;
 import io.powerj.core.command.OptionBinder;
@@ -18,13 +21,14 @@ import io.powerj.core.java.JavaClasses;
  * {@code env}: without arguments it lists the handlers, with arguments it changes them.
  * <pre>
  * on-event exit { (rm -r $tmp) } --name tmp
- * on-event err --type IOException { e -> "I/O problem: " + e.error.message }
- * on-event --event exit --action { "bye" }
- * on-event --remove tmp
- * on-event | where { $_.event == "exit" }
+ * on-event err --type IOException { e -> "I/O problem: " + e.error.message } --name io
+ * on-event --event exit,int --action { "bye" } --name bye
+ * on-event --remove tmp,io
+ * on-event | where { $_.events.contains("exit") }
  * </pre>
- * The arguments are bound as those of a cmdlet ({@link OptionBinder}): a positional argument can also be given by its
- * name. None has a short form: they are rare, or take a block (FR-18b).
+ * Every handler has a name, unique in the session: declaring it again replaces it, and {@code --remove} takes names. The
+ * arguments are bound as those of a cmdlet ({@link OptionBinder}): a positional argument can also be given by its name.
+ * None has a short form: they are rare, or take a block (FR-18b).
  */
 public final class OnEvent {
 
@@ -32,12 +36,21 @@ public final class OnEvent {
     public static final String NAME = "on-event";
 
     /**
+     * The environment variable that asks for a warning when a declaration replaces a handler: {@code true} or {@code 1};
+     * {@code false}, {@code 0} or none, the default, replaces it silently. Read at each declaration.
+     */
+    public static final String WARN_REPLACE_VARIABLE = "POWERJ_ON_EVENT_WARN_REPLACE";
+
+    /** A name: a letter, then letters, digits, {@code _} or {@code -}; case-sensitive (ADR 0012). */
+    private static final Pattern HANDLER_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_-]*");
+
+    /**
      * The arguments of {@code on-event}.
      *
      * @param event  the event, or several separated by commas: {@code exit}; written exactly (ADR 0012)
      * @param action the block to run; it receives the {@link Event} as its parameter, or as {@code $_}
-     * @param name   replaces the handler of the same event that has this name, keeping its id and its place
-     * @param remove an id, a name or an event: removes that handler, those handlers, or every handler of the event
+     * @param name   the name of the handler, required: declaring a name that exists replaces its handler, keeping its place
+     * @param remove names of handlers, separated by commas: removes them; a name that no handler has is skipped
      * @param type   for {@code err}: the handler runs only when the error of the line is an instance of one of these
      *               classes, separated by commas ({@code IOException,TimeoutException}), resolved with the imports
      */
@@ -47,21 +60,23 @@ public final class OnEvent {
     private OnEvent() {
     }
 
-    /** The command, which records where each handler is declared: {@code origin} gives the place of the running line. */
-    static Builtin builtin(Supplier<String> origin) {
+    /**
+     * The command, which records where each handler is declared: {@code origin} gives the place of the running line, and
+     * the warnings that {@link #WARN_REPLACE_VARIABLE} asks for go to {@code warnings}.
+     */
+    static Builtin builtin(Supplier<String> origin, Consumer<String> warnings) {
         return (args, session) -> run(OptionBinder.bind(NAME, Parameters.class, args), session.eventHandlers(),
-                session.java(), origin.get());
+                session.java(), origin.get(), session.environment(), warnings);
     }
 
-    static List<Object> run(Parameters parameters, EventHandlers handlers, JavaClasses java, String origin) {
+    static List<Object> run(Parameters parameters, EventHandlers handlers, JavaClasses java, String origin,
+                            Map<String, String> environment, Consumer<String> warnings) {
         if (parameters.remove() != null) {
             if (parameters.event() != null || parameters.action() != null || parameters.name() != null
                     || parameters.type() != null) {
                 throw new PjException(Messages.get("onEvent.removeAlone"));
             }
-            if (handlers.remove(parameters.remove()).isEmpty()) {
-                throw new PjException(Messages.get("onEvent.noMatch", parameters.remove()));
-            }
+            handlers.remove(names(parameters.remove()));
             return List.of();
         }
         if (parameters.event() == null && parameters.action() == null && parameters.name() == null
@@ -74,9 +89,10 @@ public final class OnEvent {
         Set<ShellEvent> events = events(parameters.event());
         Applicable action = action(parameters.action(), parameters.event());
         String name = parameters.name();
-        if (name != null) {
-            checkName(name);
+        if (name == null) {
+            throw new PjException(Messages.get("onEvent.nameExpected", parameters.event()));
         }
+        checkName(name);
         ErrorTypes type = null;
         if (parameters.type() != null) {
             if (!events.equals(Set.of(ShellEvent.ERR))) {
@@ -84,10 +100,36 @@ public final class OnEvent {
             }
             type = types(parameters.type(), java);
         }
-        for (ShellEvent event : events) {
-            handlers.declare(event, name, type, action, origin);
+        boolean warn = warnOnReplace(environment);
+        EventHandler replaced = handlers.declare(new EventHandler(name, new Events(events), type, action, origin));
+        if (replaced != null && warn) {
+            warnings.accept(Messages.get("onEvent.replaced", name, replaced.origin(), origin));
         }
         return List.of();
+    }
+
+    /** {@link #WARN_REPLACE_VARIABLE}, as the session's environment has it now. */
+    private static boolean warnOnReplace(Map<String, String> environment) {
+        String value = environment.get(WARN_REPLACE_VARIABLE);
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        return switch (value.strip()) {
+            case "true", "1" -> true;
+            case "false", "0" -> false;
+            default -> throw new PjException(Messages.get("onEvent.warnReplaceInvalid", WARN_REPLACE_VARIABLE, value));
+        };
+    }
+
+    /** {@code tmp,io}: names, each valid. */
+    private static Set<String> names(String text) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String part : text.split(",", -1)) {
+            String name = part.strip();
+            checkName(name);
+            names.add(name);
+        }
+        return names;
     }
 
     /** {@code IOException,java.util.concurrent.TimeoutException}: classes of the imports or fully qualified, Throwables. */
@@ -116,31 +158,31 @@ public final class OnEvent {
         return events;
     }
 
-    /** A block or a method reference; a lambda receives the event, so it declares one parameter at most. */
+    /**
+     * A block, which receives the event: a lambda declares one parameter at most. Nothing else, not even a method
+     * reference ({@code System.out::println}): it would receive the event without anything checking that it can.
+     */
     private static Applicable action(Object value, String event) {
         if (value == null) {
             throw new PjException(Messages.get("onEvent.actionExpected", event));
         }
-        if (!(value instanceof Applicable action)) {
+        if (!(value instanceof CompiledBlock block)) {
             throw new PjException(Messages.get("onEvent.notBlock", event));
         }
-        if (action instanceof CompiledBlock block && block.parameters() != null && block.parameters().size() > 1) {
+        if (block.parameters() != null && block.parameters().size() > 1) {
             throw new PjException(Messages.get("onEvent.tooManyParameters", block.source(), block.parameters().size(),
                     event));
         }
-        return action;
+        return block;
     }
 
-    /** A name is neither a number, which {@code --remove} reads as an id, nor an event, which it reads as all of them. */
+    /** A letter, then letters, digits, {@code _} or {@code -}: {@code tmp}, {@code build-dir}; may be an event's name. */
     private static void checkName(String name) {
-        if (name.isBlank()) {
+        if (name.isEmpty()) {
             throw new PjException(Messages.get("onEvent.emptyName"));
         }
-        if (name.chars().allMatch(c -> c >= '0' && c <= '9')) {
-            throw new PjException(Messages.get("onEvent.numericName", name));
-        }
-        if (ShellEvent.named(name).isPresent()) {
-            throw new PjException(Messages.get("onEvent.eventName", name));
+        if (!HANDLER_NAME.matcher(name).matches()) {
+            throw new PjException(Messages.get("onEvent.invalidName", name));
         }
     }
 

@@ -1842,6 +1842,34 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   in `line-start`, Ctrl+C in a slow `line-end`, the profile), `ScriptModeTest` (a script runs `cd`, not the line
   handlers).
 
+### Changed (named handlers, amendment 1 of [#265](https://github.com/yp44/powerj/issues/265), review of #268)
+- **Every handler of `on-event` has a name, unique in the session** (FR-82): `on-event exit { … }` without `--name` is
+  refused, with a message that shows how to write it. A name is a letter, then letters, digits, `_` or `-`,
+  case-sensitive, and may be an event's. Declaring a name that exists replaces its handler where it stands, without an
+  error: its events, `--type`, action and origin are the new ones, so running the profile again or a script twice adds no
+  duplicate. One handler may cover several events (`--event exit,int --name bye`).
+- **No more ids**: the list shows `EventHandler(name, events, type, action, origin)`, where `events` (the new `Events`)
+  shows as `exit, int` and answers `contains("exit")`, so `on-event | where { $_.events.contains("exit") }` works. An id
+  given back to a handler declared later could make a script remove the wrong one.
+- **`--remove <name>[,<name>…]`** takes names only; a name that no handler has is skipped, so a script can always run it.
+  Removing every handler of an event by its name is dropped: event names no longer compete with handler names, and #266
+  (`term`, `hup`, `usr1`) breaks no profile. Tab after `--remove` offers the names declared, after a comma the others.
+- **`POWERJ_ON_EVENT_WARN_REPLACE`**: `true` or `1` prints `on-event: the handler tmp (profile.pj:3) is replaced (prompt)`
+  on the error stream, and the line succeeds; `false`, `0` or none (default) replaces silently; another value is an error.
+  It is read at each declaration, as `POWERJ_GLOB_IGNORE_CASE` is.
+- The action must be a block: a method reference such as `System.out::println` is refused, since nothing would check that
+  it can take the event. A handler that fails is reported with its event, name and origin: `on-event exit tmp (prompt): …`.
+- Tests: `OnEventTest` (names, replacement in place, events and `--type` replaced, the warning and its variable,
+  `--remove` of several names and of an absent one, a name that is an event, the name syntax), `OnEventCompletionTest`
+  (`--remove`), `ScriptModeTest` (`--remove` of an absent name goes on, a declaration run twice, `env --set` of the
+  variable, `where`); every test that declares a handler names it. The specification (FR-82, the variables), the README,
+  the plan, the acceptance sheet and the smoke test follow.
+
+### Fixed (review of #268)
+- The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
+  later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
+  as the other writes of an abandoned line are.
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

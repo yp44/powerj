@@ -71,7 +71,7 @@ class OnErrorEventTest {
     @Test
     void aNativeCommandThatFailsGivesItsCodeAndTheHandlerSeesTheStateOfTheLine() throws Exception {
         needsSh();
-        declare("on-event err { e -> \"failed \" + e.exitCode + \" \" + $exit + \" \" + $? }");
+        declare("on-event err { e -> \"failed \" + e.exitCode + \" \" + $exit + \" \" + $? } --name h1");
 
         var failed = line("sh -c \"exit 3\"");
 
@@ -90,7 +90,7 @@ class OnErrorEventTest {
     @Test
     void onlyTheLastStatementCountsUnlessAConnectorTestedIt() throws Exception {
         needsSh();
-        declare("on-event err { e -> e.exitCode }");
+        declare("on-event err { e -> e.exitCode } --name h2");
 
         assertThat(line("\"a\"; sh -c \"exit 2\"")).get().extracting(ErrorEvent::exitCode).isEqualTo(2);
         assertThat(line("sh -c \"exit 3\" || sh -c \"exit 4\"")).get().extracting(ErrorEvent::exitCode).isEqualTo(4);
@@ -104,7 +104,7 @@ class OnErrorEventTest {
 
     @Test
     void aBlockingErrorGivesTheOriginalException() throws Exception {
-        declare("on-event err { e -> e.error.getClass().simpleName + \" \" + e.exitCode }");
+        declare("on-event err { e -> e.error.getClass().simpleName + \" \" + e.exitCode } --name h3");
 
         var failed = line("Files.readString(Path.of(\"absent\"))");
 
@@ -115,7 +115,7 @@ class OnErrorEventTest {
     /** The error of the statement that failed, not the first of the line. */
     @Test
     void theErrorIsThatOfTheLastStatement() throws Exception {
-        declare("on-event err { e -> e.error.getClass().simpleName }");
+        declare("on-event err { e -> e.error.getClass().simpleName } --name h4");
 
         line("Files.readString(Path.of(\"absent\")); \"abc\".charAt(10)");
 
@@ -124,7 +124,7 @@ class OnErrorEventTest {
 
     @Test
     void aLineThatDoesNotParseFails() throws Exception {
-        declare("on-event err { e -> \"syntax: \" + e.error.getClass().simpleName }");
+        declare("on-event err { e -> \"syntax: \" + e.error.getClass().simpleName } --name h5");
 
         var failed = line("1 +");
 
@@ -134,7 +134,7 @@ class OnErrorEventTest {
 
     @Test
     void aCancelledLineIsNotAFailure() throws Exception {
-        declare("on-event err { \"err\" }");
+        declare("on-event err { \"err\" } --name h6");
 
         assertThat(interpreter.failure("x", new Outcome.Cancelled())).isEmpty();
         assertThat(interpreter.failure("x", new Outcome.Abandoned("x"))).isEmpty();
@@ -143,7 +143,7 @@ class OnErrorEventTest {
     /** Without a handler, nothing is created: the line is not even examined. */
     @Test
     void withoutAHandlerThereIsNoEvent() throws Exception {
-        declare("on-event exit { \"bye\" }");
+        declare("on-event exit { \"bye\" } --name h7");
 
         assertThat(line("Files.readString(Path.of(\"absent\"))")).isEmpty();
     }
@@ -151,22 +151,22 @@ class OnErrorEventTest {
     /** A handler that fails does not make the event happen again: handlers run outside of any line. */
     @Test
     void aHandlerThatFailsDoesNotRunTheHandlersAgain() throws Exception {
-        declare("on-event err { \"ran\" }");
-        declare("on-event err { \"abc\".charAt(10) }");
+        declare("on-event err { \"ran\" } --name h8");
+        declare("on-event err { \"abc\".charAt(10) } --name bad");
 
         line("Files.readString(Path.of(\"absent\"))");
 
         assertThat(output()).isEqualTo("ran\n");
         assertThat(errors).hasSize(2) // the error of the line, then that of the handler
-                .last().asString().startsWith("on-event err #2 (prompt): ");
+                .last().asString().startsWith("on-event err bad (prompt): ");
     }
 
     @Test
     void typeKeepsTheErrorsOfItsClassesAndTheirSubclasses() throws Exception {
         needsSh();
-        declare("on-event err --type IOException { \"io\" }");
-        declare("on-event err --type IllegalStateException { \"state\" }");
-        declare("on-event err --type java.util.concurrent.TimeoutException,StringIndexOutOfBoundsException { \"either\" }");
+        declare("on-event err --type IOException { \"io\" } --name h10");
+        declare("on-event err --type IllegalStateException { \"state\" } --name h11");
+        declare("on-event err --type java.util.concurrent.TimeoutException,StringIndexOutOfBoundsException { \"either\" } --name h12");
 
         line("Files.readString(Path.of(\"absent\"))"); // NoSuchFileException, an IOException
         assertThat(output()).isEqualTo("io\n");
@@ -180,13 +180,13 @@ class OnErrorEventTest {
 
     @Test
     void typeIsRefusedWithAMessage() throws Exception {
-        interpreter.execute("on-event err --type Nope { 1 }");
+        interpreter.execute("on-event err --type Nope { 1 } --name h13");
         assertThat(errors).singleElement().asString().contains("--type: unknown class \"Nope\"");
         errors.clear();
-        interpreter.execute("on-event err --type String { 1 }");
+        interpreter.execute("on-event err --type String { 1 } --name h14");
         assertThat(errors).containsExactly("on-event: --type: java.lang.String is not an exception (a Throwable)");
         errors.clear();
-        interpreter.execute("on-event --event err,exit --type IOException --action { 1 }");
+        interpreter.execute("on-event --event err,exit --type IOException --action { 1 } --name both");
         assertThat(errors).singleElement().asString().contains("--type is for the event err only");
         errors.clear();
         interpreter.execute("on-event --remove 1 --type IOException");

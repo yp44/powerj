@@ -13,26 +13,29 @@ which a global handler cannot do; it stays free for #52.
 
 ## Syntax
 ```text
-on-event <event> <block> [--name <name>]
-on-event --event <event>[,<event>…] --action <block> [--name <name>]
-on-event --remove <id | name | event>
+on-event <event> <block> --name <name> [--type <classes>]
+on-event --event <event>[,<event>…] --action <block> --name <name>
+on-event --remove <name>[,<name>…]
 on-event
 ```
 
 | Argument | Description |
 |---|---|
-| `event` (position 0, `--event`) | The event; several are separated by commas, one handler each, sharing the name. Exact, case-sensitive (ADR 0012). |
-| `action` (position 1, `--action`) | The block. It receives the event as its parameter (`{ e -> e.exitCode }`) or as `$_`; `() -> …` receives nothing; two parameters or more are refused when it is declared. |
-| `--name` | Replaces the handler of the same event that has this name, keeping its id and its place. Neither a number nor an event. |
-| `--remove` | An id, a name or an event: that handler, those handlers, every handler of the event. Alone. |
-| (nothing) | The handlers, as records `EventHandler(id, event, name, action, origin)`. |
+| `event` (position 0, `--event`) | The event; several are separated by commas: one handler for all of them. Exact, case-sensitive (ADR 0012). |
+| `action` (position 1, `--action`) | The block, and nothing else (a method reference is refused). It receives the event as its parameter (`{ e -> e.exitCode }`) or as `$_`; `() -> …` receives nothing; two parameters or more are refused when it is declared. |
+| `--name` | Required, unique in the session: `[A-Za-z][A-Za-z0-9_-]*`, case-sensitive; it may be an event's. Declaring a name that exists replaces its handler (events, `--type`, action, origin) where it stands; `POWERJ_ON_EVENT_WARN_REPLACE` at `true` or `1` warns of it. |
+| `--remove` | Names, separated by commas. A name that no handler has is skipped. Alone. |
+| (nothing) | The handlers, as records `EventHandler(name, events, type, action, origin)`; `events` shows as `exit, int` and answers `contains("exit")`. |
 
 No short form (FR-18b). The arguments are bound by `OptionBinder` from a record, as a cmdlet's: the help, the binding and
 the completion share one description.
 
 ## Decisions
 1. **Proposition 1**: `on-event` with positional or named arguments, in the manner of `env`.
-2. **Handlers add up; `--name` replaces.** A handler of the profile is not lost when another one is typed.
+2. **Handlers add up; a name replaces.** A handler of the profile is not lost when another one is typed. Since the
+   amendment 1 of #265 (review of #268), every handler has a name, unique in the session, and there are no ids: a
+   declaration that runs again replaces its handler instead of adding one, `--remove` takes names only and skips an absent
+   one, and the names no longer have to avoid the events, which keeps #266 from breaking a profile.
 3. **The event is an object**: a sealed interface `Event` (`name`, `line`) with one record per event, with the fields of
    that event only; completion knows the record from the event written in the command. The values are frozen at the
    moment of the event. `line` is never logged (FR-60).
@@ -61,13 +64,13 @@ The open questions of #265 were not answered explicitly; the recommendations of 
 FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
 
 ## Step 1 — how it works
-- **State**: `EventHandlers` in `Session` (thread-safe: the command thread declares, the shutdown hook reads). Ids are the
-  smallest free number from 1, as the jobs.
+- **State**: `EventHandlers` in `Session` (thread-safe: the command thread declares, the shutdown hook reads). Each handler
+  has a name, unique in the session; a name declared again replaces its handler where it stands (amendment 1 of #265).
 - **Origin**: `Interpreter.execute(line, origin)`; `prompt` for a typed line, `profile.pj:3` for the profile, `deploy.pj:12`
   or `-c` for a script.
 - **Running**: `Interpreter.fire(event, supervisor)`: the handlers of the event, last declared first, each under the
   supervisor (Ctrl+C stops the one that runs, the next ones run), outside of any line (`Lines.detached`, as `$prompt`), the
-  value displayed as a line's; an error is printed as `on-event exit #2 (tmp, prompt): …` and the next ones still run.
+  value displayed as a line's; an error is printed as `on-event exit tmp (prompt): …` and the next ones still run.
 - **`exit`**, in the shell, `ExitHandlers`, which runs them **once** whichever way comes first:
   - the shell ends by itself: at the end of `Repl.run` (`exit`, Ctrl+D, the terminal gone) while the handler of Ctrl+C is
     still there, and at the end of `ScriptMode.run` (the last line, `exit`, the blocking error that stopped it, given as
@@ -140,7 +143,7 @@ FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
   a job whose end would run the handlers again.
 
 ## Tests
-`OnEventTest` (core: declaring, listing, `--name`, ids, `--remove`, the refusals, the parameter and `$_`, order, errors,
+`OnEventTest` (core: declaring, listing, names and their replacement, `POWERJ_ON_EVENT_WARN_REPLACE`, `--remove`, the refusals, the parameter and `$_`, order, errors,
 detached, `exit n`), `ErrorReporterTest` (the first blocking error, original exception), `OnEventCompletionTest`,
 `ExitHandlersTest` (codes of the signals, once, time limit), `ReplLoopTest`, `ReplTest` (profile origin and order),
 `ScriptModeTest` (end of script, blocking error, syntax error, `exit n`, origin, the hook after a normal end),
