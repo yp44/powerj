@@ -54,7 +54,8 @@ the name and made of an expression, and the private reflection of the built-in c
   accessible except the engine.
 - **Enforced**: `ArchitectureTest.onlyTheEngineReadsAnObjectByReflection` forbids `Method.invoke`, `Field.get`/`set` and
   `setAccessible`/`trySetAccessible` outside `io.powerj.core` (and the test context of `powerj-testing`, which stands in for the
-  engine). `ci/smoke/properties.sh` runs `jobs | to-json`, `jobs | kill` and `greet | to-json` on the packaged launcher, in fresh
+  engine). One class is exempt, by name: `io.powerj.shell.JvmSignals` reaches `sun.misc.Signal` by reflection, which reads
+  no object of a command (review of #268). `ci/smoke/properties.sh` runs `jobs | to-json`, `jobs | kill` and `greet | to-json` on the packaged launcher, in fresh
   sessions: the tests of one module cannot see the boundary with another.
 
 Not retained:

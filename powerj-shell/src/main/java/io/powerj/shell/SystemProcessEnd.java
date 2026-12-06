@@ -7,11 +7,9 @@ import java.util.Optional;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import io.powerj.core.runtime.ProcessSignals;
-
 /**
  * The end of this process (FR-59, FR-82): one JVM shutdown hook for every task of the shell, and the signals that end it
- * ({@link ProcessSignals}). Nothing here ends the JVM: a signal ends it as it would have, after it is recorded.
+ * ({@link JvmSignals}). Nothing here ends the JVM: a signal ends it as it would have, after it is recorded.
  */
 final class SystemProcessEnd implements ProcessEnd {
 
@@ -48,13 +46,13 @@ final class SystemProcessEnd implements ProcessEnd {
     @Override
     public void watch(String... signals) {
         for (String name : signals) {
-            ProcessSignals.watch(name, () -> signal = name);
+            JvmSignals.watch(name, () -> signal = name);
         }
     }
 
     @Override
     public boolean handle(String name, Runnable handler) {
-        return ProcessSignals.handle(name, handler);
+        return JvmSignals.handle(name, handler);
     }
 
     @Override

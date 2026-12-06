@@ -197,10 +197,15 @@ class ArchitectureTest {
      * stands in for the engine in the tests of a cmdlet. Making a {@code Method} accessible is as forbidden as calling it:
      * the flag is shared by every module that holds the same {@code Method}. The other ways to reflect (a constructor, a method
      * handle taken from a record, a private lookup) have the same problem and are forbidden too.
+     * <p>
+     * One exception: {@code io.powerj.shell.JvmSignals} reaches {@code sun.misc.Signal} by reflection, as JLine does, since
+     * compiling against it is a warning that the build refuses. It reads no object of a command: the signals of the
+     * process are a concern of the shell, which the engine need not carry (review of #268).
      */
     @Test
     void onlyTheEngineReadsAnObjectByReflection() {
         check(noClasses().that().resideOutsideOfPackages("io.powerj.core..", "io.powerj.testing..")
+                .and().haveNameNotMatching("io\\.powerj\\.shell\\.JvmSignals(\\$.*)?")
                 .should().callMethodWhere(target(owner(assignableTo(java.lang.reflect.Method.class)))
                         .and(target(nameMatching("invoke"))))
                 .orShould().callMethodWhere(target(owner(assignableTo(java.lang.reflect.AccessibleObject.class)))

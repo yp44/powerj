@@ -1,4 +1,4 @@
-package io.powerj.core.runtime;
+package io.powerj.shell;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -8,7 +8,9 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * The signals of the process, for {@code on-event} (specification FR-82).
+ * The signals of the JVM, for {@code on-event} (specification FR-82): what {@link SystemProcessEnd} uses to know which
+ * signal ends the process, and to take Ctrl+C in a script. The name tells it from {@code io.powerj.fs.ProcessSignals},
+ * which sends signals to other processes.
  * <ul>
  *   <li>{@link #watch}: tells which signal ends the process (the {@code signal} of an {@link ExitEvent}). The handler
  *       records the signal, then hands it to the handler that was there: the JVM's own, which ends the process with 128 +
@@ -20,13 +22,15 @@ import java.util.logging.Logger;
  * <p>
  * Through {@code sun.misc.Signal}, of the module {@code jdk.unsupported}, by reflection, as JLine does for Ctrl+C:
  * compiling against {@code sun.misc} is a warning that cannot be suppressed, and the build refuses warnings. Where that
- * module is missing, nothing is watched and the signals keep their effect.
+ * module is missing, nothing is watched and the signals keep their effect. The signals of the process are a concern of
+ * the shell, not of the engine: this class is the one exception, outside of the engine, to the rule of ArchUnit that only
+ * the engine reflects (#130). That rule is about reading objects; this reflects on the API of the JDK.
  */
-public final class ProcessSignals {
+final class JvmSignals {
 
-    private static final Logger LOG = Logger.getLogger(ProcessSignals.class.getName());
+    private static final Logger LOG = Logger.getLogger(JvmSignals.class.getName());
 
-    private ProcessSignals() {
+    private JvmSignals() {
     }
 
     /**
@@ -36,7 +40,7 @@ public final class ProcessSignals {
      * @return {@code false} if nothing is watched: the platform has no such signal ({@code HUP} on Windows), the process
      *         ignores it ({@code nohup}), or the JVM keeps it for itself
      */
-    public static boolean watch(String name, Runnable received) {
+    static boolean watch(String name, Runnable received) {
         return install(name, received, true);
     }
 
@@ -49,7 +53,7 @@ public final class ProcessSignals {
      * @return {@code false} if the signal is not handled: the platform has no such signal, the process ignores it, or the
      *         JVM keeps it for itself; it then keeps its effect
      */
-    public static boolean handle(String name, Runnable received) {
+    static boolean handle(String name, Runnable received) {
         return install(name, received, false);
     }
 
@@ -90,7 +94,7 @@ public final class ProcessSignals {
                 return false; // unknown signal on this platform
             }
             var previous = new CompletableFuture<Object>();
-            Object handler = Proxy.newProxyInstance(ProcessSignals.class.getClassLoader(), new Class<?>[] {handlerType},
+            Object handler = Proxy.newProxyInstance(JvmSignals.class.getClassLoader(), new Class<?>[] {handlerType},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "handle" -> {
                             received.run();
