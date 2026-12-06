@@ -1914,6 +1914,9 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - **`cd` is an event of the session, not of the command** (FR-82): the handlers ran only for the built-in `cd`, so a
   command of a module that changes the directory ran none. `Session.changeDirectory` now tells the interpreter
   (`Session.onDirectoryChange`), whoever changes it; the built-in `cd` is `Builtins.cd` again. Test: `OnCdEventTest`.
+- **Windows in the acceptance sheet**: the console window closed during a native command, Ctrl+C in a script (taken by
+  `JvmSignals.handle("INT")`), and the missing `HUP`. The plan records that Q1, Q2 and Q4 of #265 are approved, no
+  longer applied as recommendations.
 - The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
   later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
   as the other writes of an abandoned line are.
