@@ -327,6 +327,32 @@ class ScriptModeTest {
         return script.run(List.of(lines), "deploy.pj");
     }
 
+    /**
+     * Review of #268: a signal stops the line that runs, then only the exit handlers run, from the hook: no int or err
+     * handler for the line, and no other line.
+     */
+    @Test
+    @Timeout(30)
+    void aSignalStopsTheLineThenOnlyTheExitHandlersRun() {
+        var session = new Session(tmp, tmp, System.getenv());
+        script = new ScriptMode(session, CmdletRegistry.discover(), new PrintWriter(out, true), errors::add, 120,
+                Optional.empty());
+        Thread.ofVirtual().start(() -> {
+            long deadline = System.nanoTime() + 20_000_000_000L;
+            while (!java.nio.file.Files.exists(tmp.resolve("started")) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            script.exitHandlers().atShutdown("TERM"); // as the shutdown hook does after SIGTERM
+        });
+
+        script.run(List.of("on-event int { \"int\" } --name h30", "on-event err { \"err\" } --name h31",
+                "on-event exit { e -> e.signal + \" \" + e.exitCode } --name h32", sleeper("started"), "\"never\""),
+                "deploy.pj");
+
+        assertThat(output()).isEqualTo("TERM 143\n");
+        assertThat(errors).isEmpty();
+    }
+
     /** FR-82: without an int handler, Ctrl+C stops the script with 130, and the exit handlers know it was SIGINT. */
     @Test
     @Timeout(30)

@@ -382,7 +382,8 @@ class OnEventTest {
 
     @Test
     void helpDescribesTheCommand() throws Exception {
-        assertThat(run("help on-event")).contains("on-event — ", "--name <name>", "--remove <name>[,<name>…]");
+        assertThat(run("help on-event")).contains("on-event — ", "--name <name>", "--remove <name>[,<name>…]",
+                "the exit handlers have POWERJ_EXIT_TIMEOUT_MS milliseconds to finish: 3000 by default, 30000 at most");
         assertThat(run("help")).contains("on-event");
     }
 }

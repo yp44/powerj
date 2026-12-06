@@ -168,6 +168,29 @@ class OnJobEndEventTest {
         assertThat(supervisor.interrupted()).as("the Ctrl+C that stopped them does not cancel the next line").isFalse();
     }
 
+    /** Review of #268: once the shell ends, a job that ends runs no handler, and says nothing. */
+    @Test
+    void onceTheShellEndsAJobThatEndsRunsNoHandlerAndSaysNothing() throws Exception {
+        var supervisor = new Supervisor();
+        BlockingQueue<String> above = new LinkedBlockingQueue<>();
+        interpreter.jobEnds(supervisor, above::add);
+        var starts = new AtomicInteger();
+        session.setVariable("starts", starts);
+        run("on-event job-end { e -> var a = $starts.incrementAndGet(); Thread.sleep(60000) } --name slow");
+        run("sleep 0.1 &");
+        Waits.until("the handler of job 1 runs", () -> starts.get() == 1);
+
+        interpreter.end(); // a signal ends the shell
+        run("sleep 0.1 &");
+        Waits.until("job 2 has ended", () -> !session.jobs().anyRunning());
+        supervisor.cancel(); // the hook stops the handler that runs
+
+        assertThat(above.poll(20, TimeUnit.SECONDS)).isEqualTo("on-event job-end slow (prompt): interrupted");
+        assertThat(interpreter.turn(Duration.ofSeconds(20))).hasValueSatisfying(Interpreter.Turn::close);
+        assertThat(above.poll(300, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(starts).hasValue(1);
+    }
+
     /** One listener per session: the last interpreter built runs the handlers, once (review of #268). */
     @Test
     void theLastInterpreterBuiltOnTheSessionRunsTheHandlersOnce() throws Exception {

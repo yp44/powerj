@@ -87,6 +87,7 @@ public final class Interpreter implements CommandCatalog {
     private volatile Consumer<String> jobEndOutput;
     /** {@code true} while {@code job-end} handlers run. */
     private final AtomicBoolean jobEndRunning = new AtomicBoolean();
+    private volatile boolean ending;
     /** The thread of the {@code job-end} handlers, created when the first one is needed (FR-82). */
     private ExecutorService jobEnds;
 
@@ -167,6 +168,20 @@ public final class Interpreter implements CommandCatalog {
     public Turn turn() {
         turn.lock();
         return turn::unlock;
+    }
+
+    /**
+     * The shell ends (FR-82): from now on, only the {@code exit} handlers run. The others are skipped, from the next one on,
+     * those that wait for the turn ({@code job-end}) included; the loops of the shell stop after the line that runs, and
+     * run no other line.
+     */
+    public void end() {
+        ending = true;
+    }
+
+    /** {@code true} once {@link #end()} was called: the shell ends. */
+    public boolean ending() {
+        return ending;
     }
 
     /** {@code true} if another thread holds the turn: {@link #turn()} would wait for it. */
@@ -425,6 +440,9 @@ public final class Interpreter implements CommandCatalog {
      */
     private void fire(Event event, ShellIo shown, BiFunction<String, Supervisor.Task, Outcome> runner) {
         for (EventHandler handler : session.eventHandlers().toRun(event)) {
+            if (ending && !(event instanceof ExitEvent)) {
+                break; // the shell ends: only the exit handlers run now
+            }
             String label = OnEvent.NAME + " " + handler.label(event);
             Outcome outcome = runner.apply(label, () -> {
                 session.lines().detached(() -> {
@@ -476,7 +494,7 @@ public final class Interpreter implements CommandCatalog {
      * handlers of a job before still run, a message says that this job's wait for them.
      */
     private void jobEnded(Job job) {
-        if (!session.eventHandlers().has(ShellEvent.JOB_END)) {
+        if (ending || !session.eventHandlers().has(ShellEvent.JOB_END)) {
             return;
         }
         if (jobEndRunning.get()) {

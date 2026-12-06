@@ -57,7 +57,14 @@ public final class Help {
             return List.copyOf(cmdlet(cmdlet.get()));
         }
         if (builtins.contains(name) && isDocumentedBuiltin(name)) {
-            return List.of(name + " — " + builtinDescription(name), Messages.get("help.usage", builtinUsage(name)));
+            List<Object> lines = new ArrayList<>(List.of(name + " — " + builtinDescription(name),
+                    Messages.get("help.usage", builtinUsage(name))));
+            String notes = "help.builtin." + name + ".notes"; // optional: what the usage line cannot say
+            if (Messages.has(notes)) {
+                lines.add("");
+                lines.addAll(List.of(Messages.get(notes).split("\n")));
+            }
+            return lines;
         }
         if (args.getFirst() instanceof ClassRef(var type)) {
             return javaClass(type);

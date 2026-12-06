@@ -23,17 +23,28 @@ final class SystemTerminals {
             builder.encoding(StandardCharsets.UTF_8).stdinEncoding(StandardCharsets.UTF_8)
                     .stdoutEncoding(StandardCharsets.UTF_8).stderrEncoding(StandardCharsets.UTF_8);
         }
-        // JLine closes its terminal in a shutdown hook of its own, which the JVM would run together with ours, while the
-        // exit handlers write to it (FR-82): ours closes it, after them.
+        // JLine closes its terminals in a shutdown hook of its own, which the JVM would run together with ours, while the
+        // exit handlers write to the terminal (FR-82): ours runs JLine's tasks, after them (restore). JLine reads the
+        // property each time it is given a task, until its hook is added: it stays set for the life of the process, so
+        // that a terminal built later, by a module, adds no hook either; that hook would close ours too.
         System.setProperty(ShutdownHooks.PROP_DISABLE_SHUTDOWN_HOOK, "true");
         Terminal terminal = builder.build();
         // The terminal is restored (raw mode disabled) even on an abrupt shutdown (FR-59), once the exit handlers that
         // the shell adds later have written to it: the tasks of the hook run the last added first.
-        process.atShutdown(() -> InteractiveRun.close(terminal));
+        process.atShutdown(() -> restore(terminal));
         // System.out.println(…) called from a Java expression goes through the JLine terminal (FR-58).
         System.setOut(stream(terminal));
         System.setErr(stream(terminal));
         return terminal;
+    }
+
+    /**
+     * When the process ends: closes {@code terminal}, then runs the tasks that JLine keeps for the terminals that others
+     * built (a module), which its own hook, turned off, would have run.
+     */
+    static void restore(Terminal terminal) {
+        InteractiveRun.close(terminal);
+        ShutdownHooks.runTasks();
     }
 
     private static PrintStream stream(Terminal terminal) {

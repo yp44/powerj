@@ -80,6 +80,8 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 55 | `on-event job-end { Thread.sleep(60000) } --name slow`; `sh -c "sleep 1" &` (or `cmd /c "timeout /t 1 >nul" &`) twice; wait 2 s | `on-event: job … has ended; its job-end handlers wait for those that still run (Ctrl+C at the prompt stops the one that runs)`. |
 | 56 | Press Ctrl+C at the prompt, twice, with a second between; then `"next"` | `on-event job-end slow (prompt): interrupted`, twice (one per job); then `next`, without `^C`: the next line is not cancelled. |
 | 57 | `sh -c "sleep 1" &` (or `cmd /c "timeout /t 1 >nul" &`); wait 2 s; `"next"`; then Ctrl+C | `the line waits for the job-end handlers that run (Ctrl+C stops the one that runs)`; after Ctrl+C, `on-event job-end slow (prompt): interrupted`, then `next`. `on-event --remove slow,jobs-done`. |
+| 58 | (Linux, macOS) `powerj -c 'on-event exit { e -> "cleanup " + e.exitCode } --name c; sh -c "sleep 60"; "never"' &`, then `kill -TERM %1`; `wait %1; echo $?`; `pgrep -f "sleep 60"` | `cleanup 143`, no `never`, then `143`; `pgrep` finds nothing: the line was stopped, its `sleep` killed, before the handler ran. |
+| 59 | (Linux, macOS) In a terminal, `powerj`, then `on-event int { "int" } --name i`, `on-event exit { "bye" } --name bye` and `Thread.sleep(60000)`; from another terminal, `kill -TERM <pid of the java process>` | `bye`, without `^C` nor `int`; the terminal is usable. `on-event --remove i,bye` is not needed: the shell has ended. |
 
 ## Notes
 
@@ -89,6 +91,7 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 - No handler triggers an event: a `cd` in a `cd` handler, or a handler that fails, runs no handler.
 - Ctrl+C in a `cd` handler stops the line of the `cd` too; Ctrl+C at the prompt stops a `job-end` handler.
 - A `job-end` handler never runs while a line does: it waits for the line and its handlers to end.
+- After a signal, the line that runs stops before the `exit` handlers, and no other handler or line runs (rows 58, 59).
 - The `line` of the event is the text the user typed: it is never written to the log.
 - Nothing runs after `SIGKILL` (`kill -9`), a crash of the JVM or a power cut.
 - Ctrl+C reaches the native command and the shell together: a native command that ends on the signal before the shell
