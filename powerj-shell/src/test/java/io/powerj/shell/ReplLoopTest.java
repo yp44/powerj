@@ -190,8 +190,8 @@ class ReplLoopTest {
     /** FR-82: the exit handlers run when the loop ends, the last declared first, and keep the exit code. */
     @Test
     void theExitHandlersRunAfterExit() throws Exception {
-        line("on-event exit { e -> \"bye \" + e.exitCode }");
-        line("on-event exit { \"first\" }");
+        line("on-event exit { e -> \"bye \" + e.exitCode } --name h1");
+        line("on-event exit { \"first\" } --name h2");
         line("exit 3");
 
         assertThat(run()).isEqualTo(3);
@@ -203,7 +203,7 @@ class ReplLoopTest {
     /** FR-82: Ctrl+D ends the shell too, and {@code exit n} in a handler sets the code, as in bash. */
     @Test
     void theExitHandlersRunAfterCtrlDAndMaySetTheCode() throws Exception {
-        line("on-event exit { (exit 4) }");
+        line("on-event exit { (exit 4) } --name h3");
         ctrlD();
 
         assertThat(run()).isEqualTo(4);
@@ -214,7 +214,7 @@ class ReplLoopTest {
     void theExitHandlersRunOnce() throws Exception {
         try (var screen = new TestTerminal("")) {
             var repl = repl(screen);
-            line("on-event exit { \"once\" }");
+            line("on-event exit { \"once\" } --name h4");
             ctrlD();
 
             repl.run(BUILD);
@@ -245,8 +245,8 @@ class ReplLoopTest {
     @Test
     void ctrlCDuringALineRunsTheIntHandlersAfterTheCancellation() throws Exception {
         Path started = tmp.resolve("started");
-        line("on-event int { e -> \"cancelled: \" + e.line.length() }");
-        line("on-event int { \"last declared\" }");
+        line("on-event int { e -> \"cancelled: \" + e.line.length() } --name h5");
+        line("on-event int { \"last declared\" } --name h6");
         line(sleeper(started));
         line("\"next line\"");
         line("exit 0");
@@ -267,7 +267,7 @@ class ReplLoopTest {
     /** FR-82: Ctrl+C while a line is typed only clears it; a line that ends by itself runs no int handler. */
     @Test
     void ctrlCDuringInputRunsNoIntHandler() throws Exception {
-        line("on-event int { \"interrupted\" }");
+        line("on-event int { \"interrupted\" } --name h7");
         ctrlC();
         line("1 + 1");
         line("exit 0");
@@ -281,7 +281,7 @@ class ReplLoopTest {
     @Test
     void aCtrlCBeforeTheLineIsNotTheLines() throws Exception {
         try (var screen = new TestTerminal("")) {
-            line("on-event int { \"interrupted\" }");
+            line("on-event int { \"interrupted\" } --name h8");
             events.add(_ -> {
                 screen.terminal().raise(Terminal.Signal.INT); // the handler of the shell, while no line runs
                 return "1 + 1";
@@ -300,7 +300,7 @@ class ReplLoopTest {
     void ctrlCInTheProfileStopsItThenRunsTheIntHandlers() throws Exception {
         Path started = tmp.resolve("started");
         Path profile = tmp.resolve("profile.pj");
-        java.nio.file.Files.writeString(profile, "$x = \"before\"\non-event int { \"cleaned \" + $x }\n" + sleeper(started)
+        java.nio.file.Files.writeString(profile, "$x = \"before\"\non-event int { \"cleaned \" + $x } --name h9\n" + sleeper(started)
                 + "\n$x = \"after\"\n");
         line("\"x: \" + $x");
         line("exit 0");
@@ -322,7 +322,7 @@ class ReplLoopTest {
     /** FR-82: after a line that failed, the err handlers run, after its error; a line that succeeds runs none. */
     @Test
     void theErrHandlersRunAfterTheErrorOfTheLine() throws Exception {
-        line("on-event err { e -> \"failed: \" + e.error.getClass().simpleName }");
+        line("on-event err { e -> \"failed: \" + e.error.getClass().simpleName } --name h10");
         line("Files.readString(Path.of(\"absent\"))");
         line("1 +");
         line("\"fine\"");
@@ -340,7 +340,7 @@ class ReplLoopTest {
     void aFailedLineOfTheProfileRunsTheErrHandlers() throws Exception {
         Path profile = tmp.resolve("profile.pj");
         java.nio.file.Files.writeString(profile, "on-event err { \"abc\".charAt(10) } --name bad\n"
-                + "on-event err { e -> \"profile failed: \" + e.line }\nFiles.readString(Path.of(\"absent\"))\n$x = 1\n");
+                + "on-event err { e -> \"profile failed: \" + e.line } --name h11\nFiles.readString(Path.of(\"absent\"))\n$x = 1\n");
         line("$x");
         line("exit 0");
 
@@ -351,7 +351,7 @@ class ReplLoopTest {
             repl.run(BUILD);
 
             String shown = screen.screen();
-            assertThat(shown).contains("profile.pj:3: ", "profile failed: Files.readString", "on-event err #1 (bad, profile.pj:1): ");
+            assertThat(shown).contains("profile.pj:3: ", "profile failed: Files.readString", "on-event err bad (profile.pj:1): ");
             assertThat(shown).doesNotContain("profile.pj:3: on-event");
         }
     }
@@ -360,8 +360,8 @@ class ReplLoopTest {
     @Test
     void anIntHandlerThatCallsExitEndsTheShell() throws Exception {
         Path started = tmp.resolve("started");
-        line("on-event int { (exit 7) }");
-        line("on-event exit { e -> \"bye \" + e.exitCode }");
+        line("on-event int { (exit 7) } --name h12");
+        line("on-event exit { e -> \"bye \" + e.exitCode } --name h13");
         line(sleeper(started));
         line("\"never\"");
 
@@ -378,9 +378,9 @@ class ReplLoopTest {
     /** FR-82: line-start before each line typed that is not blank, line-end after it and before the next prompt. */
     @Test
     void theLineHandlersRunAroundEachLineTyped() throws Exception {
-        line("on-event line-start { e -> \"start: \" + e.line }");
+        line("on-event line-start { e -> \"start: \" + e.line } --name h14");
         line("on-event line-end { e -> \"end: \" + e.line + \" \" + e.succeeded + \" \" + e.cancelled + \" \" + "
-                + "(e.duration.toNanos() > 0) + \" \" + $? }");
+                + "(e.duration.toNanos() > 0) + \" \" + $? } --name end");
         line("40 + 2");
         line("   ");
         line("exit 0");
@@ -398,8 +398,8 @@ class ReplLoopTest {
     /** FR-82: after a line that failed, line-end comes after the err handlers, and the line did not succeed. */
     @Test
     void lineEndComesAfterTheErrHandlers() throws Exception {
-        line("on-event err { \"err handler\" }");
-        line("on-event line-end { e -> \"end \" + e.succeeded + \" \" + e.cancelled }");
+        line("on-event err { \"err handler\" } --name h15");
+        line("on-event line-end { e -> \"end \" + e.succeeded + \" \" + e.cancelled } --name h16");
         line("Files.readString(Path.of(\"absent\"))");
         line("exit 0");
 
@@ -413,8 +413,8 @@ class ReplLoopTest {
     @Test
     void lineEndComesAfterTheIntHandlers() throws Exception {
         Path started = tmp.resolve("started");
-        line("on-event int { \"int handler\" }");
-        line("on-event line-end { e -> \"end \" + e.succeeded + \" \" + e.cancelled }");
+        line("on-event int { \"int handler\" } --name h17");
+        line("on-event line-end { e -> \"end \" + e.succeeded + \" \" + e.cancelled } --name h18");
         line(sleeper(started));
         line("exit 0");
 
@@ -434,20 +434,20 @@ class ReplLoopTest {
     /** FR-82: a line-start handler that fails is reported, and the line runs all the same. */
     @Test
     void aLineStartHandlerThatFailsDoesNotPreventTheLine() throws Exception {
-        line("on-event line-start { 1 / 0 }");
+        line("on-event line-start { 1 / 0 } --name boom");
         line("40 + 2");
         line("exit 0");
 
         run();
 
-        assertThat(lastScreen).contains("on-event line-start #1 (prompt): ", "42");
+        assertThat(lastScreen).contains("on-event line-start boom (prompt): ", "42");
         assertThat(lastScreen.indexOf("on-event line-start")).isLessThan(lastScreen.indexOf("42"));
     }
 
     /** FR-82: a line-start handler that calls exit ends the shell before the line: not even its syntax error shows. */
     @Test
     void aLineStartHandlerThatCallsExitEndsTheShellBeforeTheLine() throws Exception {
-        line("on-event line-start { (exit 5) }");
+        line("on-event line-start { (exit 5) } --name h20");
         line("\"never\" +");
 
         assertThat(run()).isEqualTo(5);
@@ -462,8 +462,8 @@ class ReplLoopTest {
     @Test
     void ctrlCStopsALineEndHandlerAndTheNextOneRuns() throws Exception {
         Path started = tmp.resolve("started");
-        line("on-event line-end { \"next handler\" }");
-        line("on-event line-end { var w = " + sleeper(started) + " }");
+        line("on-event line-end { \"next handler\" } --name h21");
+        line("on-event line-end { var w = " + sleeper(started) + " } --name slow");
         line("exit 0");
 
         try (var screen = new TestTerminal("")) {
@@ -473,8 +473,8 @@ class ReplLoopTest {
             assertThat(repl.run(BUILD)).isZero();
 
             String shown = screen.screen();
-            assertThat(shown).contains("on-event line-end #2 (prompt): interrupted");
-            assertThat(shown.lastIndexOf("next handler")).isGreaterThan(shown.indexOf("on-event line-end #2"));
+            assertThat(shown).contains("on-event line-end slow (prompt): interrupted");
+            assertThat(shown.lastIndexOf("next handler")).isGreaterThan(shown.indexOf("on-event line-end slow"));
             assertThat(prompts).hasSize(3);
         }
     }
@@ -484,8 +484,8 @@ class ReplLoopTest {
     void theProfileRunsNoLineHandlerButItsCdRunsTheCdHandlers() throws Exception {
         java.nio.file.Files.createDirectories(tmp.resolve("sub"));
         Path profile = tmp.resolve("profile.pj");
-        java.nio.file.Files.writeString(profile, "on-event line-start { e -> \"start: \" + e.line }\n"
-                + "on-event line-end { e -> \"end: \" + e.line }\non-event cd { e -> \"in \" + e.directory.fileName }\n"
+        java.nio.file.Files.writeString(profile, "on-event line-start { e -> \"start: \" + e.line } --name h22\n"
+                + "on-event line-end { e -> \"end: \" + e.line } --name h23\non-event cd { e -> \"in \" + e.directory.fileName } --name h24\n"
                 + "cd sub\n\"profile line\"\n");
         line("\"typed\"");
         line("exit 0");

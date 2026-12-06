@@ -83,7 +83,7 @@ class ExitSignalTest {
 
     @Test
     void theExitHandlersRunBeforeTheShellEndsWithTheCodeOfTheSignal() throws Exception {
-        Ended ended = terminate("on-event exit { e -> \"cleanup \" + e.signal + \" \" + e.exitCode }");
+        Ended ended = terminate("on-event exit { e -> \"cleanup \" + e.signal + \" \" + e.exitCode } --name h1");
 
         assertThat(ended.output()).contains("cleanup TERM 143");
         assertThat(ended.exitCode()).as(ended.output()).isEqualTo(143);
@@ -116,7 +116,7 @@ class ExitSignalTest {
     void sigIntCancelsTheLineThenTheIntHandlersRunAndTheScriptGoesOn() throws Exception {
         assumeFalse(sigIntIgnored(), "SIGINT is ignored by this process, and so by the shell it starts");
 
-        Ended ended = signalFile("INT", "on-event int { e -> \"int \" + e.line.endsWith(\"sleep(60000)\") }", SLEEPER,
+        Ended ended = signalFile("INT", "on-event int { e -> \"int \" + e.line.endsWith(\"sleep(60000)\") } --name h2", SLEEPER,
                 "\"next\"");
 
         assertThat(ended.output()).contains("int true", "next");
@@ -128,7 +128,7 @@ class ExitSignalTest {
     void sigIntWithoutAnIntHandlerStopsTheScriptWith130() throws Exception {
         assumeFalse(sigIntIgnored(), "SIGINT is ignored by this process, and so by the shell it starts");
 
-        Ended ended = signalFile("INT", "on-event exit { e -> \"cleanup \" + e.signal + \" \" + e.exitCode }", SLEEPER,
+        Ended ended = signalFile("INT", "on-event exit { e -> \"cleanup \" + e.signal + \" \" + e.exitCode } --name h3", SLEEPER,
                 "\"never\"");
 
         assertThat(ended.output()).contains("cleanup INT 130").doesNotContain("never");

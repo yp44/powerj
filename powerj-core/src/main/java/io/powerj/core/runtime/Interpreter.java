@@ -115,7 +115,7 @@ public final class Interpreter implements CommandCatalog {
         builtins.put("mod-load", Builtins.modLoad(modules, io));
         builtins.put("mod-list", Builtins.modList(registry));
         builtins.put("jobs", (_, s) -> new ArrayList<>(s.jobs().list()));
-        builtins.put(OnEvent.NAME, OnEvent.builtin(() -> origin));
+        builtins.put(OnEvent.NAME, OnEvent.builtin(() -> origin, io.errors()));
         builtins.putAll(extraBuiltins);
         builtins.putIfAbsent("exit", Builtins::exit);
         this.resolution = new CommandResolution(builtins, registry, resolver);
@@ -363,8 +363,8 @@ public final class Interpreter implements CommandCatalog {
      * Runs the handlers of the event (FR-82), the last declared first. Each runs under {@code supervisor}: Ctrl+C stops the
      * one that runs, and the next ones still run. They run outside of any line, as {@link #callDetached} does, so that
      * {@code $?}, {@code $exit}, {@code $last} and {@code $errors} stay those of the last line. The value of a handler is
-     * displayed as the value of a line would be, and {@code null} shows nothing; an error is printed with the handler's
-     * id, name and origin ({@code on-event exit #2 (tmp, prompt): …}), and does not stop the next handlers.
+     * displayed as the value of a line would be, and {@code null} shows nothing; an error is printed with the event, the
+     * handler's name and its origin ({@code on-event exit tmp (prompt): …}), and does not stop the next handlers.
      * <p>
      * Without a handler for the event, nothing is created.
      */
@@ -379,7 +379,7 @@ public final class Interpreter implements CommandCatalog {
      */
     private void fire(Event event, ShellIo shown, BiFunction<String, Supervisor.Task, Outcome> runner) {
         for (EventHandler handler : session.eventHandlers().toRun(event)) {
-            String label = OnEvent.NAME + " " + handler.label();
+            String label = OnEvent.NAME + " " + handler.label(event);
             Outcome outcome = runner.apply(label, () -> {
                 session.lines().detached(() -> {
                     Object value = OnEvent.call(handler.action(), event);

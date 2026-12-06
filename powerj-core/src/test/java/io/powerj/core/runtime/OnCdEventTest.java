@@ -57,7 +57,7 @@ class OnCdEventTest {
 
     @Test
     void aCdThatChangesTheDirectoryRunsTheHandlerWithBothDirectories() throws Exception {
-        run("on-event cd { e -> var a = $seen.add(e); \"now \" + e.directory.fileName + \", \" + $? }");
+        run("on-event cd { e -> var a = $seen.add(e); \"now \" + e.directory.fileName + \", \" + $? } --name h1");
 
         run("cd sub");
 
@@ -70,7 +70,7 @@ class OnCdEventTest {
 
     @Test
     void cdBackAndHomeAreChangesToo() throws Exception {
-        run("on-event cd { e -> $seen.add(e.directory) }");
+        run("on-event cd { e -> $seen.add(e.directory) } --name h2");
 
         run("cd sub");
         run("cd -");
@@ -82,7 +82,7 @@ class OnCdEventTest {
 
     @Test
     void aCdToTheCurrentDirectoryRunsNothing() throws Exception {
-        run("on-event cd { e -> $seen.add(e) }");
+        run("on-event cd { e -> $seen.add(e) } --name h3");
 
         run("cd .");
         run("cd " + tmp);
@@ -92,7 +92,7 @@ class OnCdEventTest {
 
     @Test
     void aCdThatFailsRunsNothing() throws Exception {
-        run("on-event cd { e -> $seen.add(e) }");
+        run("on-event cd { e -> $seen.add(e) } --name h4");
 
         run("cd absent");
 
@@ -102,7 +102,7 @@ class OnCdEventTest {
 
     @Test
     void theNextStatementOfTheLineSeesWhatTheHandlerDid() throws Exception {
-        run("on-event cd { e -> var a = $seen.add(e.directory); null }");
+        run("on-event cd { e -> var a = $seen.add(e.directory); null } --name h5");
 
         run("cd sub && $seen.size()");
 
@@ -111,7 +111,7 @@ class OnCdEventTest {
 
     @Test
     void aCdOfAHandlerRunsNoHandler() throws Exception {
-        run("on-event cd { e -> var a = $seen.add(e); (cd ..) }");
+        run("on-event cd { e -> var a = $seen.add(e); (cd ..) } --name h6");
 
         run("cd sub");
 
@@ -121,7 +121,7 @@ class OnCdEventTest {
 
     @Test
     void aCdOfCodeOutsideOfALineRunsNoHandler() throws Exception { // the cd of $prompt (FR-79)
-        run("on-event cd { e -> $seen.add(e) }");
+        run("on-event cd { e -> $seen.add(e) } --name h7");
         run("$move = { (cd sub) }");
 
         interpreter.callDetached((Applicable) session.variable("move"));
@@ -136,7 +136,7 @@ class OnCdEventTest {
 
         run("cd sub && \"after\"");
 
-        assertThat(errors).singleElement().asString().startsWith("on-event cd #1 (boom, prompt): ");
+        assertThat(errors).singleElement().asString().startsWith("on-event cd boom (prompt): ");
         assertThat(output()).isEqualTo("after\n");
         assertThat(session.currentDirectory()).isEqualTo(sub);
     }
@@ -146,8 +146,8 @@ class OnCdEventTest {
     void ctrlCInAHandlerStopsTheLineThatRunsIt() throws Exception {
         var started = new CountDownLatch(1);
         session.setVariable("started", started);
-        run("on-event cd { e -> $seen.add(\"first declared\") }");
-        run("on-event cd { e -> var a = $started.countDown(); Thread.sleep(60000) }");
+        run("on-event cd { e -> $seen.add(\"first declared\") } --name h8");
+        run("on-event cd { e -> var a = $started.countDown(); Thread.sleep(60000) } --name slow");
         var supervisor = new Supervisor();
         Thread.ofPlatform().daemon().start(() -> {
             try {
@@ -165,7 +165,7 @@ class OnCdEventTest {
         });
 
         assertThat(outcome).isInstanceOf(Outcome.Cancelled.class);
-        assertThat(errors).containsExactly("on-event cd #2 (prompt): interrupted");
+        assertThat(errors).containsExactly("on-event cd slow (prompt): interrupted");
         assertThat(output()).doesNotContain("after");
         assertThat(seen).isEmpty(); // the handlers after the one stopped do not run
     }

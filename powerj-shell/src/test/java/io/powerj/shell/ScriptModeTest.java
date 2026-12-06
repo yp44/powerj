@@ -161,7 +161,7 @@ class ScriptModeTest {
     /** FR-82: the exit handlers run at the end of the script, and see its exit code. */
     @Test
     void theExitHandlersRunAtTheEndOfTheScript() {
-        assertThat(runFile("deploy.pj", "on-event exit { e -> \"bye \" + e.exitCode + \" \" + e.line }", "\"done\"")).isZero();
+        assertThat(runFile("deploy.pj", "on-event exit { e -> \"bye \" + e.exitCode + \" \" + e.line } --name h1", "\"done\"")).isZero();
 
         assertThat(output()).isEqualTo("done\nbye 0 \"done\"\n");
     }
@@ -169,7 +169,7 @@ class ScriptModeTest {
     /** FR-82: a blocking error stops the script: the handlers run and receive it, the original exception. */
     @Test
     void theExitHandlersReceiveTheBlockingErrorThatStoppedTheScript() {
-        int code = runFile("deploy.pj", "on-event exit { e -> e.error.getClass().simpleName + \" \" + e.exitCode }",
+        int code = runFile("deploy.pj", "on-event exit { e -> e.error.getClass().simpleName + \" \" + e.exitCode } --name h2",
                 "Files.readString(Path.of(\"absent\"))", "\"never\"");
 
         assertThat(code).isEqualTo(1);
@@ -179,7 +179,7 @@ class ScriptModeTest {
     /** FR-82: a line that does not parse stops the script too; its error is the PowerJ one. */
     @Test
     void theExitHandlersReceiveASyntaxError() {
-        int code = runFile("deploy.pj", "on-event exit { e -> e.error.message }", "1 +");
+        int code = runFile("deploy.pj", "on-event exit { e -> e.error.message } --name h3", "1 +");
 
         assertThat(code).isEqualTo(1);
         assertThat(output()).isNotEmpty();
@@ -189,24 +189,64 @@ class ScriptModeTest {
     /** FR-82: {@code exit n} in a handler sets the code of the script, as in bash. */
     @Test
     void exitInAHandlerSetsTheCodeOfTheScript() {
-        assertThat(runFile("deploy.pj", "on-event exit { (exit 9) }", "exit 2")).isEqualTo(9);
+        assertThat(runFile("deploy.pj", "on-event exit { (exit 9) } --name h4", "exit 2")).isEqualTo(9);
     }
 
     /** FR-82: the origin of a handler is the file and the line, or -c. */
     @Test
     void theOriginOfAHandlerIsTheFileAndTheLine() {
-        runFile("deploy.pj", "# setup", "on-event exit { null }", "(on-event).origin"); // one handler: the record itself
+        runFile("deploy.pj", "# setup", "on-event exit { null } --name h5", "(on-event).origin"); // one handler: the record itself
         assertThat(output()).isEqualTo("deploy.pj:2\n");
 
         out.getBuffer().setLength(0);
-        run(Optional.empty(), "on-event exit { null }; (on-event).origin");
+        run(Optional.empty(), "on-event exit { null } --name h6; (on-event).origin");
         assertThat(output()).isEqualTo("-c\n");
+    }
+
+    /** Amendment 1 of #265: a script can always remove what it may have declared, and goes on. */
+    @Test
+    void aScriptRemovesAHandlerThatDoesNotExistAndGoesOn() {
+        assertThat(runFile("deploy.pj", "on-event --remove tmp,other", "\"next\"")).isZero();
+
+        assertThat(output()).isEqualTo("next\n");
+        assertThat(errors).isEmpty();
+    }
+
+    /** A declaration that runs twice, as in a script run again or a loop, replaces the handler: one, and no error. */
+    @Test
+    void aDeclarationThatRunsTwiceGivesOneHandler() {
+        assertThat(runFile("deploy.pj", "on-event exit { null } --name bye", "on-event exit { null } --name bye",
+                "on-event | map { h -> h.name + \" \" + h.origin }")).isZero();
+
+        assertThat(output()).isEqualTo("bye deploy.pj:2\n");
+        assertThat(errors).isEmpty();
+    }
+
+    @Test
+    void envSetAsksForTheWarningOfAReplacementFromTheNextDeclaration() {
+        int code = runFile("deploy.pj", "on-event exit { null } --name tmp", "on-event exit { null } --name tmp",
+                "env --set " + io.powerj.core.runtime.OnEvent.WARN_REPLACE_VARIABLE + " true",
+                "on-event exit { null } --name tmp", "\"next\"");
+
+        assertThat(code).isZero(); // a warning does not stop the script
+        assertThat(errors).containsExactly("on-event: the handler tmp (deploy.pj:2) is replaced (deploy.pj:4)");
+        assertThat(output()).isEqualTo("next\n");
+    }
+
+    @Test
+    void whereFindsTheHandlersOfAnEvent() {
+        runFile("deploy.pj", "on-event exit { null } --name a", "on-event int { null } --name b",
+                "on-event --event int,exit --action { null } --name c",
+                "on-event | where { $_.events.contains(\"exit\") } | map { h -> h.name + \": \" + h.events }");
+
+        assertThat(output()).isEqualTo("a: exit\nc: int, exit\n");
+        assertThat(errors).isEmpty();
     }
 
     /** FR-82: the JVM runs its hooks after a normal end too: the handlers, which already ran, do not run again. */
     @Test
     void theShutdownHookDoesNotRunTheHandlersAgain() throws Exception {
-        runFile("deploy.pj", "on-event exit { e -> \"bye \" + e.signal + \" \" + e.exitCode }", "exit 0");
+        runFile("deploy.pj", "on-event exit { e -> \"bye \" + e.signal + \" \" + e.exitCode } --name h7", "exit 0");
         out.getBuffer().setLength(0);
 
         script.exitHandlers().atShutdown("TERM");
@@ -218,8 +258,8 @@ class ScriptModeTest {
     /** FR-82: the error that stops a script runs the err handlers, then the exit handlers. */
     @Test
     void aBlockingErrorRunsTheErrHandlersThenTheExitHandlers() {
-        int code = runFile("deploy.pj", "on-event exit { e -> \"exit \" + e.exitCode }",
-                "on-event err { e -> \"err \" + e.error.getClass().simpleName }", "Files.readString(Path.of(\"absent\"))",
+        int code = runFile("deploy.pj", "on-event exit { e -> \"exit \" + e.exitCode } --name h8",
+                "on-event err { e -> \"err \" + e.error.getClass().simpleName } --name h9", "Files.readString(Path.of(\"absent\"))",
                 "\"never\"");
 
         assertThat(code).isEqualTo(1);
@@ -229,7 +269,7 @@ class ScriptModeTest {
     /** FR-82: exit in an err handler sets the code of the script, as {@code trap 'exit 5' ERR} in bash. */
     @Test
     void exitInAnErrHandlerSetsTheCode() {
-        assertThat(runFile("deploy.pj", "on-event err { (exit 5) }", "1 +", "\"never\"")).isEqualTo(5);
+        assertThat(runFile("deploy.pj", "on-event err { (exit 5) } --name h10", "1 +", "\"never\"")).isEqualTo(5);
         assertThat(output()).isEmpty();
     }
 
@@ -237,7 +277,7 @@ class ScriptModeTest {
     @Test
     @DisabledOnOs(OS.WINDOWS)
     void aNativeCommandThatFailsRunsTheErrHandlersAndTheScriptGoesOn() {
-        int code = runFile("deploy.pj", "on-event err { e -> \"err \" + e.exitCode }", "sh -c \"exit 3\"", "\"next\"");
+        int code = runFile("deploy.pj", "on-event err { e -> \"err \" + e.exitCode } --name h11", "sh -c \"exit 3\"", "\"next\"");
 
         assertThat(code).isZero();
         assertThat(output()).isEqualTo("err 3\nnext\n");
@@ -246,7 +286,7 @@ class ScriptModeTest {
     /** FR-82: a non-blocking error (an object that a stage skips) is not the err event. */
     @Test
     void aNonBlockingErrorIsNotAFailure() {
-        int code = runFile("deploy.pj", "on-event err { \"err\" }", "ls nope"); // a path that does not exist
+        int code = runFile("deploy.pj", "on-event err { \"err\" } --name h12", "ls nope"); // a path that does not exist
 
         assertThat(code).isEqualTo(1); // $? is false
         assertThat(output()).doesNotContain("err");
@@ -280,7 +320,7 @@ class ScriptModeTest {
     @Test
     @Timeout(30)
     void ctrlCWithoutAnIntHandlerStopsTheScriptWith130() {
-        int code = runInterrupted(List.of("started"), "on-event exit { e -> e.signal + \" \" + e.exitCode }",
+        int code = runInterrupted(List.of("started"), "on-event exit { e -> e.signal + \" \" + e.exitCode } --name h13",
                 sleeper("started"), "\"never\"");
 
         assertThat(code).isEqualTo(130);
@@ -291,7 +331,7 @@ class ScriptModeTest {
     @Test
     @Timeout(30)
     void ctrlCWithAnIntHandlerRunsItThenTheNextLines() {
-        int code = runInterrupted(List.of("started"), "on-event int { e -> \"int \" + e.line.endsWith(\"sleep(60000)\") }",
+        int code = runInterrupted(List.of("started"), "on-event int { e -> \"int \" + e.line.endsWith(\"sleep(60000)\") } --name h14",
                 sleeper("started"), "\"next\"");
 
         assertThat(code).isZero();
@@ -302,7 +342,7 @@ class ScriptModeTest {
     @Test
     @Timeout(30)
     void aCancelledLastLineGives130() {
-        assertThat(runInterrupted(List.of("started"), "on-event int { \"int\" }", sleeper("started"))).isEqualTo(130);
+        assertThat(runInterrupted(List.of("started"), "on-event int { \"int\" } --name h15", sleeper("started"))).isEqualTo(130);
         assertThat(output()).isEqualTo("int\n");
     }
 
@@ -310,8 +350,8 @@ class ScriptModeTest {
     @Test
     @Timeout(30)
     void anIntHandlerThatCallsExitEndsTheScript() {
-        int code = runInterrupted(List.of("started"), "on-event int { (exit 5) }",
-                "on-event exit { e -> \"bye \" + e.exitCode + \" \" + e.signal }", sleeper("started"), "\"never\"");
+        int code = runInterrupted(List.of("started"), "on-event int { (exit 5) } --name h16",
+                "on-event exit { e -> \"bye \" + e.exitCode + \" \" + e.signal } --name h17", sleeper("started"), "\"never\"");
 
         assertThat(code).isEqualTo(5);
         assertThat(output()).isEqualTo("bye 5 null\n");
@@ -322,11 +362,11 @@ class ScriptModeTest {
     @Timeout(30)
     void ctrlCDuringAnIntHandlerStopsTheHandlerOnly() {
         String handler = "on-event int { var w = Files.writeString(Path.of(\""
-                + tmp.resolve("handler").toString().replace('\\', '/') + "\"), \"\"); Thread.sleep(60000) }";
+                + tmp.resolve("handler").toString().replace('\\', '/') + "\"), \"\"); Thread.sleep(60000) } --name slow";
         int code = runInterrupted(List.of("started", "handler"), handler, sleeper("started"), "\"next\"");
 
         assertThat(code).isZero();
-        assertThat(errors).singleElement().asString().startsWith("on-event int #1 (deploy.pj:1): ");
+        assertThat(errors).singleElement().asString().startsWith("on-event int slow (deploy.pj:1): ");
         assertThat(output()).isEqualTo("next\n");
     }
 
@@ -335,8 +375,8 @@ class ScriptModeTest {
     void aScriptRunsTheCdHandlersButNoLineHandler() throws Exception {
         java.nio.file.Files.createDirectories(tmp.resolve("sub"));
 
-        int code = runFile("deploy.pj", "on-event line-start { \"start\" }", "on-event line-end { \"end\" }",
-                "on-event cd { e -> \"in \" + e.directory.fileName }", "cd sub", "\"done\"");
+        int code = runFile("deploy.pj", "on-event line-start { \"start\" } --name h18", "on-event line-end { \"end\" } --name h19",
+                "on-event cd { e -> \"in \" + e.directory.fileName } --name h20", "cd sub", "\"done\"");
 
         assertThat(code).isZero();
         assertThat(output()).isEqualTo("in sub\ndone\n");

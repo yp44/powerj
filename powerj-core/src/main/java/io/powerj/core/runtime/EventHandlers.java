@@ -1,16 +1,15 @@
 package io.powerj.core.runtime;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
-import java.util.function.Predicate;
-
-import io.powerj.core.java.Applicable;
 
 /**
- * The handlers that {@code on-event} declared in a session (specification FR-82), in the order of their declaration. A
- * handler declared without a name is added; one declared with the name of a handler of the same event replaces it, keeping
- * its id and its place. They run from the last declared to the first, as {@code atexit} in C or the resources of a
- * {@code try}-with-resources: what was set up last is cleaned up first, and the profile comes last.
+ * The handlers that {@code on-event} declared in a session (specification FR-82), in the order of their declaration. Each
+ * has a name, unique in the session: declaring a name that exists replaces its handler where it stands, so running the
+ * profile again, or a script twice, adds no duplicate. They run from the last declared to the first, as {@code atexit} in
+ * C or the resources of a {@code try}-with-resources: what was set up last is cleaned up first, and the profile comes
+ * last.
  * <p>
  * Thread-safe: the command thread declares them, while the end of the shell, a shutdown hook (FR-59), reads them.
  */
@@ -20,58 +19,34 @@ public final class EventHandlers {
     private final List<EventHandler> handlers = new ArrayList<>();
 
     /**
-     * Declares a handler: replaces the one of the same event and name if there is one, otherwise adds it with the smallest
-     * free id from 1, as the jobs are numbered (FR-75).
+     * Declares a handler: replaces the one of the same name where it stands (its events, type, action and origin), or
+     * adds it after the others.
      *
-     * @param name   {@code --name}, or {@code null}
-     * @param type   {@code --type}, or {@code null}
-     * @param origin where it is declared: {@code profile.pj:3}, {@code prompt}, {@code deploy.pj:12}, {@code -c}
-     * @return the handler as recorded
+     * @return the handler replaced, or {@code null} if none had that name
      */
-    EventHandler declare(ShellEvent event, String name, ErrorTypes type, Applicable action, String origin) {
+    EventHandler declare(EventHandler handler) {
         synchronized (handlers) {
-            if (name != null) {
-                for (int i = 0; i < handlers.size(); i++) {
-                    EventHandler old = handlers.get(i);
-                    if (old.event().equals(event.text()) && name.equals(old.name())) {
-                        var replaced = new EventHandler(old.id(), old.event(), name, type, action, origin);
-                        handlers.set(i, replaced);
-                        return replaced;
-                    }
+            for (int i = 0; i < handlers.size(); i++) {
+                EventHandler old = handlers.get(i);
+                if (old.name().equals(handler.name())) {
+                    handlers.set(i, handler);
+                    return old;
                 }
             }
-            int id = 1;
-            while (hasId(id)) {
-                id++;
-            }
-            var handler = new EventHandler(id, event.text(), name, type, action, origin);
             handlers.add(handler);
-            return handler;
+            return null;
         }
-    }
-
-    private boolean hasId(int id) {
-        return handlers.stream().anyMatch(handler -> handler.id() == id);
     }
 
     /**
-     * Removes the handler of this id, every handler of this event, or the handlers of this name: an id is a number, and a
-     * name can be neither a number nor an event ({@link OnEvent}), so the three never meet.
+     * Removes the handlers of these names; a name that no handler has is skipped, so that a script can always remove what
+     * it may have declared.
      *
-     * @return the handlers removed; empty if none matches
+     * @return the handlers removed
      */
-    List<EventHandler> remove(String target) {
-        Predicate<EventHandler> matches;
-        if (target.matches("[0-9]{1,9}")) {
-            int id = Integer.parseInt(target);
-            matches = handler -> handler.id() == id;
-        } else if (ShellEvent.named(target).isPresent()) {
-            matches = handler -> handler.event().equals(target);
-        } else {
-            matches = handler -> target.equals(handler.name());
-        }
+    List<EventHandler> remove(Collection<String> names) {
         synchronized (handlers) {
-            List<EventHandler> removed = handlers.stream().filter(matches).toList();
+            List<EventHandler> removed = handlers.stream().filter(handler -> names.contains(handler.name())).toList();
             handlers.removeAll(removed);
             return removed;
         }
@@ -87,7 +62,7 @@ public final class EventHandlers {
     /** {@code true} if at least one handler waits for this event: without one, an event costs only this check. */
     public boolean has(ShellEvent event) {
         synchronized (handlers) {
-            return handlers.stream().anyMatch(handler -> handler.event().equals(event.text()));
+            return handlers.stream().anyMatch(handler -> handler.events().includes(event));
         }
     }
 
@@ -97,8 +72,7 @@ public final class EventHandlers {
      */
     List<EventHandler> toRun(Event event) {
         synchronized (handlers) {
-            return handlers.reversed().stream()
-                    .filter(handler -> handler.event().equals(event.name()) && handler.accepts(event)).toList();
+            return handlers.reversed().stream().filter(handler -> handler.accepts(event)).toList();
         }
     }
 }

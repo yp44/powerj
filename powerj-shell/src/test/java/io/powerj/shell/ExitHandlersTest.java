@@ -58,7 +58,7 @@ class ExitHandlersTest {
 
     @Test
     void aSignalGivesItsNameAndTheCodeOfTheProcess() throws Exception {
-        declare("on-event exit { e -> e.signal + \" \" + e.exitCode }");
+        declare("on-event exit { e -> e.signal + \" \" + e.exitCode } --name h1");
 
         handlers.atShutdown("TERM");
 
@@ -67,7 +67,7 @@ class ExitHandlersTest {
 
     @Test
     void theCodeOfSigHup() throws Exception {
-        declare("on-event exit { e -> e.exitCode }");
+        declare("on-event exit { e -> e.exitCode } --name h2");
 
         handlers.atShutdown("HUP");
 
@@ -77,7 +77,7 @@ class ExitHandlersTest {
     /** Ctrl+C stopped a script without an {@code int} handler: the script ends by itself, with the signal in the event. */
     @Test
     void theShellEndsByItselfAfterASignal() throws Exception {
-        declare("on-event exit { e -> e.signal + \" \" + e.exitCode }");
+        declare("on-event exit { e -> e.signal + \" \" + e.exitCode } --name h3");
 
         assertThat(handlers.run(130, null, "INT")).isEqualTo(130);
 
@@ -86,7 +86,7 @@ class ExitHandlersTest {
 
     @Test
     void anEndWhoseCauseIsNotKnownGivesOne() throws Exception {
-        declare("on-event exit { e -> e.signal + \" \" + e.exitCode }");
+        declare("on-event exit { e -> e.signal + \" \" + e.exitCode } --name h4");
 
         handlers.atShutdown(null);
 
@@ -95,7 +95,7 @@ class ExitHandlersTest {
 
     @Test
     void theHandlersRunOnceWhicheverWayComesFirst() throws Exception {
-        declare("on-event exit { \"once\" }");
+        declare("on-event exit { \"once\" } --name h5");
 
         handlers.atShutdown("TERM");
         int code = handlers.run(0, null, null);
@@ -109,7 +109,7 @@ class ExitHandlersTest {
     @Test
     void aHandlerThatDoesNotEndInTimeIsLeftBehind() throws Exception {
         interpreter.session().environment().put(ExitHandlers.TIMEOUT_VARIABLE, "200");
-        declare("on-event exit { Thread.sleep(20000) }");
+        declare("on-event exit { Thread.sleep(20000) } --name h6");
         long start = System.nanoTime();
 
         handlers.atShutdown("TERM");
@@ -121,7 +121,7 @@ class ExitHandlersTest {
 
     @Test
     void theTimeLimitIsReadFromTheEnvironmentOfTheSessionWithADefault() throws Exception {
-        declare("on-event exit { Thread.sleep(20000) }");
+        declare("on-event exit { Thread.sleep(20000) } --name h7");
         interpreter.session().environment().put(ExitHandlers.TIMEOUT_VARIABLE, "not a number");
 
         handlers.atShutdown("TERM");

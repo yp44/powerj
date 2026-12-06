@@ -40,7 +40,6 @@ class OnEventCompletionTest {
     }
 
     private static final String[] EVENTS = {"exit", "int", "err", "cd", "line-start", "line-end", "job-end"};
-    private static final String[] ALL_AND_TMP = {"exit", "int", "err", "cd", "line-start", "line-end", "job-end", "tmp"};
 
     @Test
     void theOptionsAreOfferedOnceEach() {
@@ -61,10 +60,14 @@ class OnEventCompletionTest {
     }
 
     @Test
-    void removeOffersTheEventsAndTheNamesOfTheHandlers() throws Exception {
+    void removeOffersTheNamesOfTheHandlersOnlyAndAfterACommaThoseNotWrittenYet() throws Exception {
+        assertThat(after("on-event --remove ")).isEmpty(); // no event: --remove takes names only
         interpreter.execute("on-event exit { 1 } --name tmp");
+        interpreter.execute("on-event --event exit,int --action { 2 } --name exit");
 
-        assertThat(after("on-event --remove ")).containsExactly(ALL_AND_TMP);
+        assertThat(after("on-event --remove ")).containsExactly("tmp", "exit");
+        assertThat(after("on-event --remove tmp,")).containsExactly("tmp,exit");
+        assertThat(after("on-event --remove tmp,exit,")).isEmpty();
     }
 
     @Test

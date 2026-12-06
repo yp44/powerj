@@ -5,12 +5,12 @@
 # run in a script too.
 . "$(dirname "$0")/common.sh"
 
-"$PJ" -c 'on-event exit { e -> "bye " + e.exitCode }; "done"' < /dev/null > "$WORK/exit.txt"
+"$PJ" -c 'on-event exit { e -> "bye " + e.exitCode } --name bye; "done"' < /dev/null > "$WORK/exit.txt"
 cat "$WORK/exit.txt"
 [ "$(cat "$WORK/exit.txt")" = "$(printf 'done\nbye 0')" ] || { echo "the exit handler did not run after the script" >&2; exit 1; }
 
 set +e
-"$PJ" -c 'on-event exit { e -> "stopped by " + e.error.getClass().simpleName }; Files.readString(Path.of("absent"))' \
+"$PJ" -c 'on-event exit { e -> "stopped by " + e.error.getClass().simpleName } --name report; Files.readString(Path.of("absent"))' \
     < /dev/null > "$WORK/error.txt" 2>&1
 code=$?
 set -e
@@ -19,7 +19,7 @@ cat "$WORK/error.txt"
 expect "$WORK/error.txt" "stopped by NoSuchFileException"
 
 # SIGTERM: the handler runs from the shutdown hook, then the shell ends with 128 + 15.
-"$PJ" -c "on-event exit { e -> \"cleanup \" + e.signal + \" \" + e.exitCode }; Files.writeString(Path.of(\"$WORK/ready\"), \"\"); Thread.sleep(60000)" \
+"$PJ" -c "on-event exit { e -> \"cleanup \" + e.signal + \" \" + e.exitCode } --name cleanup; Files.writeString(Path.of(\"$WORK/ready\"), \"\"); Thread.sleep(60000)" \
     < /dev/null > "$WORK/term.txt" 2>&1 &
 pid=$!
 for _ in $(seq 1 600); do
@@ -39,7 +39,7 @@ expect "$WORK/term.txt" "cleanup TERM 143"
 # SIGINT: the line is cancelled, the int handler runs, then the next line. Job control (set -m): without it, bash starts
 # a background command with SIGINT ignored, and the shell keeps ignoring it.
 cat > "$WORK/int.pj" <<PJ
-on-event int { e -> "int " + e.line.endsWith("sleep(60000)") }
+on-event int { e -> "int " + e.line.endsWith("sleep(60000)") } --name notice
 \$ready = Files.writeString(Path.of("$WORK/int-ready"), ""); Thread.sleep(60000)
 "next"
 PJ
@@ -64,8 +64,8 @@ expect "$WORK/int.txt" "int true" "next"
 # waiting for a line.
 mkdir -p "$WORK/cd-demo"
 cat > "$WORK/events.pj" <<PJ
-on-event cd { e -> "cd " + e.directory.fileName }
-on-event job-end { e -> "job-end " + e.job.exitCode }
+on-event cd { e -> "cd " + e.directory.fileName } --name where
+on-event job-end { e -> "job-end " + e.job.exitCode } --name jobs
 cd "$WORK/cd-demo" && "after cd"
 sh -c "exit 3" &
 Thread.sleep(3000)

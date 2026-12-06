@@ -68,7 +68,7 @@ class OnJobEndEventTest {
 
     @Test
     void theHandlerRunsWhenTheJobEndsWithTheJobAsItEnded() throws Exception {
-        run("on-event job-end { e -> var a = $seen.add(e); $done.countDown() }");
+        run("on-event job-end { e -> var a = $seen.add(e); $done.countDown() } --name h1");
 
         run("sh -c \"sleep 0.2; exit 3\" &");
 
@@ -89,12 +89,12 @@ class OnJobEndEventTest {
         BlockingQueue<String> above = new LinkedBlockingQueue<>();
         interpreter.asynchronousOutput(above::add);
         run("on-event job-end --name boom { e -> 1 / 0 }");
-        run("on-event job-end { e -> \"job \" + e.job.id + \" ended, exit \" + e.job.exitCode }");
+        run("on-event job-end { e -> \"job \" + e.job.id + \" ended, exit \" + e.job.exitCode } --name h2");
 
         run("sleep 0.1 &");
 
         String text = above.poll(20, TimeUnit.SECONDS);
-        assertThat(text).isNotNull().startsWith("job 1 ended, exit 0\non-event job-end #1 (boom, prompt): ")
+        assertThat(text).isNotNull().startsWith("job 1 ended, exit 0\non-event job-end boom (prompt): ")
                 .doesNotEndWith("\n");
         assertThat(errors).isEmpty();
         assertThat(out.toString()).doesNotContain("ended");
@@ -104,8 +104,8 @@ class OnJobEndEventTest {
     void aHandlerThatShowsNothingSendsNothing() throws Exception {
         List<String> above = new ArrayList<>();
         interpreter.asynchronousOutput(above::add);
-        run("on-event job-end { e -> $done.countDown() }");
-        run("on-event job-end { e -> $seen.add(e) ? null : null }"); // runs first: the last declared first
+        run("on-event job-end { e -> $done.countDown() } --name h3");
+        run("on-event job-end { e -> $seen.add(e) ? null : null } --name h4"); // runs first: the last declared first
 
         run("sleep 0.1 &");
 
@@ -121,8 +121,8 @@ class OnJobEndEventTest {
 
     @Test
     void withoutAnAsynchronousOutputItGoesToTheOutputsOfTheShell() throws Exception {
-        run("on-event job-end { e -> $done.countDown() }");
-        run("on-event job-end { e -> \"job \" + e.job.id + \" ended\" }");
+        run("on-event job-end { e -> $done.countDown() } --name h5");
+        run("on-event job-end { e -> \"job \" + e.job.id + \" ended\" } --name h6");
 
         run("sleep 0.1 &");
 

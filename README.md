@@ -102,7 +102,7 @@ Out of scope for v1: control structures (`if`, `foreach`, functions — planned 
 | `collect` | Gathers a pipeline into one list: `(ls -r \| collect).size()` | [step-8](docs/acceptance/step-8-collect.md) |
 | `env` | Reads and sets environment variables (`env PATH JAVA_HOME`, `env --set GREETING hello world`, `env --set MAVEN_OPTS -- -Xmx2g`) | [step-3](docs/acceptance/step-3.md) |
 
-Built-in commands: `cd` (`cd -`, `cd ~`, `cd D:`), `pwd`, `which`, `help` (`help ls`, `help java.util.List`, `help members $x`), `history` (plus `!!`, `!n`, `!text`), `import`, `mod-load`, `mod-list`, `jobs`, `on-event` (`on-event exit { (rm -r $tmp) }`), `exit [code]`.
+Built-in commands: `cd` (`cd -`, `cd ~`, `cd D:`), `pwd`, `which`, `help` (`help ls`, `help java.util.List`, `help members $x`), `history` (plus `!!`, `!n`, `!text`), `import`, `mod-load`, `mod-list`, `jobs`, `on-event` (`on-event exit { (rm -r $tmp) } --name tmp`), `exit [code]`.
 
 ### Java at the prompt
 
@@ -268,6 +268,7 @@ PowerJ keeps its files in `~/.powerj/` (`%USERPROFILE%\.powerj\` on Windows, or 
 | `POWERJ_PERF_JFR_SAMPLEPERIOD` | Sampling period of the profiler in perf mode (default `10ms`; `2ms`, `500us`; minimum `1ms`); set it in `profile.pj` with `env --set` |
 | `POWERJ_PERF_JFR_ALLOCTHROTTLE` | Limit of the allocations the profiler samples in perf mode: `100/s`, `5/ms`, `600/m`, or `off`; set it in `profile.pj` with `env --set` |
 | `POWERJ_PROMPT_TIMEOUT_MS` | Longest evaluation of `$prompt` (default `500`, at most `10000`); past it, the default prompt is shown for that line |
+| `POWERJ_ON_EVENT_WARN_REPLACE` | `true` or `1`: `on-event` warns on the error stream when a declaration replaces a handler of the same name (`on-event: the handler tmp (profile.pj:3) is replaced (prompt)`); `false`, `0` or unset (default): silent; set it with `env --set` |
 | `POWERJ_EXIT_TIMEOUT_MS` | Longest run of the `on-event exit` handlers when a signal (`SIGTERM`, `SIGHUP`, the window closed) ends the shell (default `3000`, at most `30000`); past it, the shell ends without waiting for them |
 | `POWERJ_NATIVE_ENCODING`, `POWERJ_NATIVE_ENCODING_<NAME>` | Encoding of the output of native commands, globally or for one program |
 | `NO_COLOR` | Disables colors |
@@ -293,7 +294,7 @@ PJ /home/me/dev/powerj main ↑2 ↓1>
 - `$ansi` colors a text: `green`, `red`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `black`, `gray`, `color(0..255, x)`, `bold`, `dim`, `italic`, `underline`; without colors (`NO_COLOR`, no terminal) the text is left alone. The text is shown as it is: a `%` is never read as a JLine pattern.
 - A block that fails, returns `null`, or is slower than `POWERJ_PROMPT_TIMEOUT_MS` gives the default prompt, and a message below the line says why (with the Java stack trace if `$debug = true`); Ctrl+C during the evaluation gives it at once. `$prompt = null` brings the default prompt back ([prompt](docs/acceptance/prompt.md)).
 
-**Event handlers.** `on-event` runs a block when something happens to the shell. `exit`: the shell ends, whatever ends it: `exit`, Ctrl+D, the end of a script, the error or the Ctrl+C that stops one, a signal (`SIGTERM`, `SIGHUP`, the console window closed). `int`: Ctrl+C cancels a line, at the prompt, in the profile or in a script. `err`: a line fails, as bash's `ERR`: its last statement failed (an error, a native command that returned a code other than 0) and no `&&` or `||` tested it. The handlers add up, and run from the last declared to the first; `--name` replaces one, `on-event` lists them and `on-event --remove <id, name or event>` removes them. The block receives the event: `e.exitCode`, `e.error` (what stopped a script), `e.signal`, `e.line` for `exit`; `e.line`, the cancelled line, for `int`; `e.line`, `e.exitCode` (of the native command) and `e.error` (the exception) for `err`, which `--type` filters as a `catch` would. `cd`: `cd` changes the directory (`e.directory`, `e.previous`), at the prompt, in the profile or in a script. `line-start` and `line-end`: a line typed at the prompt begins or has ended (`e.duration`, `e.succeeded`, `e.cancelled`), never the lines of the profile or of a script. `job-end`: a background job has ended (`e.job.exitCode`), at once, not at the next prompt.
+**Event handlers.** `on-event` runs a block when something happens to the shell. `exit`: the shell ends, whatever ends it: `exit`, Ctrl+D, the end of a script, the error or the Ctrl+C that stops one, a signal (`SIGTERM`, `SIGHUP`, the console window closed). `int`: Ctrl+C cancels a line, at the prompt, in the profile or in a script. `err`: a line fails, as bash's `ERR`: its last statement failed (an error, a native command that returned a code other than 0) and no `&&` or `||` tested it. Every handler has a name, unique in the session: `--name` is required, and declaring a name again replaces that handler where it stands, so running the profile again adds no duplicate. Handlers of different names add up, and run from the last declared to the first; one handler may cover several events (`--event exit,int`). `on-event` lists them (`on-event | where { $_.events.contains("exit") }`), and `on-event --remove tmp,jobs` removes them by name; a name that no handler has is skipped. The block receives the event: `e.exitCode`, `e.error` (what stopped a script), `e.signal`, `e.line` for `exit`; `e.line`, the cancelled line, for `int`; `e.line`, `e.exitCode` (of the native command) and `e.error` (the exception) for `err`, which `--type` filters as a `catch` would. `cd`: `cd` changes the directory (`e.directory`, `e.previous`), at the prompt, in the profile or in a script. `line-start` and `line-end`: a line typed at the prompt begins or has ended (`e.duration`, `e.succeeded`, `e.cancelled`), never the lines of the profile or of a script. `job-end`: a background job has ended (`e.job.exitCode`), at once, not at the next prompt.
 
 ```text
 # profile.pj: stop the background jobs when the shell ends (they keep running otherwise)
@@ -301,25 +302,28 @@ on-event exit { (jobs | kill) } --name jobs
 
 # a script that cleans up after itself, even after an error or Ctrl+C
 $tmp = Files.createTempDirectory("build")
-on-event exit { e -> (rm -r $tmp); e.exitCode == 0 ? null : "failed: " + e.error }
+on-event exit { e -> (rm -r $tmp); e.exitCode == 0 ? null : "failed: " + e.error } --name tmp
 
 # a script that Ctrl+C does not stop: the step is skipped, and the next ones run
-on-event int { e -> "skipped: " + e.line }
+on-event int { e -> "skipped: " + e.line } --name skip
 
 # be told of a failure, or of some failures only
-on-event err { e -> "failed (" + e.exitCode + "): " + e.line }
-on-event err --type IOException { e -> "I/O problem: " + e.error.message }
+on-event err { e -> "failed (" + e.exitCode + "): " + e.line } --name report
+on-event err --type IOException { e -> "I/O problem: " + e.error.message } --name io
 
 # profile.pj: the JDK of each project, read from its .java-version when cd enters it
-on-event cd { e -> var v = e.directory.resolve(".java-version"); Files.exists(v) ? (env --set PROJECT_JDK (Files.readString(v).strip())) : null }
+on-event cd { e -> var v = e.directory.resolve(".java-version"); Files.exists(v) ? (env --set PROJECT_JDK (Files.readString(v).strip())) : null } --name jdk
 
 # profile.pj: say how long the long commands took, and when a background job is done
-on-event line-end { e -> e.duration.toSeconds() >= 30 ? "took " + e.duration.toSeconds() + " s: " + e.line : null }
-on-event job-end { e -> "job " + e.job.id + " ended, exit " + e.job.exitCode }
+on-event line-end { e -> e.duration.toSeconds() >= 30 ? "took " + e.duration.toSeconds() + " s: " + e.line : null } --name slow
+on-event job-end { e -> "job " + e.job.id + " ended, exit " + e.job.exitCode } --name jobs-done
+
+# a script that removes what it declared, whether it declared it or not
+on-event --remove tmp,skip
 ```
 
-- A handler that fails is reported with its id, name and origin (`on-event exit #2 (tmp, prompt): …`), and the others still run; `exit n` in a handler sets the exit code, as in bash.
-- Ctrl+C in a script cancels its line: without an `int` handler the script stops with 130; with one, it goes on with the next line, as bash after `trap … INT`, unless the handler calls `exit` (`on-event int { (exit 130) }`).
+- A handler that fails is reported with its event, name and origin (`on-event exit tmp (prompt): …`), and the others still run; `exit n` in a handler sets the exit code, as in bash.
+- Ctrl+C in a script cancels its line: without an `int` handler the script stops with 130; with one, it goes on with the next line, as bash after `trap … INT`, unless the handler calls `exit` (`on-event int { (exit 130) } --name stop`).
 - After a signal they have `POWERJ_EXIT_TIMEOUT_MS` to finish, and the shell ends with the code of the signal (143 for `SIGTERM`). Nothing runs after `kill -9`.
 - An `err` handler runs after the error message of the line, with `$?`, `$exit` and `$errors` still those of the line; in a script, the error that stops it runs the `err` handlers, then the `exit` handlers. An object that a stage skips is not a failure of the line.
 - A `cd` handler runs right after the `cd`, before the rest of the line: `cd proj && mvn package` already sees what it set. A `cd` to the current directory, or made by `$prompt` or a handler, runs none.
