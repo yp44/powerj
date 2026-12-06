@@ -28,6 +28,8 @@ final class ErrorReporter {
     private volatile boolean blocking;
     /** The first blocking error of the last line, as {@code $errors} keeps it (FR-53); {@code null} if none. */
     private volatile Throwable blockingError;
+    /** The first blocking error of the statement that runs, for the {@code err} event (FR-82); {@code null} if none. */
+    private volatile Throwable statementError;
 
     ErrorReporter(Session session, ShellIo io) {
         this.session = session;
@@ -38,17 +40,32 @@ final class ErrorReporter {
     void reset() {
         blocking = false;
         blockingError = null;
+        statementError = null;
+    }
+
+    /** A statement of the line begins: the error that makes it fail is counted from zero. */
+    void statementStarts() {
+        statementError = null;
     }
 
     /** The line hit a blocking error (an error, not just a failed command): {@code error}, or a {@link PjException}. */
     void blocking(Throwable error) {
         if (!session.lines().stale()) { // a line that Ctrl+C abandoned does not mark the one that runs now
             blocking = true;
+            // the original exception, the one $errors keeps (FR-53), rather than the message made from it
+            Throwable original = error instanceof PjException e ? e.error().cause().orElse(e) : error;
             if (blockingError == null) {
-                // the original exception, the one $errors keeps (FR-53), rather than the message made from it
-                blockingError = error instanceof PjException e ? e.error().cause().orElse(e) : error;
+                blockingError = original;
+            }
+            if (statementError == null) {
+                statementError = original;
             }
         }
+    }
+
+    /** The first blocking error of the last statement that ran, if it hit one. */
+    Optional<Throwable> statementError() {
+        return Optional.ofNullable(statementError);
     }
 
     /** The first blocking error of the last line executed, if it hit one. */

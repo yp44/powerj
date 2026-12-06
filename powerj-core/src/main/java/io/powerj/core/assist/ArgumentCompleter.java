@@ -112,7 +112,7 @@ final class ArgumentCompleter {
 
     /** After {@code --event}, or where the first positional argument of {@code on-event} goes: the event. */
     private static boolean eventExpected(List<String> words) {
-        Set<String> valued = Set.of("--event", "--action", "--name", "--remove");
+        Set<String> valued = Set.of("--event", "--action", "--name", "--remove", "--type");
         for (int i = 1; i < words.size(); i++) {
             String word = words.get(i);
             if (valued.contains(word)) {

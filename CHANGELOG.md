@@ -1796,6 +1796,26 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `ExitHandlersTest`, `ExitSignalTest` (a real `SIGINT` to a child JVM, with and without a handler); `ci/smoke/on-event.sh`
   sends `SIGINT` to the packaged launcher.
 
+### Added (`on-event err [--type …] { … }`: a line fails, third step of [#265](https://github.com/yp44/powerj/issues/265))
+- **`on-event err` runs a block after a line fails** (FR-82), typed at the prompt, of `profile.pj` or of a script, as
+  bash's `ERR`: its last statement that ran failed, and no `&&` or `||` after it tested it (`a || b` that recovers runs
+  nothing; `a; false` does). The statement failed with a terminating error or a native command that returned a code
+  other than 0, or the line did not parse; an object that a stage skips (a non-blocking error) does not count, so `err`
+  runs at most once per line. The block receives `ErrorEvent(name, line, exitCode, error)`: the code of the native command,
+  the original exception of the statement (as `$errors` keeps it). It runs after the error message, outside of the line:
+  `$?`, `$exit`, `$errors` stay those of the failed line. In a script, the error that stops it runs the `err` handlers,
+  then the `exit` handlers; `exit n` in one sets the code, as `trap 'exit n' ERR`.
+- **`--type IOException,TimeoutException`**: the handler runs only when the error is an instance of one of the classes,
+  subclasses included, as a multi-catch; resolved once with the imports of the session. An unknown class, a class that is
+  not a `Throwable` and `--type` with another event are refused. `on-event` lists it in a new `type` column
+  (`EventHandler(id, event, name, type, action, origin)`).
+- `ErrorEvent`, `ErrorTypes` (`powerj-core`); `Interpreter.failure(line, outcome)`; the error reporter keeps the error of
+  each statement. The specification updates FR-04d and FR-82; the plan, the acceptance sheet and the README have the
+  event.
+- Tests: `OnErrorEventTest` (10: which failure counts, the event, a syntax error, Ctrl+C, no handler, a handler that
+  fails, `--type`, its refusals), `OnEventCompletionTest`, `ReplLoopTest` (after the error, in the profile),
+  `ScriptModeTest` (err then exit, `exit` in a handler, a native command, a non-blocking error).
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

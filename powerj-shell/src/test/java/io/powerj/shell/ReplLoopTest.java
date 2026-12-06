@@ -319,6 +319,43 @@ class ReplLoopTest {
         }
     }
 
+    /** FR-82: after a line that failed, the err handlers run, after its error; a line that succeeds runs none. */
+    @Test
+    void theErrHandlersRunAfterTheErrorOfTheLine() throws Exception {
+        line("on-event err { e -> \"failed: \" + e.error.getClass().simpleName }");
+        line("Files.readString(Path.of(\"absent\"))");
+        line("1 +");
+        line("\"fine\"");
+        line("exit 0");
+
+        run();
+
+        assertThat(lastScreen).contains("failed: NoSuchFileException", "failed: PjException", "fine");
+        assertThat(lastScreen.indexOf("absent")).isLessThan(lastScreen.indexOf("failed: NoSuchFileException"));
+        assertThat(lastScreen.split("failed: ", -1)).hasSize(3);
+    }
+
+    /** FR-82: a line of the profile that fails runs the err handlers too, without the prefix of the line. */
+    @Test
+    void aFailedLineOfTheProfileRunsTheErrHandlers() throws Exception {
+        Path profile = tmp.resolve("profile.pj");
+        java.nio.file.Files.writeString(profile, "on-event err { \"abc\".charAt(10) } --name bad\n"
+                + "on-event err { e -> \"profile failed: \" + e.line }\nFiles.readString(Path.of(\"absent\"))\n$x = 1\n");
+        line("$x");
+        line("exit 0");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            repl.useProfile(profile, true);
+
+            repl.run(BUILD);
+
+            String shown = screen.screen();
+            assertThat(shown).contains("profile.pj:3: ", "profile failed: Files.readString", "on-event err #1 (bad, profile.pj:1): ");
+            assertThat(shown).doesNotContain("profile.pj:3: on-event");
+        }
+    }
+
     /** FR-82: an int handler that calls exit ends the shell, and its exit handlers run. */
     @Test
     void anIntHandlerThatCallsExitEndsTheShell() throws Exception {

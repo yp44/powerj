@@ -180,13 +180,13 @@ class OnEventTest {
     @Test
     void theRefusalsSayWhatIsExpected() throws Exception {
         run("on-event Exit { \"bye\" }");
-        assertThat(errors).containsExactly("on-event: unknown event \"Exit\" (events: exit, int)"); // case-sensitive, ADR 0012
+        assertThat(errors).containsExactly("on-event: unknown event \"Exit\" (events: exit, int, err)"); // case-sensitive, ADR 0012
         run("on-event exit \"bye\"");
         assertThat(errors).singleElement().asString().contains("must be a block", "on-event exit { \"bye\" }");
         run("on-event exit");
         assertThat(errors).singleElement().asString().contains("block to run is missing");
         run("on-event --name tmp");
-        assertThat(errors).singleElement().asString().contains("an event is expected (exit, int)");
+        assertThat(errors).singleElement().asString().contains("an event is expected (exit, int, err)");
         run("on-event exit { (a, b) -> a } ");
         assertThat(errors).singleElement().asString().contains("declares 2 parameters", "on-event exit { e -> … }");
         run("on-event exit { 1 } --name exit");

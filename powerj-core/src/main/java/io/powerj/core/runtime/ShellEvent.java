@@ -13,7 +13,9 @@ public enum ShellEvent {
     /** The shell ends. */
     EXIT("exit", ExitEvent.class),
     /** Ctrl+C cancelled a line. */
-    INT("int", InterruptEvent.class);
+    INT("int", InterruptEvent.class),
+    /** A line failed. */
+    ERR("err", ErrorEvent.class);
 
     private final String text;
     private final Class<? extends Event> type;

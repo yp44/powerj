@@ -22,12 +22,14 @@ import io.powerj.core.i18n.Messages;
 import io.powerj.core.java.Applicable;
 import io.powerj.core.lang.Ast.Statement;
 import io.powerj.core.lang.Ast;
+import io.powerj.core.lang.Connector;
 import io.powerj.core.lang.Parser;
 import io.powerj.core.lang.ParseContext;
 import io.powerj.core.lang.SyntaxException;
 import io.powerj.core.lang.RedirectedStream;
 import io.powerj.core.nativeexec.CommandResolver;
 import io.powerj.core.nativeexec.NativeCommands;
+import io.powerj.core.nativeexec.NativeRun;
 
 /**
  * Executes a line: statements chained by {@code ;}, {@code &&}, {@code ||} (FR-04c) or launched in the background
@@ -58,6 +60,8 @@ public final class Interpreter implements CommandCatalog {
     private volatile String origin = PROMPT;
     /** The text of the last line executed, given to the {@code exit} handlers; {@code null} before the first one. */
     private volatile String lastLine;
+    /** How the last line executed failed, for the {@code err} handlers; {@code null} if it did not, or if none waits. */
+    private volatile ErrorEvent failure;
 
     /**
      * @param extraBuiltins built-in commands provided by the shell (e.g. {@code history})
@@ -215,6 +219,7 @@ public final class Interpreter implements CommandCatalog {
     public void execute(String line, String origin) throws InterruptedException {
         this.origin = origin;
         this.lastLine = line;
+        this.failure = null;
         long number = session.lines().begin(); // the line that Ctrl+C abandoned before this one is stale from now on
         session.lines().run(number, () -> {
             run(line, number);
@@ -239,7 +244,11 @@ public final class Interpreter implements CommandCatalog {
         boolean cancelled = false;
         try {
             boolean succeeded = true;
-            for (Ast.Step step : script.steps()) {
+            List<Ast.Step> steps = script.steps();
+            int last = -1; // the last step that ran
+            NativeRun nativeBefore = null; // the native command run before it, to tell whether it ran one
+            for (int i = 0; i < steps.size(); i++) {
+                Ast.Step step = steps.get(i);
                 if (session.exitRequest().isPresent()) {
                     return;
                 }
@@ -252,9 +261,17 @@ public final class Interpreter implements CommandCatalog {
                     case IF_FAILURE -> !succeeded;
                 };
                 if (run) {
+                    nativeBefore = session.lastNative().orElse(null);
+                    reporter.statementStarts();
                     succeeded = statement(step.statement());
                     session.recordSuccess(succeeded);
+                    last = i;
                 }
+            }
+            // As bash's ERR: the last statement that ran failed, and no && or || after it tested it.
+            if (!succeeded && last >= 0 && (last == steps.size() - 1 || steps.get(last + 1).connector() == Connector.ALWAYS)
+                    && session.eventHandlers().has(ShellEvent.ERR)) {
+                failure = failureOf(line, nativeBefore);
             }
         } catch (InterruptedException | CancellationException e) {
             cancelled = true;
@@ -284,6 +301,36 @@ public final class Interpreter implements CommandCatalog {
     }
 
     /**
+     * The failure of the last statement of {@code line}: its blocking error, or the code of the native command it ran;
+     * {@code null} if it failed with neither, through non-blocking errors only (an object that {@code where} skipped).
+     */
+    private ErrorEvent failureOf(String line, NativeRun nativeBefore) {
+        Throwable error = reporter.statementError().orElse(null);
+        NativeRun nativeAfter = session.lastNative().orElse(null);
+        Integer code = nativeAfter != null && nativeAfter != nativeBefore && nativeAfter.exitCode() != null
+                && nativeAfter.exitCode() != 0 ? nativeAfter.exitCode() : null;
+        return error == null && code == null ? null : ErrorEvent.of(line, code, error);
+    }
+
+    /**
+     * The {@code err} event of {@code line}, which has just run under the supervisor with {@code outcome} (FR-82), if it
+     * failed: it did not parse, or {@code execute} failed before running it, or its last statement failed as bash's
+     * {@code ERR} says. Empty if it succeeded, if Ctrl+C cancelled it (the {@code int} event), or if no {@code err} handler
+     * waits.
+     */
+    public Optional<ErrorEvent> failure(String line, Outcome outcome) {
+        if (!session.eventHandlers().has(ShellEvent.ERR)) {
+            return Optional.empty();
+        }
+        return switch (outcome) {
+            case Outcome.Success _ -> Optional.ofNullable(failure);
+            case Outcome.Failure(var error) ->
+                    Optional.of(ErrorEvent.of(line, null, error.cause().orElseGet(() -> new PjException(error))));
+            case Outcome.Cancelled _, Outcome.Abandoned _ -> Optional.empty();
+        };
+    }
+
+    /**
      * Runs the handlers of the event (FR-82), the last declared first. Each runs under {@code supervisor}: Ctrl+C stops the
      * one that runs, and the next ones still run. They run outside of any line, as {@link #callDetached} does, so that
      * {@code $?}, {@code $exit}, {@code $last} and {@code $errors} stay those of the last line. The value of a handler is
@@ -293,8 +340,7 @@ public final class Interpreter implements CommandCatalog {
      * Without a handler for the event, nothing is created.
      */
     public void fire(Event event, Supervisor supervisor) {
-        ShellEvent kind = ShellEvent.named(event.name()).orElseThrow();
-        for (EventHandler handler : session.eventHandlers().toRun(kind)) {
+        for (EventHandler handler : session.eventHandlers().toRun(event)) {
             String label = OnEvent.NAME + " " + handler.label();
             Outcome outcome = supervisor.run(label, () -> {
                 session.lines().detached(() -> {

@@ -56,7 +56,7 @@ changed before the last step:
 ## Steps
 1. **`on-event`, the `exit` event, the shutdown hook, the sealed `Event`** — done.
 2. **`int` (`InterruptEvent`)**: interactive handlers after the cancellation; script mode, bash's semantics (Q1) — done.
-3. `err` (`ErrorEvent`) and `--type`.
+3. **`err` (`ErrorEvent`) and `--type`** — done.
 4. `cd`, `line-start`, `line-end`, `job-end`.
 
 FR-82 says `Status: partial` until step 4.
@@ -105,6 +105,23 @@ FR-82 says `Status: partial` until step 4.
   next line (Q1), unless one called `exit`. A Ctrl+C during the handlers stops one of them: `interrupted()` is forgotten
   after them. A process that ignores `SIGINT` keeps ignoring it.
 
+## Step 3 — how it works
+- **Which line failed**: `Interpreter.run` knows the steps and their connectors. After the loop, the line failed if the
+  last step that ran failed and the next step, if any, is joined by `;` (an `&&` or `||` after it tested it), as bash's
+  `ERR`. Only then, and only if an `err` handler waits, `failureOf` builds the `ErrorEvent`: the error of that statement
+  (`ErrorReporter` now keeps the first blocking error of each statement, beside the first of the line), and the code of the
+  native command if the statement ran one that returned a code other than 0. Neither: it failed through non-blocking
+  errors only, and there is no event.
+- **`Interpreter.failure(line, outcome)`**: that event after `Success`; after `Failure` (a line that does not parse, the
+  history reference not found, an internal error), an event whose error is the original exception or the PjException of
+  the message; nothing after `Cancelled` or `Abandoned`, which are `int`. The callers fire it: `Repl` after the line and
+  its message, `ProfileRunner` after each line without the prefix of the line, `ScriptMode` before it returns the end
+  that the failure gives, so `err` comes before `exit`.
+- **`--type`**: `OnEvent` resolves the names with `JavaClasses` (the imports, or a full name; an ambiguous one is refused
+  as elsewhere) into an `ErrorTypes` record; `EventHandler.accepts` filters the handlers when they are about to run.
+- Handlers run through `Applicable`, never through `Interpreter.execute`: a handler that fails cannot make `err` happen
+  again.
+
 ## Tests
 `OnEventTest` (core: declaring, listing, `--name`, ids, `--remove`, the refusals, the parameter and `$_`, order, errors,
 detached, `exit n`), `ErrorReporterTest` (the first blocking error, original exception), `OnEventCompletionTest`,
@@ -116,3 +133,6 @@ Step 2: `SupervisorTest` (a Ctrl+C is told once), `OnEventTest` (several events)
 `ScriptModeTest` (with and without a handler, the last line, `exit`, Ctrl+C during a handler), `ExitSignalTest` (a real
 `SIGINT`, with and without a handler; skipped where the test process ignores `SIGINT`), the smoke test (`SIGINT` to the
 packaged launcher, under job control).
+Step 3: `OnErrorEventTest` (which failure counts, the event, a syntax error, Ctrl+C, no handler, a handler that fails,
+`--type` and its refusals), `ReplLoopTest` (after the error, in the profile), `ScriptModeTest` (`err` then `exit`, `exit` in
+a handler, a native command, a non-blocking error).

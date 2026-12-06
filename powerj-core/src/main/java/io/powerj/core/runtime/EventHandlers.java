@@ -24,16 +24,17 @@ public final class EventHandlers {
      * free id from 1, as the jobs are numbered (FR-75).
      *
      * @param name   {@code --name}, or {@code null}
+     * @param type   {@code --type}, or {@code null}
      * @param origin where it is declared: {@code profile.pj:3}, {@code prompt}, {@code deploy.pj:12}, {@code -c}
      * @return the handler as recorded
      */
-    EventHandler declare(ShellEvent event, String name, Applicable action, String origin) {
+    EventHandler declare(ShellEvent event, String name, ErrorTypes type, Applicable action, String origin) {
         synchronized (handlers) {
             if (name != null) {
                 for (int i = 0; i < handlers.size(); i++) {
                     EventHandler old = handlers.get(i);
                     if (old.event().equals(event.text()) && name.equals(old.name())) {
-                        var replaced = new EventHandler(old.id(), old.event(), name, action, origin);
+                        var replaced = new EventHandler(old.id(), old.event(), name, type, action, origin);
                         handlers.set(i, replaced);
                         return replaced;
                     }
@@ -43,7 +44,7 @@ public final class EventHandlers {
             while (hasId(id)) {
                 id++;
             }
-            var handler = new EventHandler(id, event.text(), name, action, origin);
+            var handler = new EventHandler(id, event.text(), name, type, action, origin);
             handlers.add(handler);
             return handler;
         }
@@ -90,10 +91,14 @@ public final class EventHandlers {
         }
     }
 
-    /** The handlers of the event in the order they run: the last declared first. */
-    List<EventHandler> toRun(ShellEvent event) {
+    /**
+     * The handlers of the event in the order they run: the last declared first, without those that {@code --type} leaves
+     * out.
+     */
+    List<EventHandler> toRun(Event event) {
         synchronized (handlers) {
-            return handlers.reversed().stream().filter(handler -> handler.event().equals(event.text())).toList();
+            return handlers.reversed().stream()
+                    .filter(handler -> handler.event().equals(event.name()) && handler.accepts(event)).toList();
         }
     }
 }
