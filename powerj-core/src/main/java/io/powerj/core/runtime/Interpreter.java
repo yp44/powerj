@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -88,6 +89,8 @@ public final class Interpreter implements CommandCatalog {
     /** {@code true} while {@code job-end} handlers run. */
     private final AtomicBoolean jobEndRunning = new AtomicBoolean();
     private volatile boolean ending;
+    /** The {@code cd} handlers that ran since {@link #startup()}, until {@link #started}; {@code null} otherwise. */
+    private volatile Set<EventHandler> ranAtStartup;
     /** The thread of the {@code job-end} handlers, created when the first one is needed (FR-82). */
     private ExecutorService jobEnds;
 
@@ -121,7 +124,7 @@ public final class Interpreter implements CommandCatalog {
         this.perf = measuring;
         this.modules = new ModuleLoader(registry, Collections.unmodifiableSet(builtins.keySet()));
         // The order is the one of the overview printed by `help`; the shell's own commands come before `exit`.
-        builtins.put("cd", this::cd);
+        builtins.put("cd", Builtins::cd);
         builtins.put("pwd", Builtins::pwd);
         builtins.put("which", Builtins.which(this::resolution));
         builtins.put("help", (args, _) -> Help.run(args, registry, List.copyOf(builtins.keySet()), session.java()));
@@ -137,6 +140,7 @@ public final class Interpreter implements CommandCatalog {
                 () -> observer);
         this.preview = new PreviewMode(this::parseContext, executor, this::previewSettings);
         session.jobs().onEnd(this::jobEnded);
+        session.onDirectoryChange(this::directoryChanged);
     }
 
     /**
@@ -439,9 +443,19 @@ public final class Interpreter implements CommandCatalog {
      * it too: the next handlers do not run.
      */
     private void fire(Event event, ShellIo shown, BiFunction<String, Supervisor.Task, Outcome> runner) {
-        for (EventHandler handler : session.eventHandlers().toRun(event)) {
+        fire(event, shown, runner, session.eventHandlers().toRun(event));
+    }
+
+    /** As {@link #fire(Event, ShellIo, BiFunction)}, for these handlers of the event. */
+    private void fire(Event event, ShellIo shown, BiFunction<String, Supervisor.Task, Outcome> runner,
+                      List<EventHandler> handlers) {
+        Set<EventHandler> ran = event instanceof CdEvent ? ranAtStartup : null;
+        for (EventHandler handler : handlers) {
             if (ending && !(event instanceof ExitEvent)) {
                 break; // the shell ends: only the exit handlers run now
+            }
+            if (ran != null) {
+                ran.add(handler); // in the profile: it will not run again when the shell has started, even if it fails
             }
             String label = OnEvent.NAME + " " + handler.label(event);
             Outcome outcome = runner.apply(label, () -> {
@@ -474,18 +488,42 @@ public final class Interpreter implements CommandCatalog {
     }
 
     /**
-     * {@code cd} (FR-04b), then the {@code cd} handlers if the directory changed (FR-82). They run at once, in the line:
-     * the next statement sees what they set ({@code cd proj && mvn package}). A {@code cd} of a handler or of
-     * {@code $prompt}, which run outside of any line, runs none.
+     * The current directory changed (FR-04b): the {@code cd} handlers run at once, in the line, whoever changed it
+     * ({@link Session#changeDirectory}): the next statement sees what they set ({@code cd proj && mvn package}). A change
+     * made by a handler or by {@code $prompt}, which run outside of any line, runs none, nor one of a line abandoned.
      */
-    private List<Object> cd(List<Object> args, Session s) {
-        Path before = s.currentDirectory();
-        List<Object> result = Builtins.cd(args, s);
-        Path after = s.currentDirectory();
-        if (!after.equals(before) && s.eventHandlers().has(ShellEvent.CD) && !s.lines().stale()) {
+    private void directoryChanged(Path after, Path before) {
+        if (session.eventHandlers().has(ShellEvent.CD) && !session.lines().stale()) {
             fire(CdEvent.of(lastLine, after, before), io, Supervisor::inline);
         }
-        return result;
+    }
+
+    /**
+     * The interactive shell starts (FR-82): until {@link #started}, the {@code cd} handlers that run, in the profile,
+     * are remembered. A handler that failed or that Ctrl+C stopped has run; one replaced by a declaration of the same
+     * name is a new handler, which has not.
+     */
+    public void startup() {
+        ranAtStartup = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    /**
+     * The profile and the modules are loaded, the first prompt comes next: the {@code cd} handlers that have not run since
+     * {@link #startup()} run now, for the directory where the shell starts, with {@code previous} and {@code line}
+     * {@code null}, the last declared first, each under {@code supervisor}. On the first prompt, every {@code cd} handler
+     * has run once for the current directory: the direnv of a terminal opened in a project. Then the shell forgets which
+     * ran. Nothing runs if the profile called {@code exit}, or if {@link #startup()} was not called (a script, {@code -c}).
+     */
+    public void started(Supervisor supervisor) {
+        Set<EventHandler> ran = ranAtStartup;
+        ranAtStartup = null;
+        if (ran == null || ending || session.exitRequest().isPresent() || !session.eventHandlers().has(ShellEvent.CD)) {
+            return;
+        }
+        var event = CdEvent.of(null, session.currentDirectory(), null);
+        List<EventHandler> waiting = session.eventHandlers().toRun(event).stream()
+                .filter(handler -> !ran.contains(handler)).toList();
+        fire(event, io, supervisor::run, waiting);
     }
 
     /**

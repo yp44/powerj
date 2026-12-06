@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 
 import io.powerj.api.perf.PerfReport;
 import io.powerj.core.java.JavaClasses;
@@ -31,6 +32,7 @@ public final class Session {
     private final Jobs jobs = new Jobs();
     private final EventHandlers eventHandlers = new EventHandlers();
     private volatile Integer exitRequest;
+    private volatile BiConsumer<Path, Path> directoryChanged = (_, _) -> { };
 
     /**
      * @param home             user home directory, used for {@code ~} when the environment has neither
@@ -68,9 +70,26 @@ public final class Session {
         return state.previousDirectory();
     }
 
-    /** Changes the current directory; the directory must exist. */
+    /**
+     * Changes the current directory; the directory must exist. If it changed, the listener is told
+     * ({@link #onDirectoryChange}), whoever changed it: {@code cd}, or a command of a module.
+     */
     public void changeDirectory(Path target) {
+        Path before = state.currentDirectory();
         state.changeDirectory(target);
+        Path after = state.currentDirectory();
+        if (!after.equals(before)) {
+            directoryChanged.accept(after, before);
+        }
+    }
+
+    /**
+     * Who is told that the current directory changed, with the new one and the one before: the interpreter, which runs
+     * the {@code cd} handlers of {@code on-event} (FR-82). One listener, as {@code Jobs.onEnd}: the handlers belong to the
+     * session, so the last interpreter built on it runs them, once.
+     */
+    void onDirectoryChange(BiConsumer<Path, Path> listener) {
+        this.directoryChanged = listener;
     }
 
     /** PowerJ configuration folder (§8), given to the cmdlets ({@code CmdletContext.configDirectory()}). */

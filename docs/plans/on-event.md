@@ -45,6 +45,12 @@ the completion share one description.
    found that running it during a line let a `cd` of the handler change the directory under a `rm -r *`: the handlers
    wait for the turn of the session, which a line holds with its handlers, and Ctrl+C at the prompt stops them.
 7. **The handlers that delay the prompt have no time limit**; Ctrl+C stops the one that runs.
+8. **`cd` at startup** (amendment 2 of #265, after the review of #268): on the first prompt, each `cd` handler has run
+   exactly once for the current directory. `Repl.loop` calls `Interpreter.startup()` before the profile, from which the
+   `cd` handlers that run are remembered by identity (a handler replaced is a new `EventHandler`, so it runs again; one
+   that failed or that Ctrl+C stopped has run); after the profile and under the turn, `Interpreter.started(supervisor)`
+   runs the others with `CdEvent(name, null, <current directory>, null)`, the last declared first, then forgets the set.
+   Nothing in a script or with `-c` (no `startup()`), nor after an `exit` of the profile.
 
 The open questions of #265 were not answered explicitly; the recommendations of the issue are applied:
 
@@ -142,8 +148,9 @@ FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
   again.
 
 ## Step 4 — how it works
-- **`cd`**: the built-in `cd` of the `Interpreter` wraps `Builtins.cd`: if the directory changed, an `cd` handler waits and
-  the code runs in a line (`Lines.stale()` is false: not `$prompt`, not a handler), the handlers run at once. They run in
+- **`cd`**: `Session.changeDirectory` tells its listener (`Session.onDirectoryChange`, one, the last interpreter built,
+  as `Jobs.onEnd`) when the directory changed, whoever changed it: the built-in `cd`, or a command of a module (the
+  review of #268 found that wrapping the built-in left those out). If a `cd` handler waits and the code runs in a line (`Lines.stale()` is false: not `$prompt`, not a handler), the handlers run at once. They run in
   the thread of the line, through `Supervisor.inline`: a second `supervisor.run` inside the line would take the place of
   the line that Ctrl+C reaches. `inline` gives the outcomes of `run`; Ctrl+C interrupts the thread of the line, the
   handler ends `Cancelled`, the thread stays interrupted, so the next handlers do not run and the line stops.

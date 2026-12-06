@@ -311,8 +311,10 @@ on-event int { e -> "skipped: " + e.line } --name skip
 on-event err { e -> "failed (" + e.exitCode + "): " + e.line } --name report
 on-event err --type IOException { e -> "I/O problem: " + e.error.message } --name io
 
-# profile.pj: the JDK of each project, read from its .java-version when cd enters it
+# profile.pj: the JDK of each project, read from its .java-version when cd enters it, and when a terminal opens in it
 on-event cd { e -> var v = e.directory.resolve(".java-version"); Files.exists(v) ? (env --set PROJECT_JDK (Files.readString(v).strip())) : null } --name jdk
+# at startup e.previous is null: test it before you use it
+on-event cd { e -> e.previous == null ? null : "now in " + e.directory.fileName } --name where
 
 # profile.pj: say how long the long commands took, and when a background job is done
 on-event line-end { e -> e.duration.toSeconds() >= 30 ? "took " + e.duration.toSeconds() + " s: " + e.line : null } --name slow
@@ -326,7 +328,7 @@ on-event --remove tmp,skip
 - Ctrl+C in a script cancels its line: without an `int` handler the script stops with 130; with one, it goes on with the next line, as bash after `trap … INT`, unless the handler calls `exit` (`on-event int { (exit 130) } --name stop`).
 - After a signal (`SIGTERM`, `SIGHUP`, the window closed), the line that runs stops first, as Ctrl+C would stop it, its native command killed; no other handler runs then, nor another line. The `exit` handlers then have `POWERJ_EXIT_TIMEOUT_MS` to finish (3000 ms by default, at most 30000; `help on-event` says so too), and the shell ends with the code of the signal (143 for `SIGTERM`). Nothing runs after `kill -9`.
 - An `err` handler runs after the error message of the line, with `$?`, `$exit` and `$errors` still those of the line; in a script, the error that stops it runs the `err` handlers, then the `exit` handlers. An object that a stage skips is not a failure of the line.
-- A `cd` handler runs right after the `cd`, before the rest of the line: `cd proj && mvn package` already sees what it set. A `cd` to the current directory, or made by `$prompt` or a handler, runs none.
+- A `cd` handler runs right after the `cd`, before the rest of the line: `cd proj && mvn package` already sees what it set. A `cd` to the current directory, or made by `$prompt` or a handler, runs none; a command of a module that changes the directory runs them too. When the interactive shell starts, after the profile and before the first prompt, the `cd` handlers that the profile did not run run once for the directory where it starts, with `e.previous` and `e.line` `null`: the `jdk` example works in a terminal opened in a project, and a handler that reads `e.previous.fileName` without testing it fails at each opening.
 - A `line-end` handler runs after the `err` or `int` handlers of the line, and before the prompt: a slow one delays the prompt until it ends or Ctrl+C stops it. Ctrl+C during a `line-start` handler cancels the line before it starts; in a script, a Ctrl+C that comes between two lines cancels the next one.
 - A `job-end` handler runs when no line runs: a job that ends during a line is handled once the line has ended, so a `cd` or an `env --set` of the handler never changes the session under it. What it shows is printed above the line being typed, and a line typed while it runs waits for it; Ctrl+C at the prompt stops it; the `[1] done …` notice still comes before the next prompt ([on-event](docs/acceptance/on-event.md)).
 

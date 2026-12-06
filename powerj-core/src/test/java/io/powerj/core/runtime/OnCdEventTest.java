@@ -68,6 +68,46 @@ class OnCdEventTest {
         assertThat(errors).isEmpty();
     }
 
+    /** Review of #268: the event is the session's, not the command's: a command of a module that changes it runs them. */
+    @Test
+    void aChangeOfTheDirectoryOfTheSessionRunsTheHandlersWhoeverMakesIt() throws Exception {
+        run("on-event cd { e -> var a = $seen.add(e); \"now \" + e.directory.fileName } --name h0");
+        run("1 + 1");
+        out.getBuffer().setLength(0);
+
+        session.changeDirectory(Path.of("sub")); // as a command of a module does, through the session
+
+        assertThat(seen).singleElement().isEqualTo(new CdEvent("cd", "1 + 1", sub, tmp));
+        assertThat(output()).isEqualTo("now sub\n");
+    }
+
+    /** Amendment 2 of #265: without startup(), as in a script or with -c, started() runs nothing. */
+    @Test
+    void startedRunsNothingWithoutStartup() throws Exception {
+        run("on-event cd { e -> $seen.add(e) } --name h0");
+
+        interpreter.started(new Supervisor());
+
+        assertThat(seen).isEmpty();
+    }
+
+    /**
+     * Amendment 2 of #265: the handlers that ran since startup() do not run again; the others run once, with previous and
+     * line null; then the shell forgets which ran.
+     */
+    @Test
+    void startedRunsOnceTheHandlersThatHaveNotRunSinceStartup() throws Exception {
+        interpreter.startup();
+        run("on-event cd { e -> $seen.add(\"before \" + e.previous) } --name before");
+        run("cd sub");
+        run("on-event cd { e -> $seen.add(\"after \" + e.previous + \" \" + e.line) } --name after");
+
+        interpreter.started(new Supervisor());
+        interpreter.started(new Supervisor());
+
+        assertThat(seen).containsExactly("before " + tmp, "after null null");
+    }
+
     @Test
     void cdBackAndHomeAreChangesToo() throws Exception {
         run("on-event cd { e -> $seen.add(e.directory) } --name h2");
