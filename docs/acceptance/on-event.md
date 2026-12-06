@@ -1,4 +1,4 @@
-# Acceptance test — Mini-iteration 33: handlers of the shell's events, `on-event` (steps 1 to 3: `exit`, `int`, `err`)
+# Acceptance test — Mini-iteration 33: handlers of the shell's events, `on-event` (`exit`, `int`, `err`, `cd`, `line-start`, `line-end`, `job-end`)
 
 **Goal:** check that `on-event` declares, lists, replaces and removes handlers (FR-82); that the `exit` handlers run once
 when the shell ends, whatever ends it — `exit`, Ctrl+D, the end of a script, a terminating error, a signal — from the last
@@ -6,8 +6,10 @@ declared to the first, with the event as their parameter; that an error in one d
 a handler sets the code; and that after a signal they run within `POWERJ_EXIT_TIMEOUT_MS`, before the terminal is restored.
 Then that the `int` handlers run after Ctrl+C cancels a line, at the prompt, in the profile and in a script, and that a script
 goes on after them, as bash does after `trap … INT`. Then that the `err` handlers run after a line that fails, as bash's
-`ERR` decides it, and that `--type` keeps the errors of some classes only. The events `cd`, `line-start`, `line-end` and
-`job-end` come in the next step of #265.
+`ERR` decides it, and that `--type` keeps the errors of some classes only. Last, that the `cd` handlers run when `cd`
+changes the directory, before the rest of the line; that `line-start` and `line-end` run around each line typed at the
+prompt, and never for the profile or a script; and that `job-end` runs as soon as a background job ends, above the line
+being typed. The signals `term`, `hup`, `usr1` are #266.
 
 Messages are shown in the system language; set `language=en` in config.properties (or `POWERJ_LANG=en`) to get the English texts
 quoted here.
@@ -58,10 +60,22 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 36 | `ls nope` | The error of `ls`, and no `I/O` nor any `err` handler: a path that a cmdlet skips is not a failure of the line. |
 | 37 | A script `fail.pj`: `on-event err { e -> "err " + e.error.getClass().simpleName }`, `on-event exit { e -> "exit " + e.exitCode }`, `Files.readString(Path.of("absent"))`, `"never"`; `powerj fail.pj`, then `echo $?` | The error, `err NoSuchFileException`, `exit 1`, then `1`: `err` comes before `exit`. |
 | 38 | The same script with `on-event err { (exit 5) }` as its first line | The code is `5`, as `trap 'exit 5' ERR` in bash. |
+| 39 | Restart. `mkdir demo`, then `on-event cd { e -> "now in " + e.directory.fileName + ", from " + e.previous.fileName }`, then `cd demo` | `now in demo, from …` with the name of the folder before. |
+| 40 | `cd .`; `cd absent`; `cd ..` | Nothing for `cd .`; the error of `cd`, nothing more; `now in <the folder of row 39>, from demo`. |
+| 41 | `Files.writeString(Path.of("demo/.java-version"), "21")`, then `on-event cd { e -> var v = e.directory.resolve(".java-version"); Files.exists(v) ? (env --set PROJECT_JDK (Files.readString(v).strip())) : null } --name jdk`, then `cd demo && env PROJECT_JDK` | `now in demo, …`, then `PROJECT_JDK` with `21`: the handler ran before the rest of the line. |
+| 42 | `on-event --remove cd`; `on-event line-start { e -> "start: " + e.line }`; `on-event line-end { e -> "end: " + e.succeeded + ", " + e.cancelled + ", " + e.duration.toMillis() + " ms" }`; then `40 + 2` | `start: 40 + 2`, `42`, then `end: true, false, … ms`. |
+| 43 | An empty line (Enter); then `Files.readString(Path.of("absent"))` | Nothing for the empty line; then `start: …`, the error, then `end: false, false, … ms`. |
+| 44 | `Thread.sleep(60000)`, then Ctrl+C | `start: …`, `^C`, then `end: false, true, … ms`. |
+| 45 | `on-event line-end { Thread.sleep(60000) } --name slow`, then `"x"` | `x`, then the prompt does not come back. Press Ctrl+C: `on-event line-end #… (slow, prompt): interrupted`, then `end: true, …`, then the prompt. `on-event --remove slow`. |
+| 46 | Put `on-event line-start { "profile start" }` and `"profile line"` in `profile.pj`; restart | `profile line`, with no `profile start` before it; `profile start` comes before the first line typed. Remove the lines from `profile.pj`. |
+| 47 | `on-event --remove line-start`; `on-event --remove line-end`; `on-event job-end { e -> "job " + e.job.id + " ended, exit " + e.job.exitCode }`; then `cmd /c "timeout /t 2 >nul & exit 3" &` (Windows) or `sh -c "sleep 2; exit 3" &`, and start typing `"abc` without pressing Enter | `[1] <pid>`; about two seconds later `job 1 ended, exit 3` is printed above the line, which keeps `"abc`. |
+| 48 | Finish the line, `"abc"`, then Enter | `abc`, then `[1] done … (exit 3)` before the prompt: the notice stays. |
 
 ## Notes
 
 - The handlers run outside of any line, as `$prompt`: `$?`, `$exit`, `$last` and `$errors` stay those of the last line.
+- No handler triggers an event: a `cd` in a `cd` handler, or a handler that fails, runs no handler.
+- Ctrl+C in a `cd` handler stops the line of the `cd` too; Ctrl+C does not reach a `job-end` handler.
 - The `line` of the event is the text the user typed: it is never written to the log.
 - Nothing runs after `SIGKILL` (`kill -9`), a crash of the JVM or a power cut.
 - Ctrl+C reaches the native command and the shell together: a native command that ends on the signal before the shell

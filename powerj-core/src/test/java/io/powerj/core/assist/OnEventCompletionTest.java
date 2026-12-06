@@ -39,6 +39,9 @@ class OnEventCompletionTest {
                 .map(Completions.Candidate::value).toList();
     }
 
+    private static final String[] EVENTS = {"exit", "int", "err", "cd", "line-start", "line-end", "job-end"};
+    private static final String[] ALL_AND_TMP = {"exit", "int", "err", "cd", "line-start", "line-end", "job-end", "tmp"};
+
     @Test
     void theOptionsAreOfferedOnceEach() {
         assertThat(after("on-event --")).containsExactlyInAnyOrder("--event", "--action", "--name", "--remove", "--type");
@@ -47,11 +50,12 @@ class OnEventCompletionTest {
 
     @Test
     void theEventsAreOfferedAsTheFirstArgumentAndAfterEvent() {
-        assertThat(after("on-event ")).containsExactly("exit", "int", "err");
-        assertThat(after("on-event --event ")).containsExactly("exit", "int", "err");
-        assertThat(after("on-event --name tmp ")).containsExactly("exit", "int", "err");
-        assertThat(after("on-event --type IOException ")).containsExactly("exit", "int", "err");
-        assertThat(after("on-event --event exit,")).containsExactly("exit,exit", "exit,int", "exit,err");
+        assertThat(after("on-event ")).containsExactly(EVENTS);
+        assertThat(after("on-event --event ")).containsExactly(EVENTS);
+        assertThat(after("on-event --name tmp ")).containsExactly(EVENTS);
+        assertThat(after("on-event --type IOException ")).containsExactly(EVENTS);
+        assertThat(after("on-event --event exit,")).containsExactly("exit,exit", "exit,int", "exit,err", "exit,cd",
+                "exit,line-start", "exit,line-end", "exit,job-end");
         assertThat(after("on-event --name ")).isEmpty();
         assertThat(after("on-event exit ")).isEmpty();
     }
@@ -60,7 +64,7 @@ class OnEventCompletionTest {
     void removeOffersTheEventsAndTheNamesOfTheHandlers() throws Exception {
         interpreter.execute("on-event exit { 1 } --name tmp");
 
-        assertThat(after("on-event --remove ")).containsExactly("exit", "int", "err", "tmp");
+        assertThat(after("on-event --remove ")).containsExactly(ALL_AND_TMP);
     }
 
     @Test
@@ -71,6 +75,12 @@ class OnEventCompletionTest {
         assertThat(after("on-event int { e -> e.")).contains("line", "name").doesNotContain("exitCode");
         assertThat(after("on-event err { e -> e.")).contains("error", "exitCode", "line", "name");
         assertThat(after("on-event err --type IOException { e -> e.")).contains("error", "exitCode");
+        assertThat(after("on-event cd { e -> e.")).contains("directory", "line", "name", "previous")
+                .doesNotContain("error");
+        assertThat(after("on-event line-start { e -> e.")).contains("line", "name").doesNotContain("duration");
+        assertThat(after("on-event line-end { e -> e.")).contains("cancelled", "duration", "line", "name", "succeeded");
+        assertThat(after("on-event job-end { e -> e.")).contains("job", "line", "name");
+        assertThat(after("on-event job-end { e -> e.job.")).contains("exitCode", "id", "pid", "command", "start");
     }
 
     @Test

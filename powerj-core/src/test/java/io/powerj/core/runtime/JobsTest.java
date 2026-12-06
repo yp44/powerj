@@ -3,6 +3,7 @@ package io.powerj.core.runtime;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
@@ -142,5 +143,25 @@ class JobsTest {
             assertThat(job.running()).isFalse();
             assertThat(job.exitCode()).isEqualTo(42);
         });
+    }
+
+    @Test
+    void theEndOfAJobIsToldWithTheJobAsItEnded() { // FR-82, job-end
+        Jobs jobs = new Jobs();
+        List<Job> told = new ArrayList<>();
+        jobs.onEnd(told::add);
+        FakeProcess process = new FakeProcess(9);
+        jobs.add("sleep 1", List.of(process));
+
+        assertThat(told).isEmpty();
+        process.end(4);
+
+        assertThat(told).singleElement().satisfies(job -> {
+            assertThat(job.id()).isEqualTo(1);
+            assertThat(job.command()).isEqualTo("sleep 1");
+            assertThat(job.running()).isFalse();
+            assertThat(job.exitCode()).isEqualTo(4);
+        });
+        assertThat(jobs.drainFinished()).singleElement().asString().startsWith("[1] done sleep 1"); // the notice stays
     }
 }

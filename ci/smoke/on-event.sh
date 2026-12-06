@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # on-event (FR-82): the exit handlers run at the end of a script, after the error that stops one, and after SIGTERM, before
 # the shell ends with 143; SIGINT (Ctrl+C) cancels the line of a script, then its int handlers run and it goes on. The
-# runtime of the image has what catching the signals needs (jdk.unsupported, by reflection).
+# runtime of the image has what catching the signals needs (jdk.unsupported, by reflection). The cd and job-end handlers
+# run in a script too.
 . "$(dirname "$0")/common.sh"
 
 "$PJ" -c 'on-event exit { e -> "bye " + e.exitCode }; "done"' < /dev/null > "$WORK/exit.txt"
@@ -59,4 +60,19 @@ set -e
 cat "$WORK/int.txt"
 [ "$code" -eq 0 ] || { echo "expected exit code 0 after SIGINT and the int handler, got $code" >&2; exit 1; }
 expect "$WORK/int.txt" "int true" "next"
+# cd and job-end: the cd handler runs before the rest of the line, the job-end handler as soon as the job ends, without
+# waiting for a line.
+mkdir -p "$WORK/cd-demo"
+cat > "$WORK/events.pj" <<PJ
+on-event cd { e -> "cd " + e.directory.fileName }
+on-event job-end { e -> "job-end " + e.job.exitCode }
+cd "$WORK/cd-demo" && "after cd"
+sh -c "exit 3" &
+Thread.sleep(3000)
+PJ
+"$PJ" "$WORK/events.pj" < /dev/null > "$WORK/events.txt" 2>&1
+cat "$WORK/events.txt"
+expect "$WORK/events.txt" "cd cd-demo" "after cd" "job-end 3"
+[ "$(grep -n "cd cd-demo" "$WORK/events.txt" | cut -d: -f1)" -lt "$(grep -n "after cd" "$WORK/events.txt" | cut -d: -f1)" ] \
+    || { echo "the cd handler did not run before the rest of the line" >&2; exit 1; }
 echo "on-event: OK"

@@ -41,8 +41,7 @@ the completion share one description.
 6. **`job-end` runs as soon as the job ends**, printed above the line being typed.
 7. **The handlers that delay the prompt have no time limit**; Ctrl+C stops the one that runs.
 
-The open questions of #265 were not answered explicitly; the recommendations of the issue are applied, and can still be
-changed before the last step:
+The open questions of #265 were not answered explicitly; the recommendations of the issue are applied:
 
 - **Q1, Ctrl+C in a script that has an `int` handler**: as bash, the script goes on after the handlers unless one calls
   `exit` (step 2).
@@ -57,9 +56,9 @@ changed before the last step:
 1. **`on-event`, the `exit` event, the shutdown hook, the sealed `Event`** — done.
 2. **`int` (`InterruptEvent`)**: interactive handlers after the cancellation; script mode, bash's semantics (Q1) — done.
 3. **`err` (`ErrorEvent`) and `--type`** — done.
-4. `cd`, `line-start`, `line-end`, `job-end`.
+4. **`cd` (`CdEvent`), `line-start` (`LineStartEvent`), `line-end` (`LineEndEvent`), `job-end` (`JobEvent`)** — done.
 
-FR-82 says `Status: partial` until step 4.
+FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
 
 ## Step 1 — how it works
 - **State**: `EventHandlers` in `Session` (thread-safe: the command thread declares, the shutdown hook reads). Ids are the
@@ -122,6 +121,24 @@ FR-82 says `Status: partial` until step 4.
 - Handlers run through `Applicable`, never through `Interpreter.execute`: a handler that fails cannot make `err` happen
   again.
 
+## Step 4 — how it works
+- **`cd`**: the built-in `cd` of the `Interpreter` wraps `Builtins.cd`: if the directory changed, an `cd` handler waits and
+  the code runs in a line (`Lines.stale()` is false: not `$prompt`, not a handler), the handlers run at once. They run in
+  the thread of the line, through `Supervisor.inline`: a second `supervisor.run` inside the line would take the place of
+  the line that Ctrl+C reaches. `inline` gives the outcomes of `run`; Ctrl+C interrupts the thread of the line, the
+  handler ends `Cancelled`, the thread stays interrupted, so the next handlers do not run and the line stops.
+- **`line-start`, `line-end`**: `Repl.loop`, around the `supervisor.run` of a line that is not blank. `line-start` before
+  the Ctrl+C that came meanwhile is forgotten, so a Ctrl+C in a `line-start` handler is not the line's; the shell ends if
+  one called `exit`. The duration is measured around `supervisor.run`. `line-end` after the `int` or `err` handlers,
+  unless an `exit` was asked. `ProfileRunner` and `ScriptMode` fire neither.
+- **`job-end`**: `Jobs` tells a listener (`Jobs.onEnd`) of the end of each job, on the JDK thread that sees its process
+  end, with the `Job` as it ended. The `Interpreter` listens; if a `job-end` handler waits, it hands the event to a thread
+  of its own, `powerj-job-end`, created when first needed, which runs the handlers one job after the other, with
+  `Supervisor.inline` (nothing to cancel them: Ctrl+C goes to the line or to the line editor). Their output goes in one
+  text to `Interpreter.asynchronousOutput`, which the interactive shell sets to `LineReader.printAbove`; without one
+  (scripts), straight to the outputs of the shell. A block cannot start a job (`&` ends a statement), so no handler starts
+  a job whose end would run the handlers again.
+
 ## Tests
 `OnEventTest` (core: declaring, listing, `--name`, ids, `--remove`, the refusals, the parameter and `$_`, order, errors,
 detached, `exit n`), `ErrorReporterTest` (the first blocking error, original exception), `OnEventCompletionTest`,
@@ -136,3 +153,9 @@ packaged launcher, under job control).
 Step 3: `OnErrorEventTest` (which failure counts, the event, a syntax error, Ctrl+C, no handler, a handler that fails,
 `--type` and its refusals), `ReplLoopTest` (after the error, in the profile), `ScriptModeTest` (`err` then `exit`, `exit` in
 a handler, a native command, a non-blocking error).
+Step 4: `OnCdEventTest` (the event, `cd -` and `cd`, the same directory, a failed `cd`, the next statement, the `cd` of a
+handler or of detached code, a handler that fails, Ctrl+C), `OnJobEndEventTest` (Linux and macOS: the event, one text to
+the asynchronous output, nothing when nothing is shown, the outputs without one), `JobsTest` (`onEnd`), `SupervisorTest`
+(`inline`), `OnEventCompletionTest` (the fields of each record), `ReplLoopTest` (the order around a line, after `err` and
+`int`, a failing `line-start`, `exit` in `line-start`, Ctrl+C in a slow `line-end`, the profile), `ScriptModeTest` (a
+script runs `cd`, not the line handlers).

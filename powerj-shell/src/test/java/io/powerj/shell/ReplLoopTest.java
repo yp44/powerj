@@ -375,6 +375,134 @@ class ReplLoopTest {
         }
     }
 
+    /** FR-82: line-start before each line typed that is not blank, line-end after it and before the next prompt. */
+    @Test
+    void theLineHandlersRunAroundEachLineTyped() throws Exception {
+        line("on-event line-start { e -> \"start: \" + e.line }");
+        line("on-event line-end { e -> \"end: \" + e.line + \" \" + e.succeeded + \" \" + e.cancelled + \" \" + "
+                + "(e.duration.toNanos() > 0) + \" \" + $? }");
+        line("40 + 2");
+        line("   ");
+        line("exit 0");
+
+        assertThat(run()).isZero();
+
+        assertThat(lastScreen).contains("start: 40 + 2", "42", "end: 40 + 2 true false true true");
+        assertThat(lastScreen.indexOf("start: 40 + 2")).isLessThan(lastScreen.indexOf("42"));
+        assertThat(lastScreen.indexOf("42")).isLessThan(lastScreen.indexOf("end: 40 + 2"));
+        // the line that declares line-end, 40 + 2 and exit 0; not the blank line
+        assertThat(lastScreen.split("start: ", -1)).hasSize(4);
+        assertThat(lastScreen).contains("start: exit 0").doesNotContain("end: exit 0"); // the exit handlers come then
+    }
+
+    /** FR-82: after a line that failed, line-end comes after the err handlers, and the line did not succeed. */
+    @Test
+    void lineEndComesAfterTheErrHandlers() throws Exception {
+        line("on-event err { \"err handler\" }");
+        line("on-event line-end { e -> \"end \" + e.succeeded + \" \" + e.cancelled }");
+        line("Files.readString(Path.of(\"absent\"))");
+        line("exit 0");
+
+        run();
+
+        assertThat(lastScreen).contains("err handler", "end false false");
+        assertThat(lastScreen.indexOf("err handler")).isLessThan(lastScreen.indexOf("end false"));
+    }
+
+    /** FR-82: after Ctrl+C, line-end comes after the int handlers, and the line was cancelled. */
+    @Test
+    void lineEndComesAfterTheIntHandlers() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event int { \"int handler\" }");
+        line("on-event line-end { e -> \"end \" + e.succeeded + \" \" + e.cancelled }");
+        line(sleeper(started));
+        line("exit 0");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            ctrlCWhenStarted(screen.terminal(), started);
+
+            repl.run(BUILD);
+
+            String shown = screen.screen();
+            assertThat(shown).contains("^C", "int handler", "end false true");
+            assertThat(shown.indexOf("^C")).isLessThan(shown.indexOf("int handler"));
+            assertThat(shown.indexOf("int handler")).isLessThan(shown.indexOf("end false true"));
+        }
+    }
+
+    /** FR-82: a line-start handler that fails is reported, and the line runs all the same. */
+    @Test
+    void aLineStartHandlerThatFailsDoesNotPreventTheLine() throws Exception {
+        line("on-event line-start { 1 / 0 }");
+        line("40 + 2");
+        line("exit 0");
+
+        run();
+
+        assertThat(lastScreen).contains("on-event line-start #1 (prompt): ", "42");
+        assertThat(lastScreen.indexOf("on-event line-start")).isLessThan(lastScreen.indexOf("42"));
+    }
+
+    /** FR-82: a line-start handler that calls exit ends the shell before the line: not even its syntax error shows. */
+    @Test
+    void aLineStartHandlerThatCallsExitEndsTheShellBeforeTheLine() throws Exception {
+        line("on-event line-start { (exit 5) }");
+        line("\"never\" +");
+
+        assertThat(run()).isEqualTo(5);
+
+        assertThat(lastScreen).doesNotContain("syntax");
+    }
+
+    /**
+     * FR-82, decision 7: a line-end handler that does not end delays the prompt until Ctrl+C stops it; the next handler
+     * still runs, then the prompt comes.
+     */
+    @Test
+    void ctrlCStopsALineEndHandlerAndTheNextOneRuns() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event line-end { \"next handler\" }");
+        line("on-event line-end { var w = " + sleeper(started) + " }");
+        line("exit 0");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            ctrlCWhenStarted(screen.terminal(), started);
+
+            assertThat(repl.run(BUILD)).isZero();
+
+            String shown = screen.screen();
+            assertThat(shown).contains("on-event line-end #2 (prompt): interrupted");
+            assertThat(shown.lastIndexOf("next handler")).isGreaterThan(shown.indexOf("on-event line-end #2"));
+            assertThat(prompts).hasSize(3);
+        }
+    }
+
+    /** FR-82: the lines of the profile run no line handler (decision 5); its cd runs the cd handlers. */
+    @Test
+    void theProfileRunsNoLineHandlerButItsCdRunsTheCdHandlers() throws Exception {
+        java.nio.file.Files.createDirectories(tmp.resolve("sub"));
+        Path profile = tmp.resolve("profile.pj");
+        java.nio.file.Files.writeString(profile, "on-event line-start { e -> \"start: \" + e.line }\n"
+                + "on-event line-end { e -> \"end: \" + e.line }\non-event cd { e -> \"in \" + e.directory.fileName }\n"
+                + "cd sub\n\"profile line\"\n");
+        line("\"typed\"");
+        line("exit 0");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            repl.useProfile(profile, true);
+
+            repl.run(BUILD);
+
+            String shown = screen.screen();
+            assertThat(shown).contains("in sub", "profile line", "start: \"typed\"", "end: \"typed\"");
+            assertThat(shown.split("start: ", -1)).hasSize(3); // "typed" and exit 0
+            assertThat(shown.split("end: ", -1)).hasSize(2);
+        }
+    }
+
     @Test
     void theSignalHandlerThatWasThereIsPutBackWhenTheLoopEnds() throws Exception {
         try (var screen = new TestTerminal("")) {
