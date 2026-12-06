@@ -17,7 +17,10 @@ import org.junit.jupiter.api.io.TempDir;
 import io.powerj.core.command.CmdletRegistry;
 import io.powerj.fs.Host;
 
-/** {@code on-event} and the {@code exit} event (specification FR-82): declaring, listing, replacing, removing, running. */
+/**
+ * {@code on-event} and its events {@code exit} and {@code int} (specification FR-82): declaring, listing, replacing,
+ * removing, running.
+ */
 class OnEventTest {
 
     @TempDir
@@ -158,16 +161,32 @@ class OnEventTest {
         assertThat(handlers()).hasSize(1); // the same event twice is one handler
     }
 
+    /** One handler per event, sharing the name; each runs for its own event only. */
+    @Test
+    void aHandlerOfSeveralEventsIsOneHandlerPerEvent() throws Exception {
+        run("on-event --event exit,int --action { e -> e.name + \" \" + e.line } --name both");
+        run("on-event int { \"int only\" }");
+        run("$x = 1");
+        out.getBuffer().setLength(0);
+
+        interpreter.fire(InterruptEvent.of("Thread.sleep(60000)"), new Supervisor());
+
+        assertThat(handlers()).extracting(EventHandler::event).containsExactly("exit", "int", "int");
+        assertThat(handlers()).extracting(EventHandler::name).containsExactly("both", "both", null);
+        assertThat(out.toString()).isEqualTo(lines("int only", "int Thread.sleep(60000)"));
+        assertThat(exit(0)).isEqualTo(lines("exit $x = 1"));
+    }
+
     @Test
     void theRefusalsSayWhatIsExpected() throws Exception {
         run("on-event Exit { \"bye\" }");
-        assertThat(errors).containsExactly("on-event: unknown event \"Exit\" (events: exit)"); // case-sensitive, ADR 0012
+        assertThat(errors).containsExactly("on-event: unknown event \"Exit\" (events: exit, int)"); // case-sensitive, ADR 0012
         run("on-event exit \"bye\"");
         assertThat(errors).singleElement().asString().contains("must be a block", "on-event exit { \"bye\" }");
         run("on-event exit");
         assertThat(errors).singleElement().asString().contains("block to run is missing");
         run("on-event --name tmp");
-        assertThat(errors).singleElement().asString().contains("an event is expected (exit)");
+        assertThat(errors).singleElement().asString().contains("an event is expected (exit, int)");
         run("on-event exit { (a, b) -> a } ");
         assertThat(errors).singleElement().asString().contains("declares 2 parameters", "on-event exit { e -> … }");
         run("on-event exit { 1 } --name exit");

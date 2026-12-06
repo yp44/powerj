@@ -15,6 +15,7 @@ import org.jline.terminal.Terminal;
 import io.powerj.core.BuildInfo;
 import io.powerj.core.error.ErrorLocation;
 import io.powerj.core.error.PjException;
+import io.powerj.core.runtime.InterruptEvent;
 import io.powerj.core.runtime.Interpreter;
 import io.powerj.core.runtime.Outcome;
 import io.powerj.core.runtime.Session;
@@ -56,7 +57,7 @@ public final class Repl {
         this.errors = Objects.requireNonNull(errors, "errors");
         this.afterInput = Objects.requireNonNull(afterInput, "afterInput");
         this.out = terminal.writer();
-        this.profileRunner = new ProfileRunner(supervisor, session, this::execute, errors, out);
+        this.profileRunner = new ProfileRunner(supervisor, session, this::execute, errors, out, this::interrupted);
         this.exitHandlers = new ExitHandlers(interpreter, supervisor, errors::print);
     }
 
@@ -95,9 +96,9 @@ public final class Repl {
 
     /**
      * Runs the loop until {@code exit} or Ctrl+D on an empty line, then the {@code exit} handlers of {@code on-event}
-     * (FR-82). Ctrl+C during execution cancels the command without leaving the shell (FR-03), and stops the handler that
-     * runs; during input, the line editor reports it. The handler of the signal that was there is put back when the
-     * handlers have run.
+     * (FR-82). Ctrl+C during execution cancels the command without leaving the shell (FR-03), then the {@code int}
+     * handlers run; during a handler, it stops that handler; during input, the line editor reports it and the line is
+     * only cleared. The handler of the signal that was there is put back when the exit handlers have run.
      *
      * @return the shell's exit code: that of {@code exit n}, possibly called by a handler
      */
@@ -108,7 +109,7 @@ public final class Repl {
         });
         try {
             int code = loop(buildInfo);
-            return exitHandlers.run(code, null);
+            return exitHandlers.run(code, null, null);
         } finally {
             terminal.handle(Terminal.Signal.INT, previous);
         }
@@ -142,10 +143,13 @@ public final class Repl {
             } finally {
                 afterInput.run();
             }
-            switch (supervisor.run(line, () -> {
+            supervisor.interrupted(); // a Ctrl+C that came before the line, while $prompt was computed, is not the line's
+            Outcome outcome = supervisor.run(line, () -> {
                 execute(line, Interpreter.PROMPT);
                 return List.of();
-            })) {
+            });
+            boolean interrupted = supervisor.interrupted() || outcome instanceof Outcome.Cancelled;
+            switch (outcome) {
                 case Outcome.Success _ -> { }
                 case Outcome.Failure(var error) -> {
                     errors.print(error.message());
@@ -158,8 +162,20 @@ public final class Repl {
                         errors.print(Messages.get("command.abandoned", commandLine));
             }
             out.flush();
+            if (interrupted) {
+                interrupted(line);
+            }
         }
         return session.exitRequest().getAsInt();
+    }
+
+    /**
+     * Ctrl+C cancelled {@code line}, typed or of the profile: the {@code int} handlers run, once, even if a second Ctrl+C
+     * abandoned it (FR-82).
+     */
+    private void interrupted(String line) {
+        interpreter.fire(InterruptEvent.of(line), supervisor);
+        out.flush();
     }
 
     private void execute(String line, String origin) throws InterruptedException {

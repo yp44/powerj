@@ -31,7 +31,7 @@ final class ExitHandlers {
     static final int MAX_TIMEOUT_MILLIS = 30_000;
 
     /** The numbers of the signals that {@link ProcessEnd#watch} records, for the code 128 + n. */
-    private static final Map<String, Integer> SIGNALS = Map.of("HUP", 1, "INT", 2, "TERM", 15);
+    private static final Map<String, Integer> SIGNALS = Map.of("HUP", 1, "TERM", 15);
 
     private final Interpreter interpreter;
     private final Supervisor supervisor;
@@ -52,13 +52,14 @@ final class ExitHandlers {
     /**
      * The shell ends by itself with {@code code}.
      *
-     * @param error the blocking error that stopped a script, or {@code null}
+     * @param error  the blocking error that stopped a script, or {@code null}
+     * @param signal {@code INT} when Ctrl+C stopped a script that has no {@code int} handler, otherwise {@code null}
      * @return the exit code of the shell: {@code code}, unless a handler called {@code exit n}
      */
-    int run(int code, Throwable error) {
+    int run(int code, Throwable error, String signal) {
         if (started.compareAndSet(false, true)) {
             try {
-                interpreter.fire(ExitEvent.of(interpreter.lastLine(), code, error, null), supervisor);
+                interpreter.fire(ExitEvent.of(interpreter.lastLine(), code, error, signal), supervisor);
             } finally {
                 finished.countDown();
             }

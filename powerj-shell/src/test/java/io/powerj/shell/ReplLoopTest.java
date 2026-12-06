@@ -225,6 +225,119 @@ class ReplLoopTest {
         }
     }
 
+    /** A line that writes {@code started}, then sleeps a minute: Ctrl+C is raised once it runs. */
+    private String sleeper(Path started) {
+        return "Files.writeString(Path.of(\"" + started.toString().replace('\\', '/') + "\"), \"\"); Thread.sleep(60000)";
+    }
+
+    /** Raises Ctrl+C in the terminal as soon as {@code started} exists, as the line editor does when the key is typed. */
+    private static void ctrlCWhenStarted(Terminal terminal, Path started) {
+        Thread.ofVirtual().start(() -> {
+            long deadline = System.nanoTime() + 20_000_000_000L;
+            while (!java.nio.file.Files.exists(started) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            terminal.raise(Terminal.Signal.INT);
+        });
+    }
+
+    /** FR-82: Ctrl+C cancels the line, then the int handlers run, the last declared first, with the cancelled line. */
+    @Test
+    void ctrlCDuringALineRunsTheIntHandlersAfterTheCancellation() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event int { e -> \"cancelled: \" + e.line.length() }");
+        line("on-event int { \"last declared\" }");
+        line(sleeper(started));
+        line("\"next line\"");
+        line("exit 0");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            ctrlCWhenStarted(screen.terminal(), started);
+
+            assertThat(repl.run(BUILD)).isZero();
+
+            String shown = screen.screen();
+            assertThat(shown).contains("^C", "last declared", "cancelled: " + sleeper(started).length(), "next line");
+            assertThat(shown.indexOf("^C")).isLessThan(shown.indexOf("last declared"));
+            assertThat(shown.indexOf("last declared")).isLessThan(shown.indexOf("cancelled: "));
+        }
+    }
+
+    /** FR-82: Ctrl+C while a line is typed only clears it; a line that ends by itself runs no int handler. */
+    @Test
+    void ctrlCDuringInputRunsNoIntHandler() throws Exception {
+        line("on-event int { \"interrupted\" }");
+        ctrlC();
+        line("1 + 1");
+        line("exit 0");
+
+        run();
+
+        assertThat(lastScreen).doesNotContain("interrupted");
+    }
+
+    /** FR-82: a Ctrl+C that came while nothing ran (while $prompt was computed) is not the next line's. */
+    @Test
+    void aCtrlCBeforeTheLineIsNotTheLines() throws Exception {
+        try (var screen = new TestTerminal("")) {
+            line("on-event int { \"interrupted\" }");
+            events.add(_ -> {
+                screen.terminal().raise(Terminal.Signal.INT); // the handler of the shell, while no line runs
+                return "1 + 1";
+            });
+            line("exit 0");
+            var repl = repl(screen);
+
+            repl.run(BUILD);
+
+            assertThat(screen.screen()).contains("2").doesNotContain("interrupted");
+        }
+    }
+
+    /** FR-82: Ctrl+C stops the profile, then the int handlers that it declared before run, without its prefix. */
+    @Test
+    void ctrlCInTheProfileStopsItThenRunsTheIntHandlers() throws Exception {
+        Path started = tmp.resolve("started");
+        Path profile = tmp.resolve("profile.pj");
+        java.nio.file.Files.writeString(profile, "$x = \"before\"\non-event int { \"cleaned \" + $x }\n" + sleeper(started)
+                + "\n$x = \"after\"\n");
+        line("\"x: \" + $x");
+        line("exit 0");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            repl.useProfile(profile, true);
+            ctrlCWhenStarted(screen.terminal(), started);
+
+            repl.run(BUILD);
+
+            String shown = screen.screen();
+            assertThat(shown).contains("profile.pj:3: profile interrupted", "cleaned before", "x: before");
+            assertThat(shown).doesNotContain("profile.pj:3: cleaned");
+            assertThat(shown.indexOf("profile.pj:3: ")).isLessThan(shown.indexOf("cleaned before"));
+        }
+    }
+
+    /** FR-82: an int handler that calls exit ends the shell, and its exit handlers run. */
+    @Test
+    void anIntHandlerThatCallsExitEndsTheShell() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event int { (exit 7) }");
+        line("on-event exit { e -> \"bye \" + e.exitCode }");
+        line(sleeper(started));
+        line("\"never\"");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            ctrlCWhenStarted(screen.terminal(), started);
+
+            assertThat(repl.run(BUILD)).isEqualTo(7);
+
+            assertThat(screen.screen()).contains("bye 7").doesNotContain("never");
+        }
+    }
+
     @Test
     void theSignalHandlerThatWasThereIsPutBackWhenTheLoopEnds() throws Exception {
         try (var screen = new TestTerminal("")) {

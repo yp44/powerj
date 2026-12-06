@@ -1775,6 +1775,27 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   error), `ReplLoopTest` (3), `ReplTest.aHandlerOfTheProfileKnowsWhereItWasDeclared`, `ScriptModeTest` (6),
   `ExitSignalTest` (a real `SIGTERM` to a child JVM, Linux and macOS); smoke test `ci/smoke/on-event.sh`.
 
+### Added (`on-event int { … }`: Ctrl+C cancels a line, second step of [#265](https://github.com/yp44/powerj/issues/265))
+- **`on-event int` runs a block after Ctrl+C cancels a line** (FR-82), typed at the prompt, of `profile.pj` or of a
+  script: once per line, not again on the second Ctrl+C that abandons it, after `^C`. The cancellation itself does not
+  change (FR-03). The block receives `InterruptEvent(name, line)`, `line` being the cancelled line; completion offers its
+  fields. Ctrl+C while a line is typed only clears it and runs nothing; Ctrl+C during a handler stops that handler only.
+- **Changed: Ctrl+C in a script cancels its line** instead of ending the JVM at once, as in the interactive shell; a second
+  one abandons it. Without an `int` handler the script then stops with 130, after its `exit` handlers, which now run
+  without a time limit and after the line has stopped (`e.signal` is `INT`). With one, as bash after `trap … INT` (open
+  question 1 of #265), the handlers run and the script goes on with the next line, unless one calls `exit n`. A script
+  whose last line was cancelled ends with 130. A script started with `SIGINT` ignored keeps ignoring it.
+- A line counts as cancelled when Ctrl+C came while it ran, even if it ended by itself: the `SIGINT` of the terminal
+  reaches its native command too, which can end before the line sees the cancellation. `Supervisor.interrupted()` tells
+  it; `ProcessSignals.handle` takes a signal instead of letting it end the process (`ProcessEnd.handle`).
+- `InterruptEvent` (`powerj-core`); the specification updates FR-03, FR-04d and FR-82; the plan, the acceptance sheet,
+  the README and the smoke test have the event.
+- Tests: `SupervisorTest.interruptedTellsOnceThatACtrlCCame`, `OnEventTest.aHandlerOfSeveralEventsIsOneHandlerPerEvent`,
+  `OnEventCompletionTest`, `ReplLoopTest` (5: after the cancellation, not while typing, not before the line, in the profile,
+  `exit` in a handler), `ScriptModeTest` (5: with and without a handler, the last line, `exit`, Ctrl+C during a handler),
+  `ExitHandlersTest`, `ExitSignalTest` (a real `SIGINT` to a child JVM, with and without a handler); `ci/smoke/on-event.sh`
+  sends `SIGINT` to the packaged launcher.
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

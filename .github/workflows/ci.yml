@@ -92,7 +92,7 @@ jobs:
       - name: Smoke test of the wildcards of native commands
         run: ci/smoke/wildcards.sh
 
-      - name: Smoke test of the handlers of on-event (exit, SIGTERM)
+      - name: Smoke test of the handlers of on-event (exit, SIGTERM, SIGINT)
         run: ci/smoke/on-event.sh
 
       - name: Graphical module powerj-fx

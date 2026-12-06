@@ -5,6 +5,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -41,6 +42,8 @@ public final class Supervisor {
     private final Set<Thread> abandoned = ConcurrentHashMap.newKeySet();
     private byte[] memoryReserve = new byte[MEMORY_RESERVE_BYTES];
     private volatile Running running;
+    /** A Ctrl+C came since {@link #interrupted()} last told it, whether or not a command was running. */
+    private final AtomicBoolean interrupt = new AtomicBoolean();
 
     /**
      * Runs the task in a dedicated thread and returns its result; never throws an exception. If the task
@@ -73,9 +76,11 @@ public final class Supervisor {
 
     /**
      * Ctrl+C: the first one requests cancellation of the running command (interruption); the next one
-     * abandons it if it has not stopped. No effect if no command is running.
+     * abandons it if it has not stopped. No effect on the commands if none is running; {@link #interrupted()} still
+     * tells that it came.
      */
     public void cancel() {
+        interrupt.set(true);
         var current = running;
         if (current == null) {
             return;
@@ -87,6 +92,16 @@ public final class Supervisor {
             abandoned.add(current.worker());
             current.outcome().complete(new Outcome.Abandoned(current.commandLine()));
         }
+    }
+
+    /**
+     * Whether a Ctrl+C came since the last call, and forgets it (FR-82: the {@code int} event). It tells that a line was
+     * cancelled better than its {@link Outcome}: the {@code SIGINT} of the terminal reaches a native command too, which can
+     * end before the thread of the line is interrupted, and the line then ends as if nothing had happened. Called before
+     * a line, it forgets a Ctrl+C that came while nothing ran, or while {@code $prompt} was computed.
+     */
+    public boolean interrupted() {
+        return interrupt.getAndSet(false);
     }
 
     /**

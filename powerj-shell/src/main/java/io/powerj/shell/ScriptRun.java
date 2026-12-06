@@ -70,14 +70,15 @@ final class ScriptRun {
         var script = new ScriptMode(session, CmdletRegistry.discover(), out, err::println, width, input);
         script.nativeAccess(home.configFile());
         script.loadModules(home.modulesDir());
-        // A signal that ends the process runs the exit handlers of the script (FR-82); Ctrl+C is one, as the script has no
-        // line editor to take it.
+        // A signal that ends the process runs the exit handlers of the script (FR-82). Ctrl+C does not end it: it cancels
+        // the line, as in the interactive shell, then the script stops or its int handlers run.
         process.atShutdown(() -> {
             script.exitHandlers().atShutdown(process.signal().orElse(null));
             out.flush();
             err.flush();
         });
-        process.watch("TERM", "HUP", "INT");
+        process.watch("TERM", "HUP");
+        process.handle("INT", script::interrupt);
         int code = script.run(lines, source);
         out.flush();
         err.flush();

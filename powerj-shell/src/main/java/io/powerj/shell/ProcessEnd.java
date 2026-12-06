@@ -20,6 +20,11 @@ interface ProcessEnd {
         }
 
         @Override
+        public boolean handle(String signal, Runnable handler) {
+            return false;
+        }
+
+        @Override
         public Optional<String> signal() {
             return Optional.empty();
         }
@@ -34,11 +39,19 @@ interface ProcessEnd {
     void atShutdown(Runnable task);
 
     /**
-     * Records which of these signals ends the process ({@code TERM}, {@code HUP}, {@code INT}), then lets the JVM end it as
-     * it would have: with the code 128 + the number of the signal, after the shutdown hooks. A signal that the platform
-     * does not have, or that the process ignores ({@code nohup}), is left alone.
+     * Records which of these signals ends the process ({@code TERM}, {@code HUP}), then lets the JVM end it as it would
+     * have: with the code 128 + the number of the signal, after the shutdown hooks. A signal that the platform does not
+     * have, or that the process ignores ({@code nohup}), is left alone.
      */
     void watch(String... signals);
+
+    /**
+     * Runs {@code handler} when the signal comes, instead of ending the process: a script takes Ctrl+C ({@code INT}) this
+     * way, to cancel its line. A signal that the process ignores stays ignored.
+     *
+     * @return {@code false} if the signal keeps its effect
+     */
+    boolean handle(String signal, Runnable handler);
 
     /** The signal that ends the process, once it came. */
     Optional<String> signal();

@@ -53,6 +53,11 @@ final class SystemProcessEnd implements ProcessEnd {
     }
 
     @Override
+    public boolean handle(String name, Runnable handler) {
+        return ProcessSignals.handle(name, handler);
+    }
+
+    @Override
     public Optional<String> signal() {
         return Optional.ofNullable(signal);
     }
