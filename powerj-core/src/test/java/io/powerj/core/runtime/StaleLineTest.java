@@ -185,6 +185,29 @@ class StaleLineTest {
         assertThat(measuring.pipelinesByLine.get(1)).as("the new line stayed measured to its end").hasValue(2);
     }
 
+    /** FR-82: the {@code err} event of a line is that line's, even if an abandoned line fails after it. */
+    @Test
+    void anAbandonedLineThatFailsLaterDoesNotReplaceTheFailureOfTheLineThatFollows() throws Exception {
+        interpreter.execute("on-event err --name seen { e -> null }");
+        var first = new AtomicReference<Outcome>();
+        Thread abandoned = start("spin", first);
+        assertThat(spin.started.await(10, TimeUnit.SECONDS)).isTrue();
+        supervisor.cancel();
+        supervisor.cancel();
+        abandoned.join(TimeUnit.SECONDS.toMillis(10));
+
+        var second = new AtomicReference<Outcome>();
+        park.release.set(true);
+        start("park; 1 / 0", second).join(TimeUnit.SECONDS.toMillis(10)); // fails: its err event is waiting
+        spin.release.set(true); // the old line fails now, after it
+        Waits.until("the abandoned line has ended", () -> commandThreads() == 0);
+
+        assertThat(interpreter.failure("park; 1 / 0", second.get())).hasValueSatisfying(event -> {
+            assertThat(event.line()).isEqualTo("park; 1 / 0");
+            assertThat(event.error()).isInstanceOf(ArithmeticException.class);
+        });
+    }
+
     @Test
     void theDisplayOfAValueThatNeverEndsStopsAtCtrlC() throws Exception {
         var outcome = new AtomicReference<Outcome>();

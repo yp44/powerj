@@ -43,9 +43,14 @@ final class ErrorReporter {
         statementError = null;
     }
 
-    /** A statement of the line begins: the error that makes it fail is counted from zero. */
+    /**
+     * A statement of the line begins: the error that makes it fail is counted from zero. Not for a line that Ctrl+C
+     * abandoned: its next statement would clear the error of the statement that runs now.
+     */
     void statementStarts() {
-        statementError = null;
+        if (!session.lines().stale()) {
+            statementError = null;
+        }
     }
 
     /** The line hit a blocking error (an error, not just a failed command): {@code error}, or a {@link PjException}. */
