@@ -7,7 +7,10 @@ import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.powerj.core.command.CmdletRegistry;
 import io.powerj.core.runtime.Interpreter;
+import io.powerj.core.runtime.Outcome;
 import io.powerj.core.runtime.Session;
 import io.powerj.core.runtime.ShellIo;
 import io.powerj.core.runtime.Supervisor;
@@ -32,6 +36,7 @@ class ExitHandlersTest {
 
     private final StringWriter out = new StringWriter();
     private final List<String> errors = new CopyOnWriteArrayList<>();
+    private final Supervisor supervisor = new Supervisor();
     private Interpreter interpreter;
     private ExitHandlers handlers;
 
@@ -40,7 +45,7 @@ class ExitHandlersTest {
         var session = new Session(tmp, tmp, Map.of());
         interpreter = new Interpreter(session, new ShellIo(new PrintWriter(out, true), errors::add, false), Map.of(),
                 CmdletRegistry.discover());
-        handlers = new ExitHandlers(interpreter, new Supervisor(), errors::add);
+        handlers = new ExitHandlers(interpreter, supervisor, errors::add);
     }
 
     private void declare(String line) throws Exception {
@@ -127,5 +132,146 @@ class ExitHandlersTest {
         handlers.atShutdown("TERM");
 
         assertThat(errors).singleElement().asString().contains(ExitHandlers.DEFAULT_TIMEOUT_MILLIS + " ms");
+    }
+
+    /** A process whose signal is known, whose hook the test runs: {@link #hook()}. */
+    private static final class Signalled implements ProcessEnd {
+
+        private final String signal;
+        private Runnable task;
+
+        Signalled(String signal) {
+            this.signal = signal;
+        }
+
+        @Override
+        public void atShutdown(Runnable added) {
+            task = added;
+        }
+
+        @Override
+        public void watch(String... signals) {
+        }
+
+        @Override
+        public boolean handle(String name, Runnable handler) {
+            return false;
+        }
+
+        @Override
+        public Optional<String> signal() {
+            return Optional.ofNullable(signal);
+        }
+
+        void hook() {
+            task.run();
+        }
+    }
+
+    /** Review of #268: the hook that endWith adds runs the handlers with the signal of the process. */
+    @Test
+    void theHookAddedByEndWithRunsTheHandlersWithTheSignal() throws Exception {
+        declare("on-event exit { e -> e.signal + \" \" + e.exitCode } --name h8");
+        var process = new Signalled("HUP");
+        handlers.endWith(process);
+
+        process.hook();
+
+        assertThat(output()).isEqualTo("HUP 129\n");
+    }
+
+    /**
+     * Review of #268: SIGHUP closes the terminal, so the shell may end by itself while the hook starts. Once the signal is
+     * recorded, the shell waits for the hook, which runs the handlers with the code of the signal, once.
+     */
+    @Test
+    void aShellThatEndsAfterASignalWaitsForTheHook() throws Exception {
+        declare("on-event exit { e -> e.signal + \" \" + e.exitCode } --name h9");
+        var process = new Signalled("HUP");
+        handlers.endWith(process);
+        var returned = new CountDownLatch(1);
+        Thread.ofVirtual().start(() -> {
+            handlers.run(0, null, null); // the end of input read: Ctrl+D, or the terminal closed
+            returned.countDown();
+        });
+
+        assertThat(returned.await(300, TimeUnit.MILLISECONDS)).as("it waits for the hook").isFalse();
+        process.hook();
+
+        assertThat(returned.await(20, TimeUnit.SECONDS)).isTrue();
+        assertThat(output()).isEqualTo("HUP 129\n");
+    }
+
+    /**
+     * Review of #268: a signal stops the line that runs, its native command killed (FR-57), before the handlers run: they
+     * never run beside it. The line sees that the shell ends, and runs no handler of its own.
+     */
+    @Test
+    void aSignalStopsTheLineThatRunsBeforeTheHandlers() throws Exception {
+        var order = new CopyOnWriteArrayList<String>();
+        interpreter.session().setVariable("order", order);
+        declare("on-event exit { $order.add(\"exit handlers\") } --name h10");
+        var started = new CountDownLatch(1);
+        var line = Thread.ofVirtual().start(() -> { // the loop of the shell, as Repl and ScriptMode run a line
+            try (var _ = interpreter.turn()) {
+                Outcome outcome = supervisor.run("Thread.sleep(60000)", () -> {
+                    started.countDown();
+                    Thread.sleep(60_000);
+                    return List.of();
+                });
+                order.add((outcome instanceof Outcome.Cancelled ? "line cancelled" : "line " + outcome)
+                        + (interpreter.ending() ? ", the shell ends" : ""));
+            }
+        });
+        started.await();
+
+        handlers.atShutdown("TERM");
+
+        line.join();
+        assertThat(order).containsExactly("line cancelled, the shell ends", "exit handlers");
+        assertThat(errors).isEmpty();
+    }
+
+    /**
+     * Review of #268: a line that holds the turn whatever comes (a job-end handler that ignores the interruption) leaves
+     * the handlers the last third of the time limit, beside it: they still run.
+     */
+    @Test
+    void aLineThatKeepsTheTurnLeavesTheHandlersTheLastThird() throws Exception {
+        interpreter.session().environment().put(ExitHandlers.TIMEOUT_VARIABLE, "900");
+        declare("on-event exit { \"bye\" } --name h11");
+        var held = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        Thread.ofVirtual().start(() -> {
+            try (var _ = interpreter.turn()) {
+                held.countDown();
+                release.await();
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        held.await();
+        long start = System.nanoTime();
+
+        handlers.atShutdown("TERM");
+
+        long took = (System.nanoTime() - start) / 1_000_000;
+        release.countDown();
+        assertThat(output()).isEqualTo("bye\n");
+        assertThat(took).as("two thirds waited for the turn").isBetween(550L, 5_000L);
+        assertThat(errors).isEmpty();
+    }
+
+    /** Once the handlers start, the shell ends: the handlers of other events no longer run (review of #268). */
+    @Test
+    void onceTheHandlersStartNoOtherHandlerRuns() throws Exception {
+        declare("on-event int { \"int\" } --name h12");
+        declare("on-event exit { \"exit\" } --name h13");
+
+        handlers.run(0, null, null);
+        interpreter.fire(io.powerj.core.runtime.InterruptEvent.of("1"), supervisor);
+
+        assertThat(interpreter.ending()).isTrue();
+        assertThat(output()).isEqualTo("exit\n");
     }
 }

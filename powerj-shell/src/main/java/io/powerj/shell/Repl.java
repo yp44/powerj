@@ -62,7 +62,7 @@ public final class Repl {
         this.afterInput = Objects.requireNonNull(afterInput, "afterInput");
         this.out = terminal.writer();
         this.profileRunner = new ProfileRunner(supervisor, session, this::execute, errors, out, this::interrupted,
-                this::ended, interpreter::turn);
+                this::ended, interpreter::turn, interpreter::ending);
         this.exitHandlers = new ExitHandlers(interpreter, supervisor, errors::print);
     }
 
@@ -112,6 +112,9 @@ public final class Repl {
      * The shell holds the {@linkplain Interpreter#turn() turn} from the end of the input of a line to its last handler:
      * the {@code job-end} handlers run only while it waits for a line (FR-82), and a line typed meanwhile waits for them.
      * Ctrl+C, at the prompt or while the line waits, stops the one that runs.
+     * <p>
+     * A signal that ends the process stops the line that runs ({@link ExitHandlers#atShutdown}): the loop then ends, without
+     * the handlers of the line, and the {@code exit} handlers run from the shutdown hook.
      *
      * @return the shell's exit code: that of {@code exit n}, possibly called by a handler
      */
@@ -133,7 +136,7 @@ public final class Repl {
         moduleWarnings.forEach(errors::print);
         out.flush();
         profileRunner.run(profile, runProfile);
-        while (session.exitRequest().isEmpty()) {
+        while (session.exitRequest().isEmpty() && !interpreter.ending()) {
             String line;
             if (terminal.paused()) {
                 terminal.resume(); // a command abandoned with a second Ctrl+C may still hold the console
@@ -157,11 +160,15 @@ public final class Repl {
             } finally {
                 afterInput.run();
             }
+            if (interpreter.ending()) {
+                break; // a signal came while the line was typed: the shell ends (FR-82)
+            }
             try (var _ = turn()) {
                 runTyped(line);
             }
         }
-        return session.exitRequest().getAsInt();
+        // after a signal, the code of the process is that of the signal, whatever this says (FR-82)
+        return session.exitRequest().orElse(1);
     }
 
     /** The turn of the session, for a line typed: if {@code job-end} handlers run, the line waits for them, and says so. */
@@ -174,6 +181,9 @@ public final class Repl {
 
     /** Runs a line read at the prompt, with its handlers (FR-82), holding the turn. */
     private void runTyped(String line) {
+        if (interpreter.ending()) {
+            return; // a signal came while the line waited for the turn: it does not run (FR-82)
+        }
         boolean typed = !line.isBlank();
         if (typed && session.eventHandlers().has(ShellEvent.LINE_START)) {
             interpreter.fire(LineStartEvent.of(line), supervisor); // a handler that fails does not prevent the line
@@ -189,6 +199,9 @@ public final class Repl {
             return List.of();
         });
         Duration duration = Duration.ofNanos(System.nanoTime() - start);
+        if (interpreter.ending()) {
+            return; // a signal stopped the line: the shell ends, without its handlers (FR-82)
+        }
         boolean interrupted = supervisor.interrupted() || outcome instanceof Outcome.Cancelled;
         switch (outcome) {
             case Outcome.Success _ -> { }

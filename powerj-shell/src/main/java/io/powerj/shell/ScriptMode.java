@@ -116,6 +116,11 @@ final class ScriptMode {
             String origin = file == null ? "-c" : file + ":" + command.line();
             // each line holds the turn with its handlers: the job-end handlers run between two lines (FR-82)
             try (var _ = interpreter.turn()) {
+                if (interpreter.ending()) {
+                    // a signal ends the script: no other line, and the handlers of the line before did not run, since
+                    // the interpreter runs only the exit handlers now; those run from the hook (FR-82)
+                    return new End(code);
+                }
                 NativeRun nativeBefore = session.lastNative().orElse(null);
                 Outcome outcome = supervisor.run(line, () -> {
                     interpreter.execute(line, origin);

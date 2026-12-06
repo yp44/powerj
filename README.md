@@ -324,7 +324,7 @@ on-event --remove tmp,skip
 
 - A handler that fails is reported with its event, name and origin (`on-event exit tmp (prompt): …`), and the others still run; `exit n` in a handler sets the exit code, as in bash.
 - Ctrl+C in a script cancels its line: without an `int` handler the script stops with 130; with one, it goes on with the next line, as bash after `trap … INT`, unless the handler calls `exit` (`on-event int { (exit 130) } --name stop`).
-- After a signal they have `POWERJ_EXIT_TIMEOUT_MS` to finish, and the shell ends with the code of the signal (143 for `SIGTERM`). Nothing runs after `kill -9`.
+- After a signal (`SIGTERM`, `SIGHUP`, the window closed), the line that runs stops first, as Ctrl+C would stop it, its native command killed; no other handler runs then, nor another line. The `exit` handlers then have `POWERJ_EXIT_TIMEOUT_MS` to finish (3000 ms by default, at most 30000; `help on-event` says so too), and the shell ends with the code of the signal (143 for `SIGTERM`). Nothing runs after `kill -9`.
 - An `err` handler runs after the error message of the line, with `$?`, `$exit` and `$errors` still those of the line; in a script, the error that stops it runs the `err` handlers, then the `exit` handlers. An object that a stage skips is not a failure of the line.
 - A `cd` handler runs right after the `cd`, before the rest of the line: `cd proj && mvn package` already sees what it set. A `cd` to the current directory, or made by `$prompt` or a handler, runs none.
 - A `line-end` handler runs after the `err` or `int` handlers of the line, and before the prompt: a slow one delays the prompt until it ends or Ctrl+C stops it.

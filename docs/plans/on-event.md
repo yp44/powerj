@@ -77,12 +77,24 @@ FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
   - the shell ends by itself: at the end of `Repl.run` (`exit`, Ctrl+D, the terminal gone) while the handler of Ctrl+C is
     still there, and at the end of `ScriptMode.run` (the last line, `exit`, the blocking error that stopped it, given as
     `e.error`). The code of the shell is then `exit n` if a handler called it;
-  - a signal ends the process: the shutdown hook runs them on a thread of its own and waits at most
-    `POWERJ_EXIT_TIMEOUT_MS`. The process ends with 128 + the number of the signal, whatever they do.
+  - a signal ends the process: the shutdown hook (added by `ExitHandlers.endWith(process)`) first stops the line that
+    runs. It marks the end (`Interpreter.end()`: from then on, `fire` runs only the `exit` handlers, and `Repl`,
+    `ProfileRunner` and `ScriptMode` run no other line), cancels the shell's supervisor (FR-57 kills the native command),
+    and waits for the turn a third of the time limit; then cancels again, which abandons the line, and waits another
+    third. The handlers then run on a thread of their own, with a supervisor of their own, while the hook holds the turn,
+    and it waits for them until `POWERJ_EXIT_TIMEOUT_MS` from the signal. The process ends with 128 + the number of the
+    signal, whatever they do. The review of #268 found that they used to run beside the line, and its native command
+    outlived the shell;
+  - both at once: `ExitHandlers.run` looks at `ProcessEnd.signal()` before it takes the turn. Once a signal is recorded,
+    it waits for the hook, so `SIGHUP`, which also ends the input of the shell, runs them once with its code; only an end
+    of input read before the signal came still runs them as an end by itself.
 - **One shutdown hook** (`ProcessEnd`, `SystemProcessEnd`): the JVM starts its hooks together and in no order, so the
   exit handlers and the restoration of the terminal (FR-59) are tasks of one hook, the last added first: the terminal,
   opened before the shell, is restored after the handlers have written to it. JLine's own hook, which closed the terminal
-  at the same time, is turned off (`org.jline.shutdownhook.disable`): ours closes it. The tests use `ProcessEnd.NONE`.
+  at the same time, is turned off (`org.jline.shutdownhook.disable`): ours closes it, then runs JLine's tasks
+  (`ShutdownHooks.runTasks()`, `SystemTerminals.restore`). JLine reads the property each time it is given a task, until
+  its hook is added, so it stays set for the life of the process: a terminal that a module builds later adds no hook that
+  would close ours beside the handlers, and is still restored. The tests use `ProcessEnd.NONE`.
 - **Which signal**: `ProcessSignals` (core) records `TERM` and `HUP` (`INT` in a script until step 2, which handles it),
   then calls the JVM's own handler, which ends the process with 143 or 129 and runs the hooks.
   Through `sun.misc.Signal` by reflection, as JLine does: compiling against it is a warning that `-Werror` refuses, and

@@ -1,6 +1,8 @@
 package io.powerj.shell;
 
+import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -18,9 +20,10 @@ import io.powerj.core.runtime.Supervisor;
  *       the thread that ends it, under the supervisor, without a time limit; Ctrl+C stops the one that runs. A handler that
  *       calls {@code exit n} sets the exit code, as in bash.</li>
  *   <li>A signal ends the process ({@code SIGTERM}, {@code SIGHUP}, the console window closed): they run from the shutdown
- *       hook, within {@code POWERJ_EXIT_TIMEOUT_MS}. The code of the process is already decided (128 + the number of the
- *       signal): {@code exit n} cannot change it.</li>
+ *       hook, within {@code POWERJ_EXIT_TIMEOUT_MS}, once the line that runs has stopped. The code of the process is
+ *       already decided (128 + the number of the signal): {@code exit n} cannot change it.</li>
  * </ul>
+ * Once they start, the shell ends ({@link Interpreter#end()}): no other handler runs, and the loops run no other line.
  */
 final class ExitHandlers {
 
@@ -38,6 +41,7 @@ final class ExitHandlers {
     private final Consumer<String> errors;
     private final AtomicBoolean started = new AtomicBoolean();
     private final CountDownLatch finished = new CountDownLatch(1);
+    private volatile ProcessEnd process = ProcessEnd.NONE;
 
     /**
      * @param supervisor the shell's, which Ctrl+C reaches
@@ -50,14 +54,31 @@ final class ExitHandlers {
     }
 
     /**
+     * A signal that ends {@code process} runs the handlers from its shutdown hook ({@link #atShutdown}). The tasks of the
+     * hook run the last added first: a task added before this one (the terminal restored, the outputs flushed) runs after
+     * the handlers.
+     */
+    void endWith(ProcessEnd process) {
+        this.process = process;
+        process.atShutdown(() -> atShutdown(process.signal().orElse(null)));
+    }
+
+    /**
      * The shell ends by itself with {@code code}.
+     * <p>
+     * If a signal came first, the hook runs the handlers, with its code, and this waits for them: the process ends with the
+     * hook. One case remains, as with any shell: a signal that comes after the end of the input was read (Ctrl+D, the
+     * terminal closed), but before this looks at it. Then the handlers run here, with {@code code}, and the hook waits for
+     * them within its time limit.
      *
      * @param error  the blocking error that stopped a script, or {@code null}
      * @param signal {@code INT} when Ctrl+C stopped a script that has no {@code int} handler, otherwise {@code null}
      * @return the exit code of the shell: {@code code}, unless a handler called {@code exit n}
      */
     int run(int code, Throwable error, String signal) {
-        if (started.compareAndSet(false, true)) {
+        // before the turn: the hook holds it while the handlers run, so waiting for it would wait for them
+        if (process.signal().isEmpty() && started.compareAndSet(false, true)) {
+            interpreter.end();
             try (var _ = interpreter.turn()) { // a job-end handler that runs ends first, under Ctrl+C (FR-82)
                 interpreter.fire(ExitEvent.of(interpreter.lastLine(), code, error, signal), supervisor);
             } finally {
@@ -72,25 +93,64 @@ final class ExitHandlers {
     /**
      * The JVM ends: runs the handlers if nobody did, otherwise waits for those that run, within the time limit. After a
      * normal end they have already run, and this returns at once.
+     * <p>
+     * The line that runs stops first, as Ctrl+C would stop it, its native command killed (FR-57): the handlers never run
+     * beside it. It has a third of the time limit; then it is abandoned, as with a second Ctrl+C, and the line gives the
+     * turn back within another third. A line that holds it still (a {@code job-end} handler that ignores the interruption)
+     * leaves the handlers the time that remains, beside it.
      *
      * @param signal the signal that ends the process, or {@code null} if it is not known (exit code 1)
      */
     void atShutdown(String signal) {
         int limit = timeoutMillis();
-        if (started.compareAndSet(false, true)) {
-            int code = signal == null ? 1 : 128 + SIGNALS.getOrDefault(signal, 0);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(limit);
+        if (!started.compareAndSet(false, true)) {
+            await(deadline, limit);
+            return;
+        }
+        interpreter.end(); // no other handler, no other line
+        int code = signal == null ? 1 : 128 + SIGNALS.getOrDefault(signal, 0);
+        Optional<Interpreter.Turn> turn = stopTheLine(Duration.ofMillis(limit / 3));
+        try {
             // A thread of its own, which the JVM does not wait for: past the time limit, the process ends without it.
             Thread.ofPlatform().name("powerj-exit-handlers").daemon().start(() -> {
                 try {
-                    // a supervisor of its own: the shell's may still run the line that the signal interrupted
+                    // a supervisor of its own: the shell's may still hold the line abandoned
                     interpreter.fire(ExitEvent.of(interpreter.lastLine(), code, null, signal), new Supervisor());
                 } finally {
                     finished.countDown();
                 }
             });
+            await(deadline, limit);
+        } finally {
+            turn.ifPresent(Interpreter.Turn::close); // held for the handlers, which run on the thread above
         }
+    }
+
+    /**
+     * Stops the line that runs, with {@code third} to give the turn back after each {@code cancel()}.
+     *
+     * @return the turn, empty if the line still holds it
+     */
+    private Optional<Interpreter.Turn> stopTheLine(Duration third) {
         try {
-            if (!finished.await(limit, TimeUnit.MILLISECONDS)) {
+            supervisor.cancel(); // as Ctrl+C: the line is interrupted, its native command killed (FR-57)
+            Optional<Interpreter.Turn> turn = interpreter.turn(third);
+            if (turn.isEmpty()) {
+                supervisor.cancel(); // as a second Ctrl+C: the line is abandoned, and the loop gives the turn back
+                turn = interpreter.turn(third);
+            }
+            return turn;
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        }
+    }
+
+    /** Waits for the handlers until {@code deadline}; past it, says that the process ends without them. */
+    private void await(long deadline, int limit) {
+        try {
+            if (!finished.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
                 errors.accept(Messages.get("exit.handlers.timeout", limit, TIMEOUT_VARIABLE));
             }
         } catch (InterruptedException _) {

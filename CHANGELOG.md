@@ -1877,6 +1877,18 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `Jobs.onEnd` documents that the last interpreter built on a session runs them, once. Tests: `OnJobEndEventTest` (the
   turn, Ctrl+C, the message, the last interpreter), `ReplLoopTest` and `ScriptModeTest` (the order around a line, Ctrl+C
   at the prompt).
+- **A signal stops the line that runs before the `exit` handlers** (FR-82, FR-57): after `SIGTERM` or `SIGHUP`, they ran
+  from the shutdown hook beside the line, and its native command outlived the shell. `ExitHandlers.atShutdown` now marks
+  the end (`Interpreter.end()`: only the `exit` handlers run from then on, and the loops run no other line), cancels the
+  line, waits for the turn a third of `POWERJ_EXIT_TIMEOUT_MS`, abandons it, waits another third, then runs the
+  handlers. `ExitHandlers.endWith(process)` adds the hook. Tests: `ExitHandlersTest`, `ReplLoopTest`, `ScriptModeTest`,
+  `OnJobEndEventTest`, and `ExitSignalTest` (`SIGTERM` during `sh -c "sleep 60"` leaves no process behind).
+- **`SIGHUP` runs the `exit` handlers once, with its code**: it also ends the input of the shell, whose end by itself
+  could run them first with the code 0. `ExitHandlers.run` waits for the hook once the signal is recorded.
+- **`POWERJ_EXIT_TIMEOUT_MS` is told where the cleanup is**: in the README next to the examples, and in `help on-event`,
+  which shows the new optional notes of a built-in command (`help.builtin.<name>.notes`).
+- **The terminals that a module builds are restored again**: JLine's hook, turned off for the whole process, ran their
+  tasks; ours now runs them (`ShutdownHooks.runTasks()`) after it has closed the terminal of the shell.
 - The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
   later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
   as the other writes of an abandoned line are.

@@ -32,7 +32,8 @@ class ExitSignalTest {
     @TempDir
     Path tmp;
 
-    private record Ended(int exitCode, String output) { }
+    /** @param children the processes that the shell had started when the signal came */
+    private record Ended(int exitCode, String output, List<ProcessHandle> children) { }
 
     /** Starts the script, waits until it says it is ready, sends it {@code SIGTERM} and waits for its end. */
     private Ended terminate(String script) throws IOException, InterruptedException {
@@ -63,6 +64,7 @@ class ExitSignalTest {
             Thread.sleep(50);
         }
         assertThat(process.isAlive()).as("the shell ended before the signal: %s", output()).isTrue();
+        List<ProcessHandle> children = process.descendants().toList();
         if (signal.equals("TERM")) {
             process.destroy();
         } else {
@@ -72,7 +74,7 @@ class ExitSignalTest {
             process.destroyForcibly();
             throw new AssertionError("the shell did not end: " + output());
         }
-        return new Ended(process.exitValue(), output());
+        return new Ended(process.exitValue(), output(), children);
     }
 
     private String output() throws IOException {
@@ -94,6 +96,25 @@ class ExitSignalTest {
         Ended ended = terminate("$x = 1");
 
         assertThat(ended.exitCode()).as(ended.output()).isEqualTo(143);
+    }
+
+    /**
+     * Review of #268: SIGTERM stops the line that runs before the exit handlers, as Ctrl+C would: its native command is
+     * killed (FR-57), not left behind when the JVM ends, and the next line does not run.
+     */
+    @Test
+    void sigTermKillsTheNativeCommandOfTheLineBeforeTheHandlers() throws Exception {
+        Ended ended = signalFile("TERM", "on-event exit { e -> \"cleanup \" + e.exitCode } --name h4",
+                "sh -c \"touch ready; exec sleep 60\"", "\"never\"");
+
+        assertThat(ended.output()).contains("cleanup 143").doesNotContain("never");
+        assertThat(ended.exitCode()).as(ended.output()).isEqualTo(143);
+        assertThat(ended.children()).as("the sleep that the line started").isNotEmpty();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (ended.children().stream().anyMatch(ProcessHandle::isAlive) && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertThat(ended.children()).as("no command of the line is left behind").noneMatch(ProcessHandle::isAlive);
     }
 
     private static final String SLEEPER = "Files.writeString(Path.of(\"ready\"), \"\"); Thread.sleep(60000)";

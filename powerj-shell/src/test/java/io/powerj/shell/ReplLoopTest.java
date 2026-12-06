@@ -320,6 +320,126 @@ class ReplLoopTest {
         }
     }
 
+    /**
+     * Review of #268: a signal stops the line that runs; the loop ends without the handlers of the line, and the exit
+     * handlers run once, from the hook.
+     */
+    @Test
+    void aSignalStopsTheLineAndEndsTheLoopWithoutItsHandlers() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event int { \"int handler\" } --name h20");
+        line("on-event line-end { e -> e.line.startsWith(\"Files.\") ? \"line-end of the sleeper\" : null } --name h21");
+        line("on-event exit { e -> \"exit \" + e.signal } --name h22");
+        line(sleeper(started));
+        line("\"never\"");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            Thread.ofVirtual().start(() -> {
+                long deadline = System.nanoTime() + 20_000_000_000L;
+                while (!java.nio.file.Files.exists(started) && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                repl.exitHandlers().atShutdown("TERM"); // as the shutdown hook does after SIGTERM
+            });
+
+            repl.run(BUILD);
+
+            String shown = screen.screen();
+            assertThat(shown).contains("exit TERM")
+                    .doesNotContain("^C", "int handler", "line-end of the sleeper", "interrupted", "never");
+            assertThat(shown.split("exit TERM", -1)).hasSize(2);
+            assertThat(events).as("no other line is read").hasSize(1);
+        }
+    }
+
+    /**
+     * Review of #268: a signal that comes while a line is typed ends the shell: the line does not run, nor waits for the
+     * turn that the exit handlers hold.
+     */
+    @Test
+    void aSignalWhileALineIsTypedEndsTheShellWithoutTheLine() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event exit { e -> var w = " + sleeper(started).replace("60000", "1000") + "; \"exit \" + e.signal }"
+                + " --name h23");
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            events.add(_ -> {
+                Thread.ofVirtual().start(() -> repl.exitHandlers().atShutdown("TERM")); // the hook
+                long deadline = System.nanoTime() + 20_000_000_000L;
+                while (!java.nio.file.Files.exists(started) && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                return "\"typed\""; // Enter while the exit handlers run
+            });
+            line("\"never\"");
+
+            repl.run(BUILD);
+
+            assertThat(screen.screen()).contains("exit TERM").doesNotContain("typed", "never", "the line waits");
+        }
+    }
+
+    /** Review of #268: a line that waits for a job-end handler when a signal comes does not run, then the shell ends. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // sleep
+    void aLineThatWaitsForTheTurnWhenASignalComesDoesNotRun() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event job-end { e -> var w = " + sleeper(started) + " } --name slow");
+        line("on-event exit { e -> \"exit \" + e.signal } --name h24");
+        line("/bin/sleep 0.1 &"); // the session has no PATH
+        events.add(_ -> {
+            long deadline = System.nanoTime() + 20_000_000_000L;
+            while (!java.nio.file.Files.exists(started) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            return "\"typed\""; // waits for the handler
+        });
+        line("\"never\"");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            Thread.ofVirtual().start(() -> { // the signal, once the line says that it waits
+                long deadline = System.nanoTime() + 20_000_000_000L;
+                while (!screen.screen().contains("the line waits") && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                repl.exitHandlers().atShutdown("TERM");
+            });
+
+            repl.run(BUILD);
+
+            assertThat(screen.screen()).contains("the line waits", "exit TERM").doesNotContain("typed", "never");
+        }
+    }
+
+    /** Review of #268: a signal stops the line of the profile that runs, and the profile, without the int handlers. */
+    @Test
+    void aSignalStopsTheProfileWithoutItsHandlers() throws Exception {
+        Path started = tmp.resolve("started");
+        Path profile = tmp.resolve("profile.pj");
+        java.nio.file.Files.write(profile, List.of("on-event int { \"int handler\" } --name h25",
+                "on-event exit { e -> \"exit \" + e.signal } --name h26", sleeper(started), "\"never\""));
+        line("\"typed\"");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            repl.useProfile(profile, true);
+            Thread.ofVirtual().start(() -> {
+                long deadline = System.nanoTime() + 20_000_000_000L;
+                while (!java.nio.file.Files.exists(started) && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                repl.exitHandlers().atShutdown("TERM");
+            });
+
+            repl.run(BUILD);
+
+            assertThat(screen.screen()).contains("exit TERM")
+                    .doesNotContain("int handler", "never", "typed", "interrupted", "^C");
+        }
+    }
+
     /** FR-82: Ctrl+C cancels the line, then the int handlers run, the last declared first, with the cancelled line. */
     @Test
     void ctrlCDuringALineRunsTheIntHandlersAfterTheCancellation() throws Exception {
