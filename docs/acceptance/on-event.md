@@ -86,6 +86,9 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 61 | `mkdir demo`; `Files.writeString(Path.of("demo/.java-version"), "21")`; add to `profile.pj` the `jdk` handler of row 46 and `on-event cd { e -> "in " + e.directory.fileName + ", from " + e.previous } --name where`; open a new terminal in `demo` and start `powerj` there; then `env PROJECT_JDK` | Before the first prompt, `in demo, from null`, once; `PROJECT_JDK` is `21`: the direnv of the project works at opening. |
 | 62 | Add `cd ..` at the end of `profile.pj`; start `powerj` in `demo` again | `in <the parent of demo>, from …demo`, once, for the `cd` of the profile; nothing more at startup. Remove the lines added to `profile.pj`. |
 | 63 | `powerj -c "1"` in `demo`, with the same profile | `1` only: a script runs no `cd` handler at startup (nor reads the profile). |
+| 64 | (Windows) In `cmd`, `powerj` then `on-event exit { e -> Files.writeString(Path.of(System.getenv("TEMP"), "pj-ping.txt"), "" + e.signal) } --name ping`, then `ping -t localhost`, and close the console window while it pings | `%TEMP%\pj-ping.txt` holds `TERM`; in a new console, `tasklist /fi "imagename eq ping.exe"` finds no `ping`: the line was stopped, its `ping` killed, before the handler ran. |
+| 65 | (Windows) A file `stop.pj` with `on-event int { e -> "int: " + e.line } --name i`, `Thread.sleep(60000)`, `"next"`; in `cmd`, `powerj stop.pj`, then Ctrl+C after a second; `echo %ERRORLEVEL%` | `int: Thread.sleep(60000)`, then `next`, then `0`: the script took Ctrl+C (`JvmSignals.handle("INT")`), cancelled its line and went on. Without the `int` line, `130`. |
+| 66 | (Windows) `powerj --no-profile`, then `on-event exit { e -> "bye " + e.signal } --name bye`, then `exit` | No message about `HUP` at startup (Windows has no such signal: it is skipped); `bye null`. |
 
 ## Notes
 

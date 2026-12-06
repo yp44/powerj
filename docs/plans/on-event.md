@@ -52,14 +52,16 @@ the completion share one description.
    runs the others with `CdEvent(name, null, <current directory>, null)`, the last declared first, then forgets the set.
    Nothing in a script or with `-c` (no `startup()`), nor after an `exit` of the profile.
 
-The open questions of #265 were not answered explicitly; the recommendations of the issue are applied:
+The open questions of #265 were first answered by the recommendations of the issue; the review of #268 asked that the
+pull request not decide them alone, and they were then approved as below (recorded on #265, with amendment 2):
 
-- **Q1, Ctrl+C in a script that has an `int` handler**: as bash, the script goes on after the handlers unless one calls
-  `exit` (step 2).
-- **Q2, order**: the last declared runs first, as `atexit`, `defer`, `try`-with-resources: what was set up last is cleaned
+- **Q1, Ctrl+C in a script that has an `int` handler** (approved): as bash, the script goes on after the handlers unless
+  one calls `exit` (step 2). A Ctrl+C that comes between two lines cancels the next one, which does not run.
+- **Q2, order** (approved): the last declared runs first, as `atexit`, `defer`, `try`-with-resources: what was set up last is cleaned
   up first, and the profile comes last.
-- **Q3, steps**: four, below, one commit each.
-- **Q4, time limit of the `exit` handlers run from a signal**: the variable `POWERJ_EXIT_TIMEOUT_MS` of the session
+- **Q3, steps**: four, below, one commit each, in one pull request (#268) with the commits of its review; it is merged
+  commit by commit (rebase), not squashed, so that each step stays bisectable.
+- **Q4, time limit of the `exit` handlers run from a signal** (approved): the variable `POWERJ_EXIT_TIMEOUT_MS` of the session
   environment, in milliseconds, `3000` by default, `30000` at most (systemd and Docker send `SIGKILL` after 10 s by
   default; Windows gives about 5 s after the console window is closed). Read when the signal comes, so `env --set` applies.
 
