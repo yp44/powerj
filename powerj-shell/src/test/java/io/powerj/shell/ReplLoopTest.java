@@ -440,6 +440,36 @@ class ReplLoopTest {
         }
     }
 
+    /**
+     * Review of #268: Ctrl+C during the line-start handlers cancels the line before it starts: it does not run; ^C, the int
+     * handlers with the line, then the line-end handlers, cancelled, not succeeded, of no duration.
+     */
+    @Test
+    void ctrlCDuringTheLineStartHandlersCancelsTheLineBeforeItStarts() throws Exception {
+        Path started = tmp.resolve("started");
+        line("on-event int { e -> \"int for \" + e.line } --name h27");
+        line("on-event line-end { e -> \"end \" + e.cancelled + \" \" + e.succeeded + \" \" + e.duration.isZero() }"
+                + " --name h28");
+        // sleeps on the line "LINE" + "RAN" only: the line exit 0 that follows runs at once
+        line("on-event line-start { e -> var w = "
+                + sleeper(started).replace("60000", "e.line.startsWith(\"\\\"LINE\") ? 60000 : 0") + " } --name h29");
+        line("\"LINE\" + \"RAN\"");
+        line("exit 0");
+
+        try (var screen = new TestTerminal("")) {
+            var repl = repl(screen);
+            ctrlCWhenStarted(screen.terminal(), started);
+
+            assertThat(repl.run(BUILD)).isZero();
+
+            String shown = screen.screen();
+            assertThat(shown).contains("on-event line-start h29 (prompt): interrupted", "^C",
+                    "int for \"LINE\" + \"RAN\"", "end true false true").doesNotContain("LINERAN");
+            assertThat(shown.indexOf("^C")).isLessThan(shown.indexOf("int for"));
+            assertThat(shown.indexOf("int for")).isLessThan(shown.indexOf("end true false true"));
+        }
+    }
+
     /** FR-82: Ctrl+C cancels the line, then the int handlers run, the last declared first, with the cancelled line. */
     @Test
     void ctrlCDuringALineRunsTheIntHandlersAfterTheCancellation() throws Exception {

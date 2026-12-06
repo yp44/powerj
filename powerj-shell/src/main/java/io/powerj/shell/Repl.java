@@ -107,7 +107,8 @@ public final class Repl {
      * <p>
      * Around each line typed that is not blank, the {@code line-start} handlers run before it and the {@code line-end}
      * handlers after it, after those of {@code int} or {@code err} and before the next prompt (FR-82). Not after
-     * {@code exit}: the {@code exit} handlers come then.
+     * {@code exit}: the {@code exit} handlers come then. Ctrl+C during the {@code line-start} handlers cancels the line
+     * before it starts: it does not run, and counts as cancelled.
      * <p>
      * The shell holds the {@linkplain Interpreter#turn() turn} from the end of the input of a line to its last handler:
      * the {@code job-end} handlers run only while it waits for a line (FR-82), and a line typed meanwhile waits for them.
@@ -185,20 +186,23 @@ public final class Repl {
             return; // a signal came while the line waited for the turn: it does not run (FR-82)
         }
         boolean typed = !line.isBlank();
+        // a Ctrl+C that came before the line, while $prompt or a job-end handler ran, is not the line's
+        supervisor.interrupted();
+        boolean cancelledBefore = false;
         if (typed && session.eventHandlers().has(ShellEvent.LINE_START)) {
             interpreter.fire(LineStartEvent.of(line), supervisor); // a handler that fails does not prevent the line
             if (session.exitRequest().isPresent()) {
                 return;
             }
+            // Ctrl+C while the line-start handlers ran: the user wants the line cancelled before it starts (FR-82)
+            cancelledBefore = supervisor.interrupted();
         }
-        // a Ctrl+C that came before the line, while $prompt or the line-start handlers ran, is not the line's
-        supervisor.interrupted();
         long start = System.nanoTime();
-        Outcome outcome = supervisor.run(line, () -> {
+        Outcome outcome = cancelledBefore ? new Outcome.Cancelled() : supervisor.run(line, () -> {
             execute(line, Interpreter.PROMPT);
             return List.of();
         });
-        Duration duration = Duration.ofNanos(System.nanoTime() - start);
+        Duration duration = cancelledBefore ? Duration.ZERO : Duration.ofNanos(System.nanoTime() - start);
         if (interpreter.ending()) {
             return; // a signal stopped the line: the shell ends, without its handlers (FR-82)
         }

@@ -353,6 +353,25 @@ class ScriptModeTest {
         assertThat(errors).isEmpty();
     }
 
+    /**
+     * Review of #268: a Ctrl+C that comes between two lines cancels the next one before it starts; it does not run, as
+     * here the first, the Ctrl+C having come while the modules loaded. Without an int handler, the script stops with 130.
+     */
+    @Test
+    @Timeout(30)
+    void aCtrlCBetweenTwoLinesCancelsTheNextOneBeforeItStarts() {
+        var session = new Session(tmp, tmp, System.getenv());
+        script = new ScriptMode(session, CmdletRegistry.discover(), new PrintWriter(out, true), errors::add, 120,
+                Optional.empty());
+        script.interrupt(); // Ctrl+C before the first line
+
+        int code = script.run(List.of("\"first\"", "\"second\""), "deploy.pj");
+
+        assertThat(code).isEqualTo(130);
+        assertThat(output()).isEmpty();
+        assertThat(errors).isEmpty();
+    }
+
     /** FR-82: without an int handler, Ctrl+C stops the script with 130, and the exit handlers know it was SIGINT. */
     @Test
     @Timeout(30)

@@ -144,9 +144,13 @@ FR-82 is complete; the signals `term`, `hup`, `usr1` are #266.
   the thread of the line, through `Supervisor.inline`: a second `supervisor.run` inside the line would take the place of
   the line that Ctrl+C reaches. `inline` gives the outcomes of `run`; Ctrl+C interrupts the thread of the line, the
   handler ends `Cancelled`, the thread stays interrupted, so the next handlers do not run and the line stops.
-- **`line-start`, `line-end`**: `Repl.loop`, around the `supervisor.run` of a line that is not blank. `line-start` before
-  the Ctrl+C that came meanwhile is forgotten, so a Ctrl+C in a `line-start` handler is not the line's; the shell ends if
-  one called `exit`. The duration is measured around `supervisor.run`. `line-end` after the `int` or `err` handlers,
+- **`line-start`, `line-end`**: `Repl.loop`, around the `supervisor.run` of a line that is not blank. A Ctrl+C that came
+  before the line (`$prompt`, a `job-end` handler) is forgotten, then `line-start` runs; the shell ends if one called
+  `exit`. A Ctrl+C during the handlers cancels the line before it starts (review of #268, which found that it was
+  forgotten and the line ran): the outcome is `Cancelled` without `supervisor.run`, so `^C`, the `int` handlers and
+  `line-end` (`cancelled`, a duration of zero) follow as for a line cancelled while it ran. `ScriptMode` does the same
+  with a Ctrl+C that came between two lines: the next line is cancelled before it starts. The duration is measured
+  around `supervisor.run`. `line-end` after the `int` or `err` handlers,
   unless an `exit` was asked. `ProfileRunner` and `ScriptMode` fire neither.
 - **`job-end`**: `Jobs` tells a listener (`Jobs.onEnd`) of the end of each job, on the JDK thread that sees its process
   end, with the `Job` as it ended. The `Interpreter` listens; if a `job-end` handler waits, it hands the event to a thread
