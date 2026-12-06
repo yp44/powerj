@@ -99,6 +99,32 @@ class ErrorReporterTest {
         assertThat(reporter.blockingError()).containsSame(original);
     }
 
+    /** A line that a second Ctrl+C abandoned goes on (FR-03): its next statement leaves the error of the line now. */
+    @Test
+    void aStatementOfAnAbandonedLineDoesNotClearTheErrorOfTheLineThatRunsNow() {
+        Lines lines = session.lines();
+        long abandoned = lines.begin();
+        long now = lines.begin(); // the next line overtakes it
+        var error = new IllegalStateException("boom");
+        lines.run(now, () -> {
+            reporter.statementStarts();
+            reporter.blocking(error);
+            return null;
+        });
+
+        lines.run(abandoned, () -> {
+            reporter.statementStarts(); // late, on its own thread
+            return null;
+        });
+
+        assertThat(reporter.statementError()).containsSame(error);
+        lines.run(now, () -> {
+            reporter.statementStarts(); // the next statement of the line that runs now
+            return null;
+        });
+        assertThat(reporter.statementError()).isEmpty();
+    }
+
     @Test
     void errorsGoToTheTerminalByDefault() {
         reporter.sink(Optional.empty()).accept("oops");

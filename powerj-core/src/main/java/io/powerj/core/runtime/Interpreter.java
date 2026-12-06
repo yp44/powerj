@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -66,8 +67,11 @@ public final class Interpreter implements CommandCatalog {
     private volatile String origin = PROMPT;
     /** The text of the last line executed, given to the {@code exit} handlers; {@code null} before the first one. */
     private volatile String lastLine;
-    /** How the last line executed failed, for the {@code err} handlers; {@code null} if it did not, or if none waits. */
-    private volatile ErrorEvent failure;
+    /**
+     * How a line failed, for the {@code err} handlers, with the number of that line: it is the last line's only if that
+     * number is still the latest; {@code null} if no line failed while an {@code err} handler waited.
+     */
+    private final AtomicReference<LineFailure> failure = new AtomicReference<>();
     /** Where the output of the {@code job-end} handlers goes, in one text; {@code null}: straight to {@link #io}. */
     private volatile Consumer<String> asynchronousOutput;
     /** The thread of the {@code job-end} handlers, created when the first one is needed (FR-82). */
@@ -238,7 +242,6 @@ public final class Interpreter implements CommandCatalog {
     public void execute(String line, String origin) throws InterruptedException {
         this.origin = origin;
         this.lastLine = line;
-        this.failure = null;
         long number = session.lines().begin(); // the line that Ctrl+C abandoned before this one is stale from now on
         session.lines().run(number, () -> {
             run(line, number);
@@ -290,7 +293,10 @@ public final class Interpreter implements CommandCatalog {
             // As bash's ERR: the last statement that ran failed, and no && or || after it tested it.
             if (!succeeded && last >= 0 && (last == steps.size() - 1 || steps.get(last + 1).connector() == Connector.ALWAYS)
                     && session.eventHandlers().has(ShellEvent.ERR)) {
-                failure = failureOf(line, nativeBefore);
+                // A line that a second Ctrl+C abandoned, and that ends while a later one runs, does not overwrite what
+                // the later one wrote: the failure of a line is replaced by a later line's only.
+                var mine = new LineFailure(number, failureOf(line, nativeBefore));
+                failure.accumulateAndGet(mine, (kept, written) -> kept == null || kept.line() < written.line() ? written : kept);
             }
         } catch (InterruptedException | CancellationException e) {
             cancelled = true;
@@ -342,7 +348,11 @@ public final class Interpreter implements CommandCatalog {
             return Optional.empty();
         }
         return switch (outcome) {
-            case Outcome.Success _ -> Optional.ofNullable(failure);
+            case Outcome.Success _ -> {
+                LineFailure last = failure.get();
+                yield last != null && session.lines().isLatest(last.line()) ? Optional.ofNullable(last.event())
+                        : Optional.empty();
+            }
             case Outcome.Failure(var error) ->
                     Optional.of(ErrorEvent.of(line, null, error.cause().orElseGet(() -> new PjException(error))));
             case Outcome.Cancelled _, Outcome.Abandoned _ -> Optional.empty();
@@ -540,4 +550,7 @@ public final class Interpreter implements CommandCatalog {
         executor.execute(pipeline, values::add, true, Redirections.errors(errTarget));
         return values;
     }
+
+    /** How the line numbered {@code line} failed ({@code event}), or {@code null} if neither an error nor a code says how. */
+    private record LineFailure(long line, ErrorEvent event) { }
 }
