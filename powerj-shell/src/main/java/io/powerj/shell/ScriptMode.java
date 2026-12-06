@@ -10,10 +10,12 @@ import java.util.function.Consumer;
 
 import io.powerj.core.command.CmdletRegistry;
 import io.powerj.core.error.PjException;
+import io.powerj.core.runtime.InterruptEvent;
 import io.powerj.core.runtime.Interpreter;
 import io.powerj.core.nativeexec.NativeRun;
 import io.powerj.core.runtime.Outcome;
 import io.powerj.core.runtime.Session;
+import io.powerj.core.runtime.ShellEvent;
 import io.powerj.core.runtime.ShellIo;
 import io.powerj.core.runtime.Supervisor;
 
@@ -21,9 +23,13 @@ import io.powerj.core.runtime.Supervisor;
  * Non-interactive mode (specification FR-04d): {@code powerj -c "line"} or {@code powerj file.pj}. No
  * prompt or history; a blocking error stops execution.
  * <p>
- * Exit code: that of {@code exit n} if it is called, by the script or by one of its {@code exit} handlers (FR-82);
- * otherwise 0 if the last line succeeded, the code of the last native command if it is the one that failed, 1 for a
- * blocking PowerJ error.
+ * Exit code: that of {@code exit n} if it is called, by the script or by one of its handlers (FR-82); otherwise 0 if
+ * the last line succeeded, the code of the last native command if it is the one that failed, 1 for a blocking PowerJ
+ * error, 130 for a line cancelled by Ctrl+C.
+ * <p>
+ * Ctrl+C cancels the line that runs, as in the interactive shell (FR-03). Without an {@code int} handler the script stops
+ * with 130; with one, the handlers run and the script goes on with the next line, as bash does after a {@code trap … INT},
+ * unless one of them calls {@code exit} (FR-82).
  */
 final class ScriptMode {
 
@@ -62,6 +68,15 @@ final class ScriptMode {
         interpreter.loadModules(dir).forEach(errors);
     }
 
+    /**
+     * Ctrl+C, which the script takes instead of ending (FR-82): cancels the line that runs, and a second one abandons it,
+     * as in the interactive shell (FR-03, FR-57); while handlers run, it stops the one that runs. The line then counts as
+     * cancelled even if it ended by itself meanwhile: the {@code SIGINT} of the terminal reaches its native command too.
+     */
+    void interrupt() {
+        supervisor.cancel();
+    }
+
     /** Runs the commands of {@code powerj -c "line"}: as {@link #run(List, String)} without a file. */
     int run(List<String> lines) {
         return run(lines, null);
@@ -77,11 +92,19 @@ final class ScriptMode {
      */
     int run(List<String> lines, String file) {
         End end = execute(lines, file);
-        return exitHandlers.run(end.code(), end.error());
+        return exitHandlers.run(end.code(), end.error(), end.signal());
     }
 
-    /** How the script ended: its exit code, and the blocking error that stopped it, if one did. */
-    private record End(int code, Throwable error) { }
+    /**
+     * How the script ended: its exit code, the blocking error that stopped it, if one did, and {@code INT} if Ctrl+C
+     * stopped it.
+     */
+    private record End(int code, Throwable error, String signal) {
+
+        End(int code) {
+            this(code, null, null);
+        }
+    }
 
     private End execute(List<String> lines, String file) {
         int code = 0;
@@ -94,31 +117,34 @@ final class ScriptMode {
                 return List.of();
             });
             if (session.exitRequest().isPresent()) {
-                return new End(session.exitRequest().getAsInt(), null);
+                return new End(session.exitRequest().getAsInt());
             }
-            switch (outcome) {
-                case Outcome.Success _ -> { }
-                case Outcome.Failure(var error) -> {
-                    errors.accept(error.message());
-                    return new End(1, error.cause().orElseGet(() -> new PjException(error)));
+            if (supervisor.interrupted() || outcome instanceof Outcome.Cancelled) {
+                if (!session.eventHandlers().has(ShellEvent.INT)) {
+                    return new End(130, null, "INT");
                 }
-                case Outcome.Cancelled() -> {
-                    return new End(130, null);
+                interpreter.fire(InterruptEvent.of(line), supervisor);
+                supervisor.interrupted(); // a Ctrl+C during the handlers stopped one of them, not the next line
+                if (session.exitRequest().isPresent()) {
+                    return new End(session.exitRequest().getAsInt());
                 }
-                case Outcome.Abandoned _ -> {
-                    return new End(1, null);
-                }
+                code = 130;
+                continue;
+            }
+            if (outcome instanceof Outcome.Failure(var error)) {
+                errors.accept(error.message());
+                return new End(1, error.cause().orElseGet(() -> new PjException(error)), null);
             }
             if (session.lastSucceeded()) {
                 code = 0;
             } else if (interpreter.hadBlockingError()) {
-                return new End(1, interpreter.blockingError().orElse(null));
+                return new End(1, interpreter.blockingError().orElse(null), null);
             } else {
                 NativeRun nativeAfter = session.lastNative().orElse(null);
                 code = nativeAfter != null && nativeAfter != nativeBefore && nativeAfter.exitCode() != null
                         && nativeAfter.exitCode() != 0 ? nativeAfter.exitCode() : 1;
             }
         }
-        return new End(code, null);
+        return new End(code);
     }
 }

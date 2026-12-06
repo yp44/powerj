@@ -8,9 +8,15 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Tells which signal ends the process (specification FR-82: the {@code signal} of an {@link ExitEvent}). The handler
- * records the signal, then hands it to the handler that was there: the JVM's own, which ends the process with 128 + the
- * number of the signal and runs the shutdown hooks. The process therefore ends as it would have; nothing here ends it.
+ * The signals of the process, for {@code on-event} (specification FR-82).
+ * <ul>
+ *   <li>{@link #watch}: tells which signal ends the process (the {@code signal} of an {@link ExitEvent}). The handler
+ *       records the signal, then hands it to the handler that was there: the JVM's own, which ends the process with 128 +
+ *       the number of the signal and runs the shutdown hooks. The process therefore ends as it would have; nothing here
+ *       ends it.</li>
+ *   <li>{@link #handle}: the signal no longer ends the process; it is handled instead. A script takes Ctrl+C this way, to
+ *       cancel its line as the interactive shell does (the {@code int} event).</li>
+ * </ul>
  * <p>
  * Through {@code sun.misc.Signal}, of the module {@code jdk.unsupported}, by reflection, as JLine does for Ctrl+C:
  * compiling against {@code sun.misc} is a warning that cannot be suppressed, and the build refuses warnings. Where that
@@ -31,10 +37,27 @@ public final class ProcessSignals {
      *         ignores it ({@code nohup}), or the JVM keeps it for itself
      */
     public static boolean watch(String name, Runnable received) {
+        return install(name, received, true);
+    }
+
+    /**
+     * Runs {@code received} when the signal comes, instead of what the signal did: it no longer ends the process. A signal
+     * that the process ignores stays ignored: under {@code nohup}, or {@code SIGINT} for a command started in the
+     * background by a shell without job control, which nobody means to stop with Ctrl+C.
+     *
+     * @param name {@code INT}
+     * @return {@code false} if the signal is not handled: the platform has no such signal, the process ignores it, or the
+     *         JVM keeps it for itself; it then keeps its effect
+     */
+    public static boolean handle(String name, Runnable received) {
+        return install(name, received, false);
+    }
+
+    private static boolean install(String name, Runnable received, boolean chain) {
         try {
-            return new Api().watch(name, received);
+            return new Api().install(name, received, chain);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            LOG.log(Level.FINE, () -> "SIG" + name + " is not watched: " + e);
+            LOG.log(Level.FINE, () -> "SIG" + name + " is not handled: " + e);
             return false;
         }
     }
@@ -58,7 +81,8 @@ public final class ProcessSignals {
             byDefault = handlerType.getField("SIG_DFL").get(null);
         }
 
-        boolean watch(String name, Runnable received) throws ReflectiveOperationException {
+        /** @param chain whether the handler that was there runs after {@code received}, the signal keeping its effect */
+        boolean install(String name, Runnable received, boolean chain) throws ReflectiveOperationException {
             Object signal;
             try {
                 signal = signalType.getConstructor(String.class).newInstance(name);
@@ -70,7 +94,9 @@ public final class ProcessSignals {
                     (proxy, method, args) -> switch (method.getName()) {
                         case "handle" -> {
                             received.run();
-                            chain(name, previous.join(), args[0]);
+                            if (chain) {
+                                chain(name, previous.join(), args[0]);
+                            }
                             yield null;
                         }
                         case "hashCode" -> System.identityHashCode(proxy);
@@ -84,8 +110,8 @@ public final class ProcessSignals {
                 return false; // used by the JVM or the system (-Xrs): nothing was installed
             }
             previous.complete(old); // a signal that came meanwhile waits for it
-            if (old == ignore || old == byDefault) {
-                // SIG_IGN under nohup, or SIG_DFL: there is no Java handler to hand over to; the signal keeps its effect
+            if (old == ignore || chain && old == byDefault) {
+                // SIG_IGN under nohup, or SIG_DFL when there is no Java handler to hand over to: the signal keeps its effect
                 install.invoke(null, signal, old);
                 return false;
             }

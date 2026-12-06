@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
 
 import io.powerj.core.runtime.Outcome;
 import io.powerj.core.runtime.Session;
@@ -11,7 +12,8 @@ import io.powerj.core.runtime.Supervisor;
 
 /**
  * Startup profile (FR-63): runs the commands of {@code profile.pj} like typed lines; their errors are prefixed with the
- * file and the line, and do not stop the following commands. Ctrl+C stops the whole profile.
+ * file and the line, and do not stop the following commands. Ctrl+C stops the whole profile, then the {@code int} handlers
+ * that it declared before run (FR-82).
  */
 final class ProfileRunner {
 
@@ -20,13 +22,17 @@ final class ProfileRunner {
     private final LineRunner lines;
     private final ErrorPrinter errors;
     private final PrintWriter out;
+    private final Consumer<String> interrupted;
 
-    ProfileRunner(Supervisor supervisor, Session session, LineRunner lines, ErrorPrinter errors, PrintWriter out) {
+    /** @param interrupted runs the {@code int} handlers for the line that Ctrl+C cancelled */
+    ProfileRunner(Supervisor supervisor, Session session, LineRunner lines, ErrorPrinter errors, PrintWriter out,
+                  Consumer<String> interrupted) {
         this.supervisor = supervisor;
         this.session = session;
         this.lines = lines;
         this.errors = errors;
         this.out = out;
+        this.interrupted = interrupted;
     }
 
     /** {@code $profile} designates {@code file}, which is run if {@code run} ({@code false} with {@code --no-profile}). */
@@ -46,24 +52,27 @@ final class ProfileRunner {
             return;
         }
         String name = file.getFileName().toString();
+        String cancelled = null;
         try {
+            supervisor.interrupted(); // a Ctrl+C that came before the profile is not one of its lines'
             for (var command : commands) {
                 errors.prefix(name + ":" + command.line() + ": ");
                 var outcome = supervisor.run(command.text(), () -> {
                     lines.run(command.text(), name + ":" + command.line());
                     return List.of();
                 });
+                boolean interrupt = supervisor.interrupted() || outcome instanceof Outcome.Cancelled;
                 switch (outcome) {
-                    case Outcome.Success _ -> { }
+                    case Outcome.Success _, Outcome.Cancelled _ -> { }
                     case Outcome.Failure(var error) -> errors.print(error.message());
-                    case Outcome.Cancelled() -> {
+                    case Outcome.Abandoned(var commandLine) -> errors.print(Messages.get("command.abandoned", commandLine));
+                }
+                if (interrupt) {
+                    if (!(outcome instanceof Outcome.Abandoned)) {
                         errors.print(Messages.get("profile.cancelled"));
-                        return;
                     }
-                    case Outcome.Abandoned(var commandLine) -> {
-                        errors.print(Messages.get("command.abandoned", commandLine));
-                        return;
-                    }
+                    cancelled = command.text();
+                    break;
                 }
                 out.flush();
                 if (session.exitRequest().isPresent()) {
@@ -73,6 +82,9 @@ final class ProfileRunner {
         } finally {
             errors.prefix(null);
             out.flush();
+        }
+        if (cancelled != null) {
+            interrupted.accept(cancelled); // without the prefix of the line: a handler's errors say where it was declared
         }
     }
 }

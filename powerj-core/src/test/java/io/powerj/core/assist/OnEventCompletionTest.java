@@ -47,10 +47,10 @@ class OnEventCompletionTest {
 
     @Test
     void theEventsAreOfferedAsTheFirstArgumentAndAfterEvent() {
-        assertThat(after("on-event ")).containsExactly("exit");
-        assertThat(after("on-event --event ")).containsExactly("exit");
-        assertThat(after("on-event --name tmp ")).containsExactly("exit");
-        assertThat(after("on-event --event exit,")).containsExactly("exit,exit");
+        assertThat(after("on-event ")).containsExactly("exit", "int");
+        assertThat(after("on-event --event ")).containsExactly("exit", "int");
+        assertThat(after("on-event --name tmp ")).containsExactly("exit", "int");
+        assertThat(after("on-event --event exit,")).containsExactly("exit,exit", "exit,int");
         assertThat(after("on-event --name ")).isEmpty();
         assertThat(after("on-event exit ")).isEmpty();
     }
@@ -59,7 +59,7 @@ class OnEventCompletionTest {
     void removeOffersTheEventsAndTheNamesOfTheHandlers() throws Exception {
         interpreter.execute("on-event exit { 1 } --name tmp");
 
-        assertThat(after("on-event --remove ")).containsExactly("exit", "tmp");
+        assertThat(after("on-event --remove ")).containsExactly("exit", "int", "tmp");
     }
 
     @Test
@@ -67,11 +67,15 @@ class OnEventCompletionTest {
         assertThat(after("on-event exit { e -> e.")).contains("exitCode", "error", "signal", "line", "name");
         assertThat(after("on-event --event exit --action { e -> e.")).contains("exitCode");
         assertThat(after("on-event exit { $_.")).contains("exitCode", "signal");
+        assertThat(after("on-event int { e -> e.")).contains("line", "name").doesNotContain("exitCode");
     }
 
     @Test
     void severalEventsGiveTheFieldsThatAllHave() {
         assertThat(after("on-event --event exit,exit --action { e -> e.")).contains("exitCode");
+        // the interface that both records implement: its methods, which e.line and e.name read on the record received
+        assertThat(after("on-event --event exit,int --action { e -> e.")).contains("line()", "name()")
+                .doesNotContain("exitCode");
         assertThat(io.powerj.core.runtime.OnEvent.eventType(List.of("--event", "exit,nothing"))).isNull();
         assertThat(io.powerj.core.runtime.OnEvent.eventType(List.of("--name", "exit"))).isNull();
     }

@@ -11,7 +11,9 @@ import java.util.Optional;
 public enum ShellEvent {
 
     /** The shell ends. */
-    EXIT("exit", ExitEvent.class);
+    EXIT("exit", ExitEvent.class),
+    /** Ctrl+C cancelled a line. */
+    INT("int", InterruptEvent.class);
 
     private final String text;
     private final Class<? extends Event> type;

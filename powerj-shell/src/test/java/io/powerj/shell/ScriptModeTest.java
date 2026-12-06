@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
@@ -212,5 +213,82 @@ class ScriptModeTest {
         ExitHandlersTest.settle();
 
         assertThat(output()).isEmpty(); // they ran at the end of the script
+    }
+
+    /** A line that writes {@code name} in the temporary folder, then sleeps a minute; it displays nothing. */
+    private String sleeper(String name) {
+        return "$s = Files.writeString(Path.of(\"" + tmp.resolve(name).toString().replace('\\', '/')
+                + "\"), \"\"); Thread.sleep(60000)";
+    }
+
+    /** Runs the script {@code deploy.pj}, pressing Ctrl+C as soon as each of {@code files} exists, one after the other. */
+    private int runInterrupted(List<String> files, String... lines) {
+        var session = new Session(tmp, tmp, System.getenv());
+        script = new ScriptMode(session, CmdletRegistry.discover(), new PrintWriter(out, true), errors::add, 120,
+                Optional.empty());
+        Thread.ofVirtual().start(() -> {
+            for (String file : files) {
+                long deadline = System.nanoTime() + 20_000_000_000L;
+                while (!java.nio.file.Files.exists(tmp.resolve(file)) && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                script.interrupt();
+            }
+        });
+        return script.run(List.of(lines), "deploy.pj");
+    }
+
+    /** FR-82: without an int handler, Ctrl+C stops the script with 130, and the exit handlers know it was SIGINT. */
+    @Test
+    @Timeout(30)
+    void ctrlCWithoutAnIntHandlerStopsTheScriptWith130() {
+        int code = runInterrupted(List.of("started"), "on-event exit { e -> e.signal + \" \" + e.exitCode }",
+                sleeper("started"), "\"never\"");
+
+        assertThat(code).isEqualTo(130);
+        assertThat(output()).isEqualTo("INT 130\n");
+    }
+
+    /** FR-82, open question 1: as bash, the int handlers run, then the script goes on with the next line. */
+    @Test
+    @Timeout(30)
+    void ctrlCWithAnIntHandlerRunsItThenTheNextLines() {
+        int code = runInterrupted(List.of("started"), "on-event int { e -> \"int \" + e.line.endsWith(\"sleep(60000)\") }",
+                sleeper("started"), "\"next\"");
+
+        assertThat(code).isZero();
+        assertThat(output()).isEqualTo("int true\nnext\n");
+    }
+
+    /** FR-82: the code of a script whose last line was cancelled is 130, as the code of a native command it ran. */
+    @Test
+    @Timeout(30)
+    void aCancelledLastLineGives130() {
+        assertThat(runInterrupted(List.of("started"), "on-event int { \"int\" }", sleeper("started"))).isEqualTo(130);
+        assertThat(output()).isEqualTo("int\n");
+    }
+
+    /** FR-82: an int handler that calls exit ends the script with that code; the exit handlers run. */
+    @Test
+    @Timeout(30)
+    void anIntHandlerThatCallsExitEndsTheScript() {
+        int code = runInterrupted(List.of("started"), "on-event int { (exit 5) }",
+                "on-event exit { e -> \"bye \" + e.exitCode + \" \" + e.signal }", sleeper("started"), "\"never\"");
+
+        assertThat(code).isEqualTo(5);
+        assertThat(output()).isEqualTo("bye 5 null\n");
+    }
+
+    /** FR-82: Ctrl+C during an int handler stops that handler; it does not count as cancelling the next line. */
+    @Test
+    @Timeout(30)
+    void ctrlCDuringAnIntHandlerStopsTheHandlerOnly() {
+        String handler = "on-event int { var w = Files.writeString(Path.of(\""
+                + tmp.resolve("handler").toString().replace('\\', '/') + "\"), \"\"); Thread.sleep(60000) }";
+        int code = runInterrupted(List.of("started", "handler"), handler, sleeper("started"), "\"next\"");
+
+        assertThat(code).isZero();
+        assertThat(errors).singleElement().asString().startsWith("on-event int #1 (deploy.pj:1): ");
+        assertThat(output()).isEqualTo("next\n");
     }
 }

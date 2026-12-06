@@ -66,15 +66,22 @@ class ExitHandlersTest {
     }
 
     @Test
-    void theCodesOfTheOtherSignals() throws Exception {
+    void theCodeOfSigHup() throws Exception {
         declare("on-event exit { e -> e.exitCode }");
-        var hup = new ExitHandlers(interpreter, new Supervisor(), errors::add);
-        var interrupt = new ExitHandlers(interpreter, new Supervisor(), errors::add);
 
-        hup.atShutdown("HUP");
-        interrupt.atShutdown("INT");
+        handlers.atShutdown("HUP");
 
-        assertThat(output()).isEqualTo("129\n130\n");
+        assertThat(output()).isEqualTo("129\n");
+    }
+
+    /** Ctrl+C stopped a script without an {@code int} handler: the script ends by itself, with the signal in the event. */
+    @Test
+    void theShellEndsByItselfAfterASignal() throws Exception {
+        declare("on-event exit { e -> e.signal + \" \" + e.exitCode }");
+
+        assertThat(handlers.run(130, null, "INT")).isEqualTo(130);
+
+        assertThat(output()).isEqualTo("INT 130\n");
     }
 
     @Test
@@ -91,7 +98,7 @@ class ExitHandlersTest {
         declare("on-event exit { \"once\" }");
 
         handlers.atShutdown("TERM");
-        int code = handlers.run(0, null);
+        int code = handlers.run(0, null, null);
         handlers.atShutdown("TERM");
         settle();
 

@@ -126,7 +126,7 @@ Overloads, varargs and argument conversions follow Java rules; `System.exit` and
 - **Pipelines** `|` of cmdlets, native commands and expressions; collections are unrolled element by element.
 - **Chaining** like Java statements: `a ; b`, `a && b`, `a || b` (`mvn package && java -jar target/app.jar`); `$?` and `$exit` give the last result.
 - **Background** native commands with `&`, as on Unix: `xeyes &` gives the prompt back at once; `jobs` lists them, `jobs | kill` stops them, and the end of each one is reported before the prompt.
-- **Event handlers** with `on-event`: a block that runs when the shell ends, whatever ends it (`exit`, Ctrl+D, the end of a script, an error, `SIGTERM`); see *Configuration*.
+- **Event handlers** with `on-event`: a block that runs when the shell ends, whatever ends it (`exit`, Ctrl+D, the end of a script, an error, `SIGTERM`), or when Ctrl+C cancels a line; see *Configuration*.
 - **Variables** `$x = …`, `$_` in blocks, `$errors`, `$profile`.
 - **Unit literals** `512b 10kb 1gb`, `30s 5m 7d`, usable in options and expressions.
 - **Redirections** `>`, `>>`, `2>`, `2>>`, `2>&1`; `~` is the home directory in any unquoted argument.
@@ -293,7 +293,7 @@ PJ /home/me/dev/powerj main ↑2 ↓1>
 - `$ansi` colors a text: `green`, `red`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `black`, `gray`, `color(0..255, x)`, `bold`, `dim`, `italic`, `underline`; without colors (`NO_COLOR`, no terminal) the text is left alone. The text is shown as it is: a `%` is never read as a JLine pattern.
 - A block that fails, returns `null`, or is slower than `POWERJ_PROMPT_TIMEOUT_MS` gives the default prompt, and a message below the line says why (with the Java stack trace if `$debug = true`); Ctrl+C during the evaluation gives it at once. `$prompt = null` brings the default prompt back ([prompt](docs/acceptance/prompt.md)).
 
-**Event handlers.** `on-event` runs a block when the shell ends, whatever ends it: `exit`, Ctrl+D, the end of a script, the error that stops one, a signal (`SIGTERM`, `SIGHUP`, the console window closed; Ctrl+C in a script). The handlers add up, and run from the last declared to the first; `--name` replaces one, `on-event` lists them and `on-event --remove <id, name or event>` removes them. The block receives the event: `e.exitCode`, `e.error` (what stopped a script), `e.signal`, `e.line`.
+**Event handlers.** `on-event` runs a block when something happens to the shell. `exit`: the shell ends, whatever ends it: `exit`, Ctrl+D, the end of a script, the error or the Ctrl+C that stops one, a signal (`SIGTERM`, `SIGHUP`, the console window closed). `int`: Ctrl+C cancels a line, at the prompt, in the profile or in a script. The handlers add up, and run from the last declared to the first; `--name` replaces one, `on-event` lists them and `on-event --remove <id, name or event>` removes them. The block receives the event: `e.exitCode`, `e.error` (what stopped a script), `e.signal`, `e.line` for `exit`; `e.line`, the cancelled line, for `int`.
 
 ```text
 # profile.pj: stop the background jobs when the shell ends (they keep running otherwise)
@@ -302,10 +302,14 @@ on-event exit { (jobs | kill) } --name jobs
 # a script that cleans up after itself, even after an error or Ctrl+C
 $tmp = Files.createTempDirectory("build")
 on-event exit { e -> (rm -r $tmp); e.exitCode == 0 ? null : "failed: " + e.error }
+
+# a script that Ctrl+C does not stop: the step is skipped, and the next ones run
+on-event int { e -> "skipped: " + e.line }
 ```
 
 - A handler that fails is reported with its id, name and origin (`on-event exit #2 (tmp, prompt): …`), and the others still run; `exit n` in a handler sets the exit code, as in bash.
-- After a signal they have `POWERJ_EXIT_TIMEOUT_MS` to finish, and the shell ends with the code of the signal (143 for `SIGTERM`). Nothing runs after `kill -9`. The other events (`int`, `err`, `cd`, `line-start`, `line-end`, `job-end`) are coming ([#265](https://github.com/yp44/powerj/issues/265), [on-event](docs/acceptance/on-event.md)).
+- Ctrl+C in a script cancels its line: without an `int` handler the script stops with 130; with one, it goes on with the next line, as bash after `trap … INT`, unless the handler calls `exit` (`on-event int { (exit 130) }`).
+- After a signal they have `POWERJ_EXIT_TIMEOUT_MS` to finish, and the shell ends with the code of the signal (143 for `SIGTERM`). Nothing runs after `kill -9`. The other events (`err`, `cd`, `line-start`, `line-end`, `job-end`) are coming ([#265](https://github.com/yp44/powerj/issues/265), [on-event](docs/acceptance/on-event.md)).
 
 **Language.** By default PowerJ follows the display language of the system (French → French, anything else → English). Precedence: system property `-Dpowerj.language`, then `POWERJ_LANG`, then the `language` key of `config.properties`, then the system ([i18n](docs/acceptance/i18n.md)).
 

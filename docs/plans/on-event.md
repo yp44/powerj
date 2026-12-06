@@ -55,7 +55,7 @@ changed before the last step:
 
 ## Steps
 1. **`on-event`, the `exit` event, the shutdown hook, the sealed `Event`** — done.
-2. `int` (`InterruptEvent`): interactive handlers after the cancellation; script mode, bash's semantics (Q1).
+2. **`int` (`InterruptEvent`)**: interactive handlers after the cancellation; script mode, bash's semantics (Q1) — done.
 3. `err` (`ErrorEvent`) and `--type`.
 4. `cd`, `line-start`, `line-end`, `job-end`.
 
@@ -79,13 +79,31 @@ FR-82 says `Status: partial` until step 4.
   exit handlers and the restoration of the terminal (FR-59) are tasks of one hook, the last added first: the terminal,
   opened before the shell, is restored after the handlers have written to it. JLine's own hook, which closed the terminal
   at the same time, is turned off (`org.jline.shutdownhook.disable`): ours closes it. The tests use `ProcessEnd.NONE`.
-- **Which signal**: `ProcessSignals` (core) records `TERM` and `HUP`, and `INT` in a script (the line editor has it in the
-  interactive shell), then calls the JVM's own handler, which ends the process with 143, 129 or 130 and runs the hooks.
+- **Which signal**: `ProcessSignals` (core) records `TERM` and `HUP` (`INT` in a script until step 2, which handles it),
+  then calls the JVM's own handler, which ends the process with 143 or 129 and runs the hooks.
   Through `sun.misc.Signal` by reflection, as JLine does: compiling against it is a warning that `-Werror` refuses, and
   only the core may use reflection (ArchUnit). A signal that the process ignores (`nohup`, `SIGINT` of a background job
   of a non-interactive shell) keeps being ignored; a platform without the signal (`HUP` on Windows) skips it.
 - **Completion**: the options, the events after `--event` or as the first argument (`exit,` too), the events and the
   names after `--remove`; `on-event exit { e -> e.` and `$_.` offer the fields of `ExitEvent`, `Event`'s for several events.
+
+## Step 2 — how it works
+- **Which line was cancelled**: Ctrl+C reaches `Supervisor.cancel()`, in the interactive shell (the handler of `Repl.run`)
+  as in a script; it now also records that it came, even when no command runs, and `Supervisor.interrupted()` tells it
+  once. A line is cancelled if `interrupted()` is true after it, or if it ended `Cancelled`. The outcome alone is not
+  enough: the terminal sends `SIGINT` to the native command too, which may end (code 130) before the thread of the line
+  is interrupted, and the line then ends as `Success`. Before a typed line, `interrupted()` forgets a Ctrl+C that came
+  while `$prompt` was computed or while the handlers of the previous line ran.
+- **Interactive**: `Repl.loop` runs the handlers after `^C` or the message of the abandoned command, then gives the prompt;
+  once per line, so the second Ctrl+C that abandons it runs them no more. `ProfileRunner` stops the profile, then calls the
+  same method outside of the prefix `profile.pj:3: ` of its errors.
+- **Script**: Ctrl+C used to reach the JVM's own handler, which ended the process (130) and ran the `exit` handlers from the
+  shutdown hook, while the line still ran. The script now takes `SIGINT` (`ProcessEnd.handle`, `ProcessSignals.handle`:
+  the handler that was there does not run) and calls `ScriptMode.interrupt()`, which cancels the line as the interactive
+  shell does. After a cancelled line: without an `int` handler, the end `End(130, null, "INT")`, so the `exit` handlers
+  run in the thread of the script, without a time limit, after the line has stopped; with one, the handlers, then the
+  next line (Q1), unless one called `exit`. A Ctrl+C during the handlers stops one of them: `interrupted()` is forgotten
+  after them. A process that ignores `SIGINT` keeps ignoring it.
 
 ## Tests
 `OnEventTest` (core: declaring, listing, `--name`, ids, `--remove`, the refusals, the parameter and `$_`, order, errors,
@@ -93,3 +111,8 @@ detached, `exit n`), `ErrorReporterTest` (the first blocking error, original exc
 `ExitHandlersTest` (codes of the signals, once, time limit), `ReplLoopTest`, `ReplTest` (profile origin and order),
 `ScriptModeTest` (end of script, blocking error, syntax error, `exit n`, origin, the hook after a normal end),
 `ExitSignalTest` (architecture module: a real `SIGTERM` to a child JVM, Linux and macOS), smoke test `ci/smoke/on-event.sh`.
+Step 2: `SupervisorTest` (a Ctrl+C is told once), `OnEventTest` (several events), `OnEventCompletionTest` (`InterruptEvent`,
+`Event`), `ReplLoopTest` (after the cancellation, not while typing, not before the line, the profile, `exit` in a handler),
+`ScriptModeTest` (with and without a handler, the last line, `exit`, Ctrl+C during a handler), `ExitSignalTest` (a real
+`SIGINT`, with and without a handler; skipped where the test process ignores `SIGINT`), the smoke test (`SIGINT` to the
+packaged launcher, under job control).

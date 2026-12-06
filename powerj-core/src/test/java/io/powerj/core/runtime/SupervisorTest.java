@@ -178,6 +178,17 @@ class SupervisorTest {
         assertThat(supervisor.run("ok", List::of)).isEqualTo(new Outcome.Success(List.of()));
     }
 
+    /** FR-82: a Ctrl+C is remembered until it is asked for, once, even if no command was running when it came. */
+    @Test
+    void interruptedTellsOnceThatACtrlCCame() {
+        assertThat(supervisor.interrupted()).isFalse();
+
+        supervisor.cancel();
+
+        assertThat(supervisor.interrupted()).isTrue();
+        assertThat(supervisor.interrupted()).isFalse();
+    }
+
     /** Deliberate: the test needs a {@link StackOverflowError} (FR-56). */
     @SuppressWarnings("InfiniteRecursion")
     private static int recurse(int depth) {
