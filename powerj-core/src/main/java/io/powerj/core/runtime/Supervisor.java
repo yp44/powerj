@@ -33,7 +33,7 @@ public final class Supervisor {
     }
 
     /** Stack of the execution threads: headroom for deeply nested expressions. */
-    private static final long STACK_SIZE = 16L * 1024 * 1024;
+    static final long STACK_SIZE = 16L * 1024 * 1024;
 
     /** Running command: its thread, its result, and the number of Ctrl+C received. */
     private record Running(Thread worker, CompletableFuture<Outcome> outcome, String commandLine, AtomicInteger cancels) { }
@@ -71,6 +71,26 @@ public final class Supervisor {
             return outcome.join();
         } finally {
             running = null;
+        }
+    }
+
+    /**
+     * Runs the task in the calling thread and returns its result as {@link #run} would; never throws an exception. For
+     * the handlers of {@code on-event} that run inside a line ({@code cd}, FR-82) or on a thread of their own
+     * ({@code job-end}): a second {@code run} would replace the command that Ctrl+C reaches. Ctrl+C interrupts the
+     * thread: the task ends {@link Outcome.Cancelled}, and the thread stays interrupted, so the line stops too.
+     *
+     * @param commandLine what runs, for the log
+     */
+    public static Outcome inline(String commandLine, Task task) {
+        try {
+            return new Outcome.Success(task.execute());
+        } catch (Throwable t) {
+            Outcome outcome = classify(commandLine, t);
+            if (outcome instanceof Outcome.Cancelled) {
+                Thread.currentThread().interrupt();
+            }
+            return outcome;
         }
     }
 
@@ -127,13 +147,17 @@ public final class Supervisor {
     }
 
     private Outcome failureOf(String commandLine, Throwable t) {
+        if (t instanceof OutOfMemoryError) {
+            memoryReserve = null;
+        }
+        return classify(commandLine, t);
+    }
+
+    private static Outcome classify(String commandLine, Throwable t) {
         return switch (t) {
             case InterruptedException _, CancellationException _ -> new Outcome.Cancelled();
             case PjException e -> new Outcome.Failure(e.error());
-            case OutOfMemoryError e -> {
-                memoryReserve = null;
-                yield new Outcome.Failure(PjError.of(messageOf(e), e));
-            }
+            case OutOfMemoryError e -> new Outcome.Failure(PjError.of(messageOf(e), e));
             case StackOverflowError e -> new Outcome.Failure(PjError.of(messageOf(e), e));
             case LinkageError e -> new Outcome.Failure(PjError.of(messageOf(e), e));
             default -> {

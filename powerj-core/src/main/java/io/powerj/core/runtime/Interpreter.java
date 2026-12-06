@@ -1,5 +1,7 @@
 package io.powerj.core.runtime;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -11,6 +13,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
 
 import io.powerj.core.command.Help;
 import io.powerj.core.command.CmdletRegistry;
@@ -62,6 +68,10 @@ public final class Interpreter implements CommandCatalog {
     private volatile String lastLine;
     /** How the last line executed failed, for the {@code err} handlers; {@code null} if it did not, or if none waits. */
     private volatile ErrorEvent failure;
+    /** Where the output of the {@code job-end} handlers goes, in one text; {@code null}: straight to {@link #io}. */
+    private volatile Consumer<String> asynchronousOutput;
+    /** The thread of the {@code job-end} handlers, created when the first one is needed (FR-82). */
+    private ExecutorService jobEnds;
 
     /**
      * @param extraBuiltins built-in commands provided by the shell (e.g. {@code history})
@@ -93,7 +103,7 @@ public final class Interpreter implements CommandCatalog {
         this.perf = measuring;
         this.modules = new ModuleLoader(registry, Collections.unmodifiableSet(builtins.keySet()));
         // The order is the one of the overview printed by `help`; the shell's own commands come before `exit`.
-        builtins.put("cd", Builtins::cd);
+        builtins.put("cd", this::cd);
         builtins.put("pwd", Builtins::pwd);
         builtins.put("which", Builtins.which(this::resolution));
         builtins.put("help", (args, _) -> Help.run(args, registry, List.copyOf(builtins.keySet()), session.java()));
@@ -108,6 +118,15 @@ public final class Interpreter implements CommandCatalog {
         this.executor = new PipelineExecutor(session, io, resolution, nativeRunner, evaluator, reporter,
                 () -> observer);
         this.preview = new PreviewMode(this::parseContext, executor, this::previewSettings);
+        session.jobs().onEnd(this::jobEnded);
+    }
+
+    /**
+     * Where what the {@code job-end} handlers show goes (FR-82): they run while the user types, so the shell prints it
+     * above the line being typed. Without one, it goes to the outputs of the shell as it comes.
+     */
+    public void asynchronousOutput(Consumer<String> output) {
+        this.asynchronousOutput = output;
     }
 
     /** Consent asked before loading a module that uses native code (FR-77); none by default: it is not loaded. */
@@ -340,13 +359,22 @@ public final class Interpreter implements CommandCatalog {
      * Without a handler for the event, nothing is created.
      */
     public void fire(Event event, Supervisor supervisor) {
+        fire(event, io, supervisor::run);
+    }
+
+    /**
+     * Runs the handlers of the event as {@link #fire(Event, Supervisor)} does, each with {@code runner}, and shows what
+     * they give on {@code shown}. With {@link Supervisor#inline}, a Ctrl+C that stops a handler stops the line that runs
+     * it too: the next handlers do not run.
+     */
+    private void fire(Event event, ShellIo shown, BiFunction<String, Supervisor.Task, Outcome> runner) {
         for (EventHandler handler : session.eventHandlers().toRun(event)) {
             String label = OnEvent.NAME + " " + handler.label();
-            Outcome outcome = supervisor.run(label, () -> {
+            Outcome outcome = runner.apply(label, () -> {
                 session.lines().detached(() -> {
                     Object value = OnEvent.call(handler.action(), event);
                     if (value != null) {
-                        try (var output = new StatementOutput(io, Optional.empty(), ExecutionObserver.NONE)) {
+                        try (var output = new StatementOutput(shown, Optional.empty(), ExecutionObserver.NONE)) {
                             output.accept(value);
                         }
                     }
@@ -362,10 +390,60 @@ public final class Interpreter implements CommandCatalog {
                 case Outcome.Abandoned _ -> Messages.get("onEvent.abandoned");
             };
             if (problem != null) {
-                io.errors().accept(Messages.get("onEvent.handlerFailed", label, problem));
+                shown.errors().accept(Messages.get("onEvent.handlerFailed", label, problem));
+            }
+            if (Thread.currentThread().isInterrupted()) {
+                break; // Ctrl+C stopped a handler that runs in the line (Supervisor.inline): the line stops
             }
         }
-        io.out().flush();
+        shown.out().flush();
+    }
+
+    /**
+     * {@code cd} (FR-04b), then the {@code cd} handlers if the directory changed (FR-82). They run at once, in the line:
+     * the next statement sees what they set ({@code cd proj && mvn package}). A {@code cd} of a handler or of
+     * {@code $prompt}, which run outside of any line, runs none.
+     */
+    private List<Object> cd(List<Object> args, Session s) {
+        Path before = s.currentDirectory();
+        List<Object> result = Builtins.cd(args, s);
+        Path after = s.currentDirectory();
+        if (!after.equals(before) && s.eventHandlers().has(ShellEvent.CD) && !s.lines().stale()) {
+            fire(CdEvent.of(lastLine, after, before), io, Supervisor::inline);
+        }
+        return result;
+    }
+
+    /**
+     * A background job has ended (FR-75): the {@code job-end} handlers run at once (FR-82), one job after the other, on a
+     * thread of their own, since the shell may be waiting for a line. Ctrl+C does not reach them.
+     */
+    private void jobEnded(Job job) {
+        if (session.eventHandlers().has(ShellEvent.JOB_END)) {
+            jobEnds().execute(() -> {
+                Consumer<String> output = asynchronousOutput;
+                if (output == null) {
+                    fire(JobEvent.of(job), io, Supervisor::inline);
+                    return;
+                }
+                var text = new StringWriter();
+                var buffer = new PrintWriter(text);
+                fire(JobEvent.of(job), new ShellIo(buffer, buffer::println, false, io.width(), ConsoleInput.NONE,
+                        io.colors()), Supervisor::inline);
+                String shown = text.toString().stripTrailing();
+                if (!shown.isEmpty()) {
+                    output.accept(shown);
+                }
+            });
+        }
+    }
+
+    private synchronized ExecutorService jobEnds() {
+        if (jobEnds == null) {
+            jobEnds = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("powerj-job-end").daemon()
+                    .stackSize(Supervisor.STACK_SIZE).factory());
+        }
+        return jobEnds;
     }
 
     /** Perf mode (FR-76): {@code true} while the lines executed are measured. */

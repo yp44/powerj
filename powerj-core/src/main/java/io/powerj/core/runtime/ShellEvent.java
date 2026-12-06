@@ -15,7 +15,15 @@ public enum ShellEvent {
     /** Ctrl+C cancelled a line. */
     INT("int", InterruptEvent.class),
     /** A line failed. */
-    ERR("err", ErrorEvent.class);
+    ERR("err", ErrorEvent.class),
+    /** The current directory has changed. */
+    CD("cd", CdEvent.class),
+    /** A line typed at the prompt begins. */
+    LINE_START("line-start", LineStartEvent.class),
+    /** A line typed at the prompt has ended. */
+    LINE_END("line-end", LineEndEvent.class),
+    /** A background job has ended. */
+    JOB_END("job-end", JobEvent.class);
 
     private final String text;
     private final Class<? extends Event> type;

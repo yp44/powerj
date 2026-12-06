@@ -189,6 +189,34 @@ class SupervisorTest {
         assertThat(supervisor.interrupted()).isFalse();
     }
 
+    /** FR-82: a handler that runs in the line ({@code cd}) runs in the calling thread, with the outcomes of {@code run}. */
+    @Test
+    void inlineRunsInTheCallingThread() {
+        Thread caller = Thread.currentThread();
+
+        assertThat(Supervisor.inline("ok", () -> List.of(Thread.currentThread() == caller)))
+                .isEqualTo(new Outcome.Success(List.of(true)));
+        assertThat(Supervisor.inline("ko", () -> {
+            throw new PjException("broken");
+        })).isInstanceOfSatisfying(Outcome.Failure.class, f -> assertThat(f.error().message()).isEqualTo("broken"));
+        assertThat(Supervisor.inline("deep", () -> List.of(recurse(0)))).isInstanceOf(Outcome.Failure.class);
+    }
+
+    /** FR-82: Ctrl+C stops a handler run inline, and the thread stays interrupted, so that its line stops too. */
+    @Test
+    void aHandlerCancelledInlineLeavesTheThreadInterrupted() {
+        try {
+            Outcome outcome = Supervisor.inline("sleep", () -> {
+                throw new InterruptedException(); // as Thread.sleep throws it: the flag cleared
+            });
+
+            assertThat(outcome).isEqualTo(new Outcome.Cancelled());
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     /** Deliberate: the test needs a {@link StackOverflowError} (FR-56). */
     @SuppressWarnings("InfiniteRecursion")
     private static int recurse(int depth) {

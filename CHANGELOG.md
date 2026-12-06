@@ -1816,6 +1816,32 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   fails, `--type`, its refusals), `OnEventCompletionTest`, `ReplLoopTest` (after the error, in the profile),
   `ScriptModeTest` (err then exit, `exit` in a handler, a native command, a non-blocking error).
 
+### Added (`on-event cd`, `line-start`, `line-end`, `job-end`: last step of [#265](https://github.com/yp44/powerj/issues/265))
+- **`on-event cd` runs a block when `cd` changes the current directory** (FR-82, FR-04b): at the prompt, in `profile.pj`
+  or in a script, right after the change and before the next statement of the line, so `cd proj && mvn package` already
+  sees what the handler set. A `cd` to the current directory, a `cd` that fails, the start-up `--cd` and a `cd` of
+  `$prompt` or of a handler run none. The block receives `CdEvent(name, line, directory, previous)`. The handlers run in
+  the line of the `cd` (`Supervisor.inline`): Ctrl+C stops the handler and the line, and the next handlers do not run.
+- **`on-event line-start` and `on-event line-end` run around each line typed at the prompt** that is not blank, as zsh's
+  `preexec` and `precmd`; never for the lines of the profile or of a script (decision 5 of #265), nor the preview or
+  `$prompt`. `line-start` comes after the history expansion; a handler that fails does not prevent the line, one that
+  calls `exit` ends the shell before it. `line-end` comes after the `int` or `err` handlers of the line and before the
+  prompt, not after `exit`. They receive `LineStartEvent(name, line)` and `LineEndEvent(name, line, duration, succeeded,
+  cancelled)`. A slow `line-end` handler delays the prompt until it ends or Ctrl+C stops it (decision 7).
+- **`on-event job-end` runs a block as soon as a background job ends** (FR-82, FR-75), not at the next prompt (decision
+  6): `Jobs` tells the interpreter, which runs the handlers on a thread of its own, `powerj-job-end`, one job after the
+  other. In the interactive shell, what they show is printed above the line being typed (`LineReader.printAbove`); in a
+  script, it goes to the outputs. The `[1] done …` notice stays. The block receives `JobEvent(name, line, job)`.
+- `on-event` and `help on-event` list the seven events; completion offers the fields of each record. FR-82 is complete;
+  the signals `term`, `hup` and `usr1` are #266.
+- `CdEvent`, `LineStartEvent`, `LineEndEvent`, `JobEvent` (`powerj-core`); `Supervisor.inline`, which runs a task in the
+  calling thread with the outcomes of `run`; `Jobs.onEnd`; `Interpreter.asynchronousOutput`. The specification updates
+  FR-04b, FR-75 and FR-82; the plan, the acceptance sheet and the README have the events.
+- Tests: `OnCdEventTest` (9), `OnJobEndEventTest` (4, Linux and macOS), `JobsTest`, `SupervisorTest` (`inline`),
+  `OnEventCompletionTest`, `ReplLoopTest` (the order around a line, after `err` and `int`, a failing `line-start`, `exit`
+  in `line-start`, Ctrl+C in a slow `line-end`, the profile), `ScriptModeTest` (a script runs `cd`, not the line
+  handlers).
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

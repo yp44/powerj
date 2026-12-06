@@ -329,4 +329,17 @@ class ScriptModeTest {
         assertThat(errors).singleElement().asString().startsWith("on-event int #1 (deploy.pj:1): ");
         assertThat(output()).isEqualTo("next\n");
     }
+
+    /** FR-82: a cd of a script runs the cd handlers; a script runs no line-start or line-end handler (decision 5). */
+    @Test
+    void aScriptRunsTheCdHandlersButNoLineHandler() throws Exception {
+        java.nio.file.Files.createDirectories(tmp.resolve("sub"));
+
+        int code = runFile("deploy.pj", "on-event line-start { \"start\" }", "on-event line-end { \"end\" }",
+                "on-event cd { e -> \"in \" + e.directory.fileName }", "cd sub", "\"done\"");
+
+        assertThat(code).isZero();
+        assertThat(output()).isEqualTo("in sub\ndone\n");
+        assertThat(errors).isEmpty();
+    }
 }

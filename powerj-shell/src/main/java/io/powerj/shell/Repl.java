@@ -3,6 +3,7 @@ package io.powerj.shell;
 import java.io.IOError;
 import java.io.PrintWriter;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.logging.Level;
@@ -17,8 +18,11 @@ import io.powerj.core.error.ErrorLocation;
 import io.powerj.core.error.PjException;
 import io.powerj.core.runtime.InterruptEvent;
 import io.powerj.core.runtime.Interpreter;
+import io.powerj.core.runtime.LineEndEvent;
+import io.powerj.core.runtime.LineStartEvent;
 import io.powerj.core.runtime.Outcome;
 import io.powerj.core.runtime.Session;
+import io.powerj.core.runtime.ShellEvent;
 import io.powerj.core.runtime.Supervisor;
 
 /**
@@ -100,6 +104,10 @@ public final class Repl {
      * (FR-82). Ctrl+C during execution cancels the command without leaving the shell (FR-03), then the {@code int}
      * handlers run; during a handler, it stops that handler; during input, the line editor reports it and the line is
      * only cleared. The handler of the signal that was there is put back when the exit handlers have run.
+     * <p>
+     * Around each line typed that is not blank, the {@code line-start} handlers run before it and the {@code line-end}
+     * handlers after it, after those of {@code int} or {@code err} and before the next prompt (FR-82). Not after
+     * {@code exit}: the {@code exit} handlers come then.
      *
      * @return the shell's exit code: that of {@code exit n}, possibly called by a handler
      */
@@ -144,11 +152,21 @@ public final class Repl {
             } finally {
                 afterInput.run();
             }
-            supervisor.interrupted(); // a Ctrl+C that came before the line, while $prompt was computed, is not the line's
+            boolean typed = !line.isBlank();
+            if (typed && session.eventHandlers().has(ShellEvent.LINE_START)) {
+                interpreter.fire(LineStartEvent.of(line), supervisor); // a handler that fails does not prevent the line
+                if (session.exitRequest().isPresent()) {
+                    break;
+                }
+            }
+            // a Ctrl+C that came before the line, while $prompt or the line-start handlers ran, is not the line's
+            supervisor.interrupted();
+            long start = System.nanoTime();
             Outcome outcome = supervisor.run(line, () -> {
                 execute(line, Interpreter.PROMPT);
                 return List.of();
             });
+            Duration duration = Duration.ofNanos(System.nanoTime() - start);
             boolean interrupted = supervisor.interrupted() || outcome instanceof Outcome.Cancelled;
             switch (outcome) {
                 case Outcome.Success _ -> { }
@@ -167,6 +185,10 @@ public final class Repl {
                 interrupted(line);
             } else {
                 ended(line, outcome);
+            }
+            if (typed && session.exitRequest().isEmpty() && session.eventHandlers().has(ShellEvent.LINE_END)) {
+                boolean succeeded = !interrupted && outcome instanceof Outcome.Success && session.lastSucceeded();
+                interpreter.fire(LineEndEvent.of(line, duration, succeeded, interrupted), supervisor);
             }
         }
         return session.exitRequest().getAsInt();
