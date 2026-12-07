@@ -15,6 +15,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.powerj.core.command.CmdletRegistry;
@@ -260,6 +262,35 @@ class ExitHandlersTest {
         assertThat(output()).isEqualTo("bye\n");
         assertThat(took).as("two thirds waited for the turn").isBetween(550L, 5_000L);
         assertThat(errors).isEmpty();
+    }
+
+    /**
+     * Second review of #268: the shell ends by itself while the job-end handler of a job that ended runs, and it waits for
+     * it; a signal that comes then stops that handler, as it stops a line, and runs the exit handlers with its code. The end
+     * by itself then waits for them.
+     */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // sleep
+    void aSignalWhileTheJobEndHandlersOfTheEndRunStopsThemThenRunsTheExitHandlers() throws Exception {
+        interpreter.jobEnds(supervisor, null); // as the shell does: Ctrl+C, and the hook, reach them
+        var started = new CountDownLatch(1);
+        interpreter.session().setVariable("started", started);
+        declare("on-event job-end { e -> $started.countDown(); Thread.sleep(60000) } --name slow");
+        declare("on-event exit { e -> e.signal + \" \" + e.exitCode } --name bye");
+        declare("/bin/sleep 0.1 &"); // the session has no PATH
+        assertThat(started.await(20, TimeUnit.SECONDS)).isTrue();
+        var returned = new CountDownLatch(1);
+        Thread.ofVirtual().start(() -> {
+            handlers.run(0, null, null); // the end of the input: the job-end handler that runs comes first
+            returned.countDown();
+        });
+        assertThat(returned.await(300, TimeUnit.MILLISECONDS)).as("it waits for the job-end handler").isFalse();
+
+        handlers.atShutdown("TERM");
+
+        assertThat(returned.await(20, TimeUnit.SECONDS)).isTrue();
+        assertThat(output()).endsWith("TERM 143\n");
+        assertThat(errors).containsExactly("on-event job-end slow (prompt): interrupted");
     }
 
     /** Once the handlers start, the shell ends: the handlers of other events no longer run (review of #268). */

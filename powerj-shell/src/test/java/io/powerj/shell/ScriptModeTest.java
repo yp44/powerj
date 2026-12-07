@@ -214,6 +214,20 @@ class ScriptModeTest {
         assertThat(output()).startsWith("[1] ").endsWith("\nline starts\nline ends\njob 1 ended\nnext line\n");
     }
 
+    /**
+     * Second review of #268: a job that ends during the last line runs its job-end handler when the script ends, before the
+     * exit handlers (FR-82). Its handler waited for the turn, and the end of the script skipped it.
+     */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // sleep
+    void aJobThatEndsDuringTheLastLineRunsItsHandlerBeforeTheExitHandlers() {
+        int code = runFile("deploy.pj", "on-event job-end { e -> \"job \" + e.job.id + \" ended\" } --name told",
+                "on-event exit { \"exit handlers\" } --name bye", "sleep 0.1 &", "Thread.sleep(1500)");
+
+        assertThat(code).isZero();
+        assertThat(output()).startsWith("[1] ").endsWith("\njob 1 ended\nexit handlers\n");
+    }
+
     /** Amendment 1 of #265: a script can always remove what it may have declared, and goes on. */
     @Test
     void aScriptRemovesAHandlerThatDoesNotExistAndGoesOn() {

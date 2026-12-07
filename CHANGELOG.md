@@ -1917,6 +1917,12 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - **Windows in the acceptance sheet**: the console window closed during a native command, Ctrl+C in a script (taken by
   `JvmSignals.handle("INT")`), and the missing `HUP`. The plan records that Q1, Q2 and Q4 of #265 are approved, no
   longer applied as recommendations.
+- **A job that ends during the last line of a script runs its `job-end` handlers** (second review of #268, FR-82): they
+  waited for the turn, and the end of the script skipped them, at random (the smoke test failed on macOS). When the shell
+  ends by itself, `ExitHandlers.run` now calls `Interpreter.awaitJobEnds()` first: no other job is queued, and the
+  handlers of those that ended run, then the `exit` handlers; a signal that comes meanwhile stops them as it stops a
+  line. FR-82 and `help on-event` say that nothing limits their time then: a script without a terminal waits for a
+  handler that never ends. Tests: `ScriptModeTest`, `ReplLoopTest`, `ExitHandlersTest`, `OnJobEndEventTest`.
 - The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
   later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
   as the other writes of an abandoned line are.

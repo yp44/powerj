@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -93,6 +94,8 @@ public final class Interpreter implements CommandCatalog {
     private volatile Set<EventHandler> ranAtStartup;
     /** The thread of the {@code job-end} handlers, created when the first one is needed (FR-82). */
     private ExecutorService jobEnds;
+    /** {@code true} once {@link #awaitJobEnds()} was called: a job that ends runs no handler. Guarded by {@code this}. */
+    private boolean jobEndsClosed;
 
     /**
      * @param extraBuiltins built-in commands provided by the shell (e.g. {@code history})
@@ -529,7 +532,8 @@ public final class Interpreter implements CommandCatalog {
     /**
      * A background job has ended (FR-75): the {@code job-end} handlers run as soon as no line runs (FR-82), one job after
      * the other, on a thread of their own, since the shell may be waiting for a line; see {@link #jobEnds}. If the
-     * handlers of a job before still run, a message says that this job's wait for them.
+     * handlers of a job before still run, a message says that this job's wait for them. Once the shell ends by itself
+     * ({@link #awaitJobEnds()}), or by a signal ({@link #end()}), a job that ends runs none.
      */
     private void jobEnded(Job job) {
         if (ending || !session.eventHandlers().has(ShellEvent.JOB_END)) {
@@ -538,15 +542,47 @@ public final class Interpreter implements CommandCatalog {
         if (jobEndRunning.get()) {
             show(Messages.get("onEvent.jobEndWaits", job.id()));
         }
-        jobEnds().execute(() -> {
-            try (var _ = turn()) {
-                jobEndRunning.set(true);
-                runJobEnd(job);
-            } finally {
-                jobEndRunning.set(false);
-                Thread.interrupted(); // a Ctrl+C that stopped an inline handler stops nothing else of this thread
+        synchronized (this) { // with awaitJobEnds: a job is queued before it closes, or not at all
+            if (jobEndsClosed) {
+                return;
             }
-        });
+            jobEnds().execute(() -> {
+                if (ending) {
+                    return; // a signal ends the shell: no need to wait for the turn, the handlers would be skipped
+                }
+                try (var _ = turn()) {
+                    jobEndRunning.set(true);
+                    runJobEnd(job);
+                } finally {
+                    jobEndRunning.set(false);
+                    Thread.interrupted(); // a Ctrl+C that stopped an inline handler stops nothing else of this thread
+                }
+            });
+        }
+    }
+
+    /**
+     * The shell ends by itself (FR-82): the {@code job-end} handlers of the jobs that have already ended run now, before
+     * the {@code exit} handlers; this returns once they have run. A job that ends from now on runs none. Called without
+     * the {@linkplain #turn() turn}, which they wait for: each runs under the supervisor of {@link #jobEnds}, which Ctrl+C
+     * reaches, and none has a time limit.
+     */
+    public void awaitJobEnds() {
+        ExecutorService queue;
+        synchronized (this) {
+            jobEndsClosed = true;
+            queue = jobEnds;
+        }
+        if (queue == null) {
+            return; // no job-end handler ever ran
+        }
+        try {
+            queue.submit(() -> { }).get(); // one thread, in order: the handlers queued before have run
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            throw new IllegalStateException(e); // an empty task does not fail
+        }
     }
 
     private void runJobEnd(Job job) {

@@ -60,8 +60,8 @@ set -e
 cat "$WORK/int.txt"
 [ "$code" -eq 0 ] || { echo "expected exit code 0 after SIGINT and the int handler, got $code" >&2; exit 1; }
 expect "$WORK/int.txt" "int true" "next"
-# cd and job-end: the cd handler runs before the rest of the line, the job-end handler as soon as the job ends, without
-# waiting for a line.
+# cd and job-end: the cd handler runs before the rest of the line; the job-end handler runs between two lines, and at the
+# latest before the exit handlers: here the job often ends during the last line (the review of #268 saw it lost on macOS).
 mkdir -p "$WORK/cd-demo"
 cat > "$WORK/events.pj" <<PJ
 on-event cd { e -> "cd " + e.directory.fileName } --name where
