@@ -1741,198 +1741,81 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `onlyTheLocalsDeclaredBeforeTheCursorAtTheTopLevelOfABlockCount`), `HighlightsTest.parenthesizedLocalVariablesAreNotCommands`,
   `CompletionsTest.localVariablesAndTheirMembers` (`powerj-shell`).
 
-### Added (handlers of the shell's events: `on-event exit { … }`, first step of [#265](https://github.com/yp44/powerj/issues/265))
-- **`on-event` runs a block when the shell ends**, whatever ends it (FR-82): `exit`, Ctrl+D, the end of the input or a
-  terminal that is gone; the last line of a script, `exit`, the terminating error that stops it; a signal that ends the
-  process: `SIGTERM`, `SIGHUP`, the console window closed, and Ctrl+C in a script. `$tmp = Files.createTempDirectory("b");
-  on-event exit { (rm -r $tmp) }` cleans up after a script that fails; `on-event exit { (jobs | kill) }` in `profile.pj`
-  stops the background jobs, which otherwise keep running after the shell (FR-75).
-- **The handlers add up**, unlike bash's `trap`: one typed at the prompt does not replace the profile's. They run from the
-  last declared to the first, once, each under the supervisor (Ctrl+C stops one, the next ones run), outside of any line,
-  as `$prompt` (`$?`, `$exit`, `$last`, `$errors` do not change). `--name` replaces a handler in place, `--remove` takes an
-  id, a name or an event, and `on-event` alone lists them as `EventHandler(id, event, name, action, origin)` records, with
-  where each was declared (`profile.pj:3`, `prompt`, `deploy.pj:12`, `-c`). The arguments are bound as a cmdlet's
-  (`on-event --event exit --action { … }`); an unknown event, an action that is not a block, a lambda of two parameters, a
-  name that is a number or an event are refused with a message that says what to write (English and French).
-- **The block receives the event**: `{ e -> e.exitCode }`, or `$_`. `Event` is a sealed interface (`name`, `line`) with one
-  record per event; `ExitEvent` adds `exitCode`, `error` (the exception that stopped a script, as `$errors` keeps it) and
-  `signal` (`TERM`, `HUP`, `INT`, or `null`). Completion offers its fields after `on-event exit { e -> e.`, and the options
-  and the events of `on-event`.
-- **Errors and exit code**: a handler that fails is reported as `on-event exit #2 (tmp, prompt): …` and the others still
-  run; `exit n` in a handler sets the exit code, as in bash.
-- **Signals**: the shutdown hook runs the handlers within `POWERJ_EXIT_TIMEOUT_MS` (default 3000 ms, at most 30000), and
-  the process still ends with 128 + the number of the signal (143 for `SIGTERM`). A signal that the process ignores
-  (`nohup`) stays ignored.
-- **Changed: one shutdown hook.** The JVM starts its hooks together and in no order; the exit handlers and the restoration
-  of the terminal (FR-59) are now tasks of one hook, the terminal last, and JLine's own hook, which closed the terminal at
-  the same time, is turned off. `ShellBootstrap` takes a `ProcessEnd` (hook and signals; `NONE` in the tests).
-- `OnEvent`, `EventHandlers`, `EventHandler`, `Event`, `ExitEvent`, `ShellEvent` (`powerj-core`);
-  `ExitHandlers`, `ProcessEnd`, `SystemProcessEnd`, `JvmSignals` (`powerj-shell`); `Interpreter.execute(line, origin)`, `fire`,
-  `lastLine`, `blockingError`. The specification has FR-82 (`Status: partial`) and updates FR-04, FR-04d, FR-59, FR-75;
-  plan [on-event.md](docs/plans/on-event.md); acceptance sheet [on-event.md](docs/acceptance/on-event.md); README. The
-  events `int`, `err`, `cd`, `line-start`, `line-end` and `job-end` are the next steps.
-- Tests: `OnEventTest` (19), `OnEventCompletionTest` (5), `ExitHandlersTest` (6), `ErrorReporterTest` (the first blocking
-  error), `ReplLoopTest` (3), `ReplTest.aHandlerOfTheProfileKnowsWhereItWasDeclared`, `ScriptModeTest` (6),
-  `ExitSignalTest` (a real `SIGTERM` to a child JVM, Linux and macOS); smoke test `ci/smoke/on-event.sh`.
-
-### Added (`on-event int { … }`: Ctrl+C cancels a line, second step of [#265](https://github.com/yp44/powerj/issues/265))
-- **`on-event int` runs a block after Ctrl+C cancels a line** (FR-82), typed at the prompt, of `profile.pj` or of a
-  script: once per line, not again on the second Ctrl+C that abandons it, after `^C`. The cancellation itself does not
-  change (FR-03). The block receives `InterruptEvent(name, line)`, `line` being the cancelled line; completion offers its
-  fields. Ctrl+C while a line is typed only clears it and runs nothing; Ctrl+C during a handler stops that handler only.
-- **Changed: Ctrl+C in a script cancels its line** instead of ending the JVM at once, as in the interactive shell; a second
-  one abandons it. Without an `int` handler the script then stops with 130, after its `exit` handlers, which now run
-  without a time limit and after the line has stopped (`e.signal` is `INT`). With one, as bash after `trap … INT` (open
-  question 1 of #265), the handlers run and the script goes on with the next line, unless one calls `exit n`. A script
-  whose last line was cancelled ends with 130. A script started with `SIGINT` ignored keeps ignoring it.
-- A line counts as cancelled when Ctrl+C came while it ran, even if it ended by itself: the `SIGINT` of the terminal
-  reaches its native command too, which can end before the line sees the cancellation. `Supervisor.interrupted()` tells
-  it; `JvmSignals.handle` takes a signal instead of letting it end the process (`ProcessEnd.handle`).
-- `InterruptEvent` (`powerj-core`); the specification updates FR-03, FR-04d and FR-82; the plan, the acceptance sheet,
-  the README and the smoke test have the event.
-- Tests: `SupervisorTest.interruptedTellsOnceThatACtrlCCame`, `OnEventTest.aHandlerOfSeveralEventsIsOneHandlerPerEvent`,
-  `OnEventCompletionTest`, `ReplLoopTest` (5: after the cancellation, not while typing, not before the line, in the profile,
-  `exit` in a handler), `ScriptModeTest` (5: with and without a handler, the last line, `exit`, Ctrl+C during a handler),
-  `ExitHandlersTest`, `ExitSignalTest` (a real `SIGINT` to a child JVM, with and without a handler); `ci/smoke/on-event.sh`
-  sends `SIGINT` to the packaged launcher.
-
-### Added (`on-event err [--type …] { … }`: a line fails, third step of [#265](https://github.com/yp44/powerj/issues/265))
-- **`on-event err` runs a block after a line fails** (FR-82), typed at the prompt, of `profile.pj` or of a script, as
-  bash's `ERR`: its last statement that ran failed, and no `&&` or `||` after it tested it (`a || b` that recovers runs
-  nothing; `a; false` does). The statement failed with a terminating error or a native command that returned a code
-  other than 0, or the line did not parse; an object that a stage skips (a non-blocking error) does not count, so `err`
-  runs at most once per line. The block receives `ErrorEvent(name, line, exitCode, error)`: the code of the native command,
-  the original exception of the statement (as `$errors` keeps it). It runs after the error message, outside of the line:
-  `$?`, `$exit`, `$errors` stay those of the failed line. In a script, the error that stops it runs the `err` handlers,
-  then the `exit` handlers; `exit n` in one sets the code, as `trap 'exit n' ERR`.
-- **`--type IOException,TimeoutException`**: the handler runs only when the error is an instance of one of the classes,
-  subclasses included, as a multi-catch; resolved once with the imports of the session. An unknown class, a class that is
-  not a `Throwable` and `--type` with another event are refused. `on-event` lists it in a new `type` column
-  (`EventHandler(id, event, name, type, action, origin)`).
-- `ErrorEvent`, `ErrorTypes` (`powerj-core`); `Interpreter.failure(line, outcome)`; the error reporter keeps the error of
-  each statement. The specification updates FR-04d and FR-82; the plan, the acceptance sheet and the README have the
-  event.
-- Tests: `OnErrorEventTest` (10: which failure counts, the event, a syntax error, Ctrl+C, no handler, a handler that
-  fails, `--type`, its refusals), `OnEventCompletionTest`, `ReplLoopTest` (after the error, in the profile),
-  `ScriptModeTest` (err then exit, `exit` in a handler, a native command, a non-blocking error).
-
-### Added (`on-event cd`, `line-start`, `line-end`, `job-end`: last step of [#265](https://github.com/yp44/powerj/issues/265))
-- **`on-event cd` runs a block when `cd` changes the current directory** (FR-82, FR-04b): at the prompt, in `profile.pj`
-  or in a script, right after the change and before the next statement of the line, so `cd proj && mvn package` already
-  sees what the handler set. A `cd` to the current directory, a `cd` that fails, the start-up `--cd` and a `cd` of
-  `$prompt` or of a handler run none. The block receives `CdEvent(name, line, directory, previous)`. The handlers run in
-  the line of the `cd` (`Supervisor.inline`): Ctrl+C stops the handler and the line, and the next handlers do not run.
-- **`on-event line-start` and `on-event line-end` run around each line typed at the prompt** that is not blank, as zsh's
-  `preexec` and `precmd`; never for the lines of the profile or of a script (decision 5 of #265), nor the preview or
-  `$prompt`. `line-start` comes after the history expansion; a handler that fails does not prevent the line, one that
-  calls `exit` ends the shell before it. `line-end` comes after the `int` or `err` handlers of the line and before the
-  prompt, not after `exit`. They receive `LineStartEvent(name, line)` and `LineEndEvent(name, line, duration, succeeded,
-  cancelled)`. A slow `line-end` handler delays the prompt until it ends or Ctrl+C stops it (decision 7).
-- **`on-event job-end` runs a block as soon as a background job ends** (FR-82, FR-75), not at the next prompt (decision
-  6): `Jobs` tells the interpreter, which runs the handlers on a thread of its own, `powerj-job-end`, one job after the
-  other. In the interactive shell, what they show is printed above the line being typed (`LineReader.printAbove`); in a
-  script, it goes to the outputs. The `[1] done …` notice stays. The block receives `JobEvent(name, line, job)`.
-- `on-event` and `help on-event` list the seven events; completion offers the fields of each record. FR-82 is complete;
-  the signals `term`, `hup` and `usr1` are #266.
-- `CdEvent`, `LineStartEvent`, `LineEndEvent`, `JobEvent` (`powerj-core`); `Supervisor.inline`, which runs a task in the
-  calling thread with the outcomes of `run`; `Jobs.onEnd`; `Interpreter.asynchronousOutput`. The specification updates
-  FR-04b, FR-75 and FR-82; the plan, the acceptance sheet and the README have the events.
-- Tests: `OnCdEventTest` (9), `OnJobEndEventTest` (4, Linux and macOS), `JobsTest`, `SupervisorTest` (`inline`),
-  `OnEventCompletionTest`, `ReplLoopTest` (the order around a line, after `err` and `int`, a failing `line-start`, `exit`
-  in `line-start`, Ctrl+C in a slow `line-end`, the profile), `ScriptModeTest` (a script runs `cd`, not the line
-  handlers).
-
-### Changed (named handlers, amendment 1 of [#265](https://github.com/yp44/powerj/issues/265), review of #268)
-- **Every handler of `on-event` has a name, unique in the session** (FR-82): `on-event exit { … }` without `--name` is
-  refused, with a message that shows how to write it. A name is a letter, then letters, digits, `_` or `-`,
-  case-sensitive, and may be an event's. Declaring a name that exists replaces its handler where it stands, without an
-  error: its events, `--type`, action and origin are the new ones, so running the profile again or a script twice adds no
-  duplicate. One handler may cover several events (`--event exit,int --name bye`).
-- **No more ids**: the list shows `EventHandler(name, events, type, action, origin)`, where `events` (the new `Events`)
-  shows as `exit, int` and answers `contains("exit")`, so `on-event | where { $_.events.contains("exit") }` works. An id
-  given back to a handler declared later could make a script remove the wrong one.
-- **`--remove <name>[,<name>…]`** takes names only; a name that no handler has is skipped, so a script can always run it.
-  Removing every handler of an event by its name is dropped: event names no longer compete with handler names, and #266
-  (`term`, `hup`, `usr1`) breaks no profile. Tab after `--remove` offers the names declared, after a comma the others.
-- **`POWERJ_ON_EVENT_WARN_REPLACE`**: `true` or `1` prints `on-event: the handler tmp (profile.pj:3) is replaced (prompt)`
-  on the error stream, and the line succeeds; `false`, `0` or none (default) replaces silently; another value is an error.
-  It is read at each declaration, as `POWERJ_GLOB_IGNORE_CASE` is.
-- The action must be a block: a method reference such as `System.out::println` is refused, since nothing would check that
-  it can take the event. A handler that fails is reported with its event, name and origin: `on-event exit tmp (prompt): …`.
-- Tests: `OnEventTest` (names, replacement in place, events and `--type` replaced, the warning and its variable,
-  `--remove` of several names and of an absent one, a name that is an event, the name syntax), `OnEventCompletionTest`
-  (`--remove`), `ScriptModeTest` (`--remove` of an absent name goes on, a declaration run twice, `env --set` of the
-  variable, `where`); every test that declares a handler names it. The specification (FR-82, the variables), the README,
-  the plan, the acceptance sheet and the smoke test follow.
-
-### Added (review of #268: `cd` at startup, amendment 2 of [#265](https://github.com/yp44/powerj/issues/265))
-- **The interactive shell enters the directory where it starts** (FR-82): on the first prompt, each `cd` handler has run
-  once for the current directory, so the direnv of a terminal opened in a project works at once. After `profile.pj` and
-  the modules, before the first `$prompt`, the shell runs the `cd` handlers that the profile did not run, with
-  `e.previous` and `e.line` `null`, the last declared first. A handler that the profile ran (even if it failed) does not
-  run again; one replaced after that does. Nothing runs in a script, with `-c`, or after an `exit` of the profile.
-  `Interpreter.startup()` and `Interpreter.started(supervisor)`; `help on-event` warns that `e.previous` is `null` then.
-  Tests: `OnCdEventTest`, `ReplLoopTest` (once, before and after a `cd` of the profile, a handler replaced, a failure in
-  the profile and at startup, the order, after `exit`), `ReplTest` (the first prompt sees what a handler set),
-  `ScriptModeTest`.
-
-### Fixed (review of #268)
-- **`job-end` handlers no longer run while a line does** (FR-82): a `cd`, an `env --set` or an assignment of theirs could
-  change the session under a running line (a `cd` during `rm -r *`). The interpreter has a turn (`Interpreter.turn()`, a
-  fair lock): the shell holds it for each line typed with its handlers, a script and the profile for each line; the
-  handlers of a job that ends meanwhile run when it is given back, before the next line. The prompt shows while they
-  run; a line typed then waits for them, and says so (`line.waitsForJobEnd`).
-- **A `job-end` handler that never ends no longer blocks the others silently**: the handlers run under the shell's
-  supervisor (`Interpreter.jobEnds(supervisor, output)`, which replaces `asynchronousOutput`), so Ctrl+C at the prompt stops
-  the one that runs, without cancelling the next line, as does Ctrl+C while a line waits for them; a job that ends meanwhile says that its handlers wait.
-  `Jobs.onEnd` documents that the last interpreter built on a session runs them, once. Tests: `OnJobEndEventTest` (the
-  turn, Ctrl+C, the message, the last interpreter), `ReplLoopTest` and `ScriptModeTest` (the order around a line, Ctrl+C
-  at the prompt).
-- **A signal stops the line that runs before the `exit` handlers** (FR-82, FR-57): after `SIGTERM` or `SIGHUP`, they ran
-  from the shutdown hook beside the line, and its native command outlived the shell. `ExitHandlers.atShutdown` now marks
-  the end (`Interpreter.end()`: only the `exit` handlers run from then on, and the loops run no other line), cancels the
-  line, waits for the turn a third of `POWERJ_EXIT_TIMEOUT_MS`, abandons it, waits another third, then runs the
-  handlers. `ExitHandlers.endWith(process)` adds the hook. Tests: `ExitHandlersTest`, `ReplLoopTest`, `ScriptModeTest`,
-  `OnJobEndEventTest`, and `ExitSignalTest` (`SIGTERM` during `sh -c "sleep 60"` leaves no process behind).
-- **`SIGHUP` runs the `exit` handlers once, with its code**: it also ends the input of the shell, whose end by itself
-  could run them first with the code 0. `ExitHandlers.run` waits for the hook once the signal is recorded.
-- **`POWERJ_EXIT_TIMEOUT_MS` is told where the cleanup is**: in the README next to the examples, and in `help on-event`,
-  which shows the new optional notes of a built-in command (`help.builtin.<name>.notes`).
-- **The terminals that a module builds are restored again**: JLine's hook, turned off for the whole process, ran their
-  tasks; ours now runs them (`ShutdownHooks.runTasks()`) after it has closed the terminal of the shell.
-- **Ctrl+C during the `line-start` handlers cancels the line before it starts** (FR-82): it stopped the handler, then was
-  forgotten, and the line ran. The line now does not run; `^C`, the `int` handlers with it and the `line-end` handlers
-  (`cancelled`, no duration) follow. A Ctrl+C that came before, while `$prompt` or a `job-end` handler ran, is forgotten
-  before the `line-start` handlers instead of after them. Test: `ReplLoopTest`.
-- **In a script, a Ctrl+C between two lines cancels the next one before it starts** (FR-82): that line ran in full, then
-  counted as cancelled, so the script stopped with 130 or the `int` handlers ran, after it. It now does not run.
-  Test: `ScriptModeTest`.
-- **The signals of the JVM moved to the shell** (`refactor`): `io.powerj.core.runtime.ProcessSignals` is now
-  `io.powerj.shell.JvmSignals`, package-private. Only the shell used it; it was in the engine because ArchUnit allows
-  reflection there only. The rule of #130 now exempts this one class by name, with the reason (ADR 0011): it reflects on
-  `sun.misc.Signal`, not on the objects of a command. The new name tells it from `io.powerj.fs.ProcessSignals`.
-- **`cd` is an event of the session, not of the command** (FR-82): the handlers ran only for the built-in `cd`, so a
-  command of a module that changes the directory ran none. `Session.changeDirectory` now tells the interpreter
-  (`Session.onDirectoryChange`), whoever changes it; the built-in `cd` is `Builtins.cd` again. Test: `OnCdEventTest`.
-- **Windows in the acceptance sheet**: the console window closed during a native command, Ctrl+C in a script (taken by
-  `JvmSignals.handle("INT")`), and the missing `HUP`. The plan records that Q1, Q2 and Q4 of #265 are approved, no
-  longer applied as recommendations.
-- **A job that ends during the last line of a script runs its `job-end` handlers** (second review of #268, FR-82): they
-  waited for the turn, and the end of the script skipped them, at random (the smoke test failed on macOS). When the shell
-  ends by itself, `ExitHandlers.run` now calls `Interpreter.awaitJobEnds()` first: no other job is queued, and the
-  handlers of those that ended run, then the `exit` handlers; a signal that comes meanwhile stops them as it stops a
-  line. FR-82 and `help on-event` say that nothing limits their time then: a script without a terminal waits for a
-  handler that never ends. Tests: `ScriptModeTest`, `ReplLoopTest`, `ExitHandlersTest`, `OnJobEndEventTest`.
-- **`$prompt` and the preview are outside of the turn, and FR-79, FR-82 and the javadoc of `Interpreter.turn()` say so**
-  (second review of #268): they must never wait while the user types, so they may read a state that a `job-end` handler
-  is changing.
-- **Only `POWERJ_ON_EVENT_WARN_REPLACE=true` asks for the warning** (second review of #268): `1` no longer does, and any
-  other value is `false` instead of an error, which made every `on-event` of a script fail on a typo in the
-  environment, even a declaration that replaced nothing. The message `onEvent.warnReplaceInvalid` is gone. Test:
-  `OnEventTest`.
-- The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
-  later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
-  as the other writes of an abandoned line are.
+### Added and changed (handlers of the shell's events, `on-event`, [#265](https://github.com/yp44/powerj/issues/265), amendments 1 and 2)
+- **`on-event` runs a block when something happens to the shell** (new requirement FR-82), as bash's `trap` or zsh's
+  hooks. In the manner of `env`, without arguments it lists the handlers, with arguments it changes them.
+  `$tmp = Files.createTempDirectory("b"); on-event exit { (rm -r $tmp) } --name tmp` cleans up after a script that
+  fails; `on-event exit { (jobs | kill) } --name jobs` in `profile.pj` stops the background jobs, which otherwise keep
+  running after the shell (FR-75).
+- **Every handler has a name, unique in the session.** `--name` is required: a letter, then letters, digits, `_` or `-`,
+  case-sensitive, an event's name included. Declaring a name that exists replaces its handler where it stands (events,
+  `--type`, action, origin), so running the profile again or a script twice adds no duplicate;
+  `POWERJ_ON_EVENT_WARN_REPLACE=true` warns of it, and any other value is `false`, never an error. One handler may cover
+  several events (`--event exit,int --name bye`). `--remove a,b` takes names only and skips the absent ones, so a script
+  can always run it. `on-event` alone lists `EventHandler(name, events, type, action, origin)` records: `events` shows as
+  `exit, int` and answers `contains("exit")`; `origin` is where it was declared (`profile.pj:3`, `prompt`, `deploy.pj:12`,
+  `-c`). The arguments are bound as a cmdlet's (`--event`, `--action`); an unknown event, a missing name, an action that is
+  not a block (a method reference included) and a lambda of two parameters are refused with a message that says what to
+  write (English and French). Completion offers the options, the events, the names after `--remove`, and the fields of
+  the event after `{ e -> e.`.
+- **How they run**: from the last declared to the first, so the profile comes last; each under the supervisor (Ctrl+C
+  stops the one that runs, the next ones run), outside of any line, as `$prompt`: `$?`, `$exit`, `$last` and `$errors`
+  stay those of the line. An error is printed with the event, the name and the origin (`on-event exit tmp (prompt): …`),
+  and the next handlers still run. No handler triggers an event. Nothing limits their time, except the `exit` handlers
+  after a signal: a script without a terminal waits for a handler that never ends. `help on-event` says so, in the new
+  optional notes of a built-in command (`help.builtin.<name>.notes`).
+- **The event is an object**: a sealed interface `Event` (`name`, `line`), one record per event.
+  - `exit`: the shell ends, whatever ends it: `exit`, Ctrl+D, the end of the input or of a script, the error or the Ctrl+C
+    that stops a script, `SIGTERM`, `SIGHUP`, the console window closed. `ExitEvent(name, line, exitCode, error,
+    signal)`; `exit n` in a handler sets the exit code, as in bash.
+  - `int`: Ctrl+C cancels a line, at the prompt, in the profile or in a script, once per line. `InterruptEvent(name,
+    line)`.
+  - `err [--type IOException,…]`: a line fails, as bash's `ERR`: its last statement that ran failed, and no `&&` or `||`
+    tested it; `--type` keeps the errors of these classes, as a multi-catch. `ErrorEvent(name, line, exitCode, error)`.
+  - `cd`: the current directory of the session changes, whoever changes it (the built-in `cd`, a command of a module),
+    right after the change, so `cd proj && mvn package` sees what the handler set. `CdEvent(name, line, directory,
+    previous)`. At startup, after the profile, the interactive shell runs the `cd` handlers that the profile did not run,
+    for the directory where it starts, with `previous` and `line` `null` (amendment 2): on the first prompt each has run
+    once, so the direnv of a terminal opened in a project works at once.
+  - `line-start` and `line-end`: around each line typed at the prompt that is not blank, as zsh's `preexec` and
+    `precmd`; never for the profile or a script. `LineStartEvent(name, line)`, `LineEndEvent(name, line, duration,
+    succeeded, cancelled)`. Ctrl+C during `line-start` cancels the line before it starts.
+  - `job-end`: a background job has ended (FR-75). `JobEvent(name, line, job)`.
+- **The turn of the session** (`Interpreter.turn()`, a fair lock): a line with its handlers, or the `job-end` handlers,
+  never both at once, so a `cd` or an `env --set` of a handler never changes the session under a running line. The
+  `job-end` handlers run on a thread of their own, `powerj-job-end`, as soon as no line runs: at the prompt, printed above
+  the line being typed (`LineReader.printAbove`), or between two lines of a script. A line typed meanwhile waits for them
+  and says so; Ctrl+C at the prompt stops the one that runs. When the shell ends by itself, those of the jobs that have
+  ended run before the `exit` handlers (`Interpreter.awaitJobEnds()`). `$prompt` and the preview stay outside of the turn,
+  since they never wait while the user types.
+- **Signals**: `SIGTERM`, `SIGHUP` and the console window closed first stop the line that runs, as Ctrl+C would, its
+  native command killed (FR-57); then the shutdown hook runs the `exit` handlers within `POWERJ_EXIT_TIMEOUT_MS` (default
+  3000 ms, at most 30000), and the process ends with 128 + the number of the signal (143, 129) whatever they do. From the
+  signal on, no other handler or line runs. A signal that the process ignores (`nohup`) stays ignored.
+- **Changed: Ctrl+C in a script cancels its line** instead of ending the JVM at once, as in the interactive shell; a
+  second one abandons it, and one that comes between two lines cancels the next line before it starts. Without an `int`
+  handler the script then stops with 130, after its `exit` handlers; with one, the handlers run and the script goes on
+  (open question 1 of #265). A line counts as cancelled when Ctrl+C came while it ran, even if its native command ended
+  on the signal first (`Supervisor.interrupted()`).
+- **Changed: one shutdown hook.** The JVM starts its hooks together and in no order: the `exit` handlers, the flush of the
+  outputs and the restoration of the terminal (FR-59) are now tasks of one hook, the terminal last. JLine's own hook,
+  which closed the terminal at the same time, is turned off for the process; ours runs its tasks
+  (`ShutdownHooks.runTasks()`), so the terminals that a module builds are still restored. `ShellBootstrap` takes a
+  `ProcessEnd` (hook and signals; `NONE` in the tests).
+- **Changed: the ArchUnit rule of #130** exempts one class by name, `io.powerj.shell.JvmSignals`, with its reason
+  (ADR 0011): it reaches `sun.misc.Signal` by reflection, as JLine does, not the objects of a command.
+- Inside: `OnEvent`, `EventHandlers`, `EventHandler`, `Events`, `ErrorTypes`, `ShellEvent`, `Event` and its records
+  (`powerj-core`); `ExitHandlers`, `ProcessEnd`, `SystemProcessEnd`, `JvmSignals` (`powerj-shell`);
+  `Interpreter.execute(line, origin)`, `fire`, `failure`, `turn`, `end`, `jobEnds`, `awaitJobEnds`, `startup`, `started`;
+  `Supervisor.inline` and `interrupted`; `Jobs.onEnd`; the error reporter keeps the error of each statement. The
+  specification has FR-82 and updates FR-03, FR-04, FR-04b, FR-04d, FR-59, FR-75, FR-79 and the table of variables; plan
+  [on-event.md](docs/plans/on-event.md); acceptance sheet [on-event.md](docs/acceptance/on-event.md) (67 rows, Windows
+  included); README.
+- Tests: `OnEventTest`, `OnErrorEventTest`, `OnCdEventTest`, `OnJobEndEventTest` (Linux and macOS),
+  `OnEventCompletionTest`, `ExitHandlersTest`, `SystemTerminalsTest`, and new cases in `ReplLoopTest`, `ReplTest`,
+  `ScriptModeTest`, `SupervisorTest`, `JobsTest` and `ErrorReporterTest`; `ExitSignalTest` sends a real `SIGTERM` and
+  `SIGINT` to a child JVM (Linux and macOS); the smoke test `ci/smoke/on-event.sh` runs the packaged launcher. Each new
+  test was checked to fail when the code it covers is broken.
 
 ## [0.1.0] — never released (baseline)
 
