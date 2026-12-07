@@ -268,7 +268,7 @@ PowerJ keeps its files in `~/.powerj/` (`%USERPROFILE%\.powerj\` on Windows, or 
 | `POWERJ_PERF_JFR_SAMPLEPERIOD` | Sampling period of the profiler in perf mode (default `10ms`; `2ms`, `500us`; minimum `1ms`); set it in `profile.pj` with `env --set` |
 | `POWERJ_PERF_JFR_ALLOCTHROTTLE` | Limit of the allocations the profiler samples in perf mode: `100/s`, `5/ms`, `600/m`, or `off`; set it in `profile.pj` with `env --set` |
 | `POWERJ_PROMPT_TIMEOUT_MS` | Longest evaluation of `$prompt` (default `500`, at most `10000`); past it, the default prompt is shown for that line |
-| `POWERJ_ON_EVENT_WARN_REPLACE` | `true` or `1`: `on-event` warns on the error stream when a declaration replaces a handler of the same name (`on-event: the handler tmp (profile.pj:3) is replaced (prompt)`); `false`, `0` or unset (default): silent; set it with `env --set` |
+| `POWERJ_ON_EVENT_WARN_REPLACE` | `true`: `on-event` warns on the error stream when a declaration replaces a handler of the same name (`on-event: the handler tmp (profile.pj:3) is replaced (prompt)`); any other value, or unset (default): silent, never an error; set it with `env --set` |
 | `POWERJ_EXIT_TIMEOUT_MS` | Longest run of the `on-event exit` handlers when a signal (`SIGTERM`, `SIGHUP`, the window closed) ends the shell (default `3000`, at most `30000`); past it, the shell ends without waiting for them |
 | `POWERJ_NATIVE_ENCODING`, `POWERJ_NATIVE_ENCODING_<NAME>` | Encoding of the output of native commands, globally or for one program |
 | `NO_COLOR` | Disables colors |

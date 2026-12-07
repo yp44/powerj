@@ -36,8 +36,9 @@ public final class OnEvent {
     public static final String NAME = "on-event";
 
     /**
-     * The environment variable that asks for a warning when a declaration replaces a handler: {@code true} or {@code 1};
-     * {@code false}, {@code 0} or none, the default, replaces it silently. Read at each declaration.
+     * The environment variable that asks for a warning when a declaration replaces a handler: {@code true}. Any other
+     * value, or none, the default, replaces it silently, and is never an error: a typo in the environment must not stop the
+     * declarations of a script. Read at each declaration.
      */
     public static final String WARN_REPLACE_VARIABLE = "POWERJ_ON_EVENT_WARN_REPLACE";
 
@@ -108,17 +109,10 @@ public final class OnEvent {
         return List.of();
     }
 
-    /** {@link #WARN_REPLACE_VARIABLE}, as the session's environment has it now. */
+    /** {@link #WARN_REPLACE_VARIABLE}, as the session's environment has it now: {@code true}, case-sensitive (ADR 0012). */
     private static boolean warnOnReplace(Map<String, String> environment) {
         String value = environment.get(WARN_REPLACE_VARIABLE);
-        if (value == null || value.isBlank()) {
-            return false;
-        }
-        return switch (value.strip()) {
-            case "true", "1" -> true;
-            case "false", "0" -> false;
-            default -> throw new PjException(Messages.get("onEvent.warnReplaceInvalid", WARN_REPLACE_VARIABLE, value));
-        };
+        return value != null && value.strip().equals("true");
     }
 
     /** {@code tmp,io}: names, each valid. */

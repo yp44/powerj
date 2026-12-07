@@ -23,7 +23,7 @@ on-event
 |---|---|
 | `event` (position 0, `--event`) | The event; several are separated by commas: one handler for all of them. Exact, case-sensitive (ADR 0012). |
 | `action` (position 1, `--action`) | The block, and nothing else (a method reference is refused). It receives the event as its parameter (`{ e -> e.exitCode }`) or as `$_`; `() -> …` receives nothing; two parameters or more are refused when it is declared. |
-| `--name` | Required, unique in the session: `[A-Za-z][A-Za-z0-9_-]*`, case-sensitive; it may be an event's. Declaring a name that exists replaces its handler (events, `--type`, action, origin) where it stands; `POWERJ_ON_EVENT_WARN_REPLACE` at `true` or `1` warns of it. |
+| `--name` | Required, unique in the session: `[A-Za-z][A-Za-z0-9_-]*`, case-sensitive; it may be an event's. Declaring a name that exists replaces its handler (events, `--type`, action, origin) where it stands; `POWERJ_ON_EVENT_WARN_REPLACE` at `true` warns of it; any other value is `false`, never an error. |
 | `--remove` | Names, separated by commas. A name that no handler has is skipped. Alone. |
 | (nothing) | The handlers, as records `EventHandler(name, events, type, action, origin)`; `events` shows as `exit, int` and answers `contains("exit")`. |
 
