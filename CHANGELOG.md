@@ -1926,6 +1926,10 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - **`$prompt` and the preview are outside of the turn, and FR-79, FR-82 and the javadoc of `Interpreter.turn()` say so**
   (second review of #268): they must never wait while the user types, so they may read a state that a `job-end` handler
   is changing.
+- **Only `POWERJ_ON_EVENT_WARN_REPLACE=true` asks for the warning** (second review of #268): `1` no longer does, and any
+  other value is `false` instead of an error, which made every `on-event` of a script fail on a typo in the
+  environment, even a declaration that replaced nothing. The message `onEvent.warnReplaceInvalid` is gone. Test:
+  `OnEventTest`.
 - The `err` event of a line could carry the line that a second Ctrl+C had abandoned before it, when that line failed
   later; and the next statement of an abandoned line cleared the error of the line that runs now. Both are ignored now,
   as the other writes of an abandoned line are.

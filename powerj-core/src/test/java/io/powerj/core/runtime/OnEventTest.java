@@ -154,7 +154,7 @@ class OnEventTest {
     @Test
     void aReplacementIsSilentUnlessTheVariableAsksForAWarning() throws Exception {
         run("on-event exit { 1 } --name cleanup", "profile.pj:3");
-        for (String silent : new String[] {"false", "0", " ", null}) {
+        for (String silent : new String[] {"false", "0", "1", "TRUE", " ", null}) {
             if (silent == null) {
                 session.environment().remove(OnEvent.WARN_REPLACE_VARIABLE);
             } else {
@@ -164,28 +164,26 @@ class OnEventTest {
             assertThat(errors).as(String.valueOf(silent)).isEmpty();
         }
 
-        for (String loud : new String[] {"true", "1"}) {
-            session.environment().put(OnEvent.WARN_REPLACE_VARIABLE, loud); // read at each declaration
-            run("on-event exit { 3 } --name cleanup");
-            assertThat(errors).containsExactly(
-                    "on-event: the handler cleanup (" + (loud.equals("true") ? "profile.pj:3" : "prompt")
-                            + ") is replaced (prompt)");
-            assertThat(session.lastSucceeded()).isTrue(); // a warning, not an error
-            assertThat(handlers()).singleElement().extracting(EventHandler::action).hasToString("{ 3 }");
-        }
+        session.environment().put(OnEvent.WARN_REPLACE_VARIABLE, " true "); // read at each declaration
+        run("on-event exit { 3 } --name cleanup");
+        assertThat(errors).containsExactly("on-event: the handler cleanup (profile.pj:3) is replaced (prompt)");
+        assertThat(session.lastSucceeded()).isTrue(); // a warning, not an error
+        assertThat(handlers()).singleElement().extracting(EventHandler::action).hasToString("{ 3 }");
         run("on-event exit { 4 } --name new"); // a new name replaces nothing
         assertThat(errors).isEmpty();
     }
 
+    /** Second review of #268: any value but true is false, never an error, so a typo stops no declaration. */
     @Test
-    void anotherValueOfTheVariableIsAnErrorAndDeclaresNothing() throws Exception {
+    void anotherValueOfTheVariableIsFalseAndNeverAnError() throws Exception {
         session.environment().put(OnEvent.WARN_REPLACE_VARIABLE, "yes");
 
         run("on-event exit { 1 } --name cleanup");
+        run("on-event exit { 2 } --name cleanup");
 
-        assertThat(errors).containsExactly(
-                "on-event: the variable POWERJ_ON_EVENT_WARN_REPLACE must be true, false, 1 or 0, not \"yes\"");
-        assertThat(handlers()).isEmpty();
+        assertThat(errors).isEmpty();
+        assertThat(session.lastSucceeded()).isTrue();
+        assertThat(handlers()).singleElement().extracting(EventHandler::action).hasToString("{ 2 }");
     }
 
     @Test
