@@ -89,6 +89,7 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 | 64 | (Windows) In `cmd`, `powerj` then `on-event exit { e -> Files.writeString(Path.of(System.getenv("TEMP"), "pj-ping.txt"), "" + e.signal) } --name ping`, then `ping -t localhost`, and close the console window while it pings | `%TEMP%\pj-ping.txt` holds `TERM`; in a new console, `tasklist /fi "imagename eq ping.exe"` finds no `ping`: the line was stopped, its `ping` killed, before the handler ran. |
 | 65 | (Windows) A file `stop.pj` with `on-event int { e -> "int: " + e.line } --name i`, `Thread.sleep(60000)`, `"next"`; in `cmd`, `powerj stop.pj`, then Ctrl+C after a second; `echo %ERRORLEVEL%` | `int: Thread.sleep(60000)`, then `next`, then `0`: the script took Ctrl+C (`JvmSignals.handle("INT")`), cancelled its line and went on. Without the `int` line, `130`. |
 | 66 | (Windows) `powerj --no-profile`, then `on-event exit { e -> "bye " + e.signal } --name bye`, then `exit` | No message about `HUP` at startup (Windows has no such signal: it is skipped); `bye null`. |
+| 67 | A file `last.pj` with `on-event job-end { e -> "job-end " + e.job.exitCode } --name jobs`, `on-event exit { "bye" } --name bye`, `sh -c "sleep 1; exit 3" &` (or `cmd /c "timeout /t 1 >nul & exit 3" &`), `Thread.sleep(3000)`; then `powerj last.pj` | `[1] <pid>`, then `job-end 3`, then `bye`: the job ended during the last line, and its handler still runs, before the `exit` handlers. |
 
 ## Notes
 
@@ -97,7 +98,8 @@ As in the previous steps: **Actions** tab, latest run of the **CI** workflow, ar
 - The handlers run outside of any line, as `$prompt`: `$?`, `$exit`, `$last` and `$errors` stay those of the last line.
 - No handler triggers an event: a `cd` in a `cd` handler, or a handler that fails, runs no handler.
 - Ctrl+C in a `cd` handler stops the line of the `cd` too; Ctrl+C at the prompt stops a `job-end` handler.
-- A `job-end` handler never runs while a line does: it waits for the line and its handlers to end.
+- A `job-end` handler never runs while a line does: it waits for the line and its handlers to end. When the shell ends
+  by itself, the handlers of the jobs that have ended run before the `exit` handlers (row 67), without a time limit.
 - After a signal, the line that runs stops before the `exit` handlers, and no other handler or line runs (rows 58, 59).
 - The `line` of the event is the text the user typed: it is never written to the log.
 - Nothing runs after `SIGKILL` (`kill -9`), a crash of the JVM or a power cut.

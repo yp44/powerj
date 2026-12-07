@@ -43,8 +43,13 @@ the completion share one description.
 5. **`line-start` and `line-end` run only for the lines typed at the prompt** (as zsh), never for the profile or a script.
 6. **`job-end` runs as soon as the job ends and no line runs**, printed above the line being typed. The review of #268
    found that running it during a line let a `cd` of the handler change the directory under a `rm -r *`: the handlers
-   wait for the turn of the session, which a line holds with its handlers, and Ctrl+C at the prompt stops them.
-7. **The handlers that delay the prompt have no time limit**; Ctrl+C stops the one that runs.
+   wait for the turn of the session, which a line holds with its handlers, and Ctrl+C at the prompt stops them. The
+   second review found a job that ended during the last line of a script lost: its handler waited for the turn, and the
+   end of the script skipped it. When the shell ends by itself, `ExitHandlers.run` now calls
+   `Interpreter.awaitJobEnds()` before the `exit` handlers: no other job is queued, and those queued run first.
+7. **The handlers that delay the prompt have no time limit**; Ctrl+C stops the one that runs. Nor do the `job-end` and
+   `exit` handlers when the shell ends by itself: a script without a terminal waits for one that never ends (FR-82,
+   `help on-event`); `POWERJ_EXIT_TIMEOUT_MS` counts only after a signal.
 8. **`cd` at startup** (amendment 2 of #265, after the review of #268): on the first prompt, each `cd` handler has run
    exactly once for the current directory. `Repl.loop` calls `Interpreter.startup()` before the profile, from which the
    `cd` handlers that run are remembered by identity (a handler replaced is a new `EventHandler`, so it runs again; one

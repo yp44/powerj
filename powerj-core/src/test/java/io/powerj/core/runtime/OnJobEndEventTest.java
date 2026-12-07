@@ -191,6 +191,25 @@ class OnJobEndEventTest {
         assertThat(starts).hasValue(1);
     }
 
+    /**
+     * Second review of #268: once the shell ends by itself ({@code awaitJobEnds}, before the exit handlers), a job that ends
+     * runs no handler, and says nothing.
+     */
+    @Test
+    void afterAwaitJobEndsAJobThatEndsRunsNoHandler() throws Exception {
+        BlockingQueue<String> above = new LinkedBlockingQueue<>();
+        interpreter.jobEnds(new Supervisor(), above::add);
+        run("on-event job-end { e -> \"job \" + e.job.id + \" ended\" } --name told");
+
+        interpreter.awaitJobEnds(); // nothing queued: it returns at once
+        run("sleep 0.1 &");
+        Waits.until("job 1 has ended", () -> !session.jobs().anyRunning());
+
+        assertThat(above.poll(500, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(out.toString()).doesNotContain("ended");
+        assertThat(errors).isEmpty();
+    }
+
     /** One listener per session: the last interpreter built runs the handlers, once (review of #268). */
     @Test
     void theLastInterpreterBuiltOnTheSessionRunsTheHandlersOnce() throws Exception {

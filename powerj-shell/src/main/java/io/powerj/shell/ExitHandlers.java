@@ -16,9 +16,10 @@ import io.powerj.core.runtime.Supervisor;
  * The {@code exit} handlers of {@code on-event} (specification FR-82): they run <strong>once</strong> when the shell ends,
  * whatever the way, even if two of them meet (a {@code SIGTERM} while the last line of a script ends).
  * <ul>
- *   <li>The shell ends by itself ({@code exit}, Ctrl+D, the end of a script, a blocking error that stops it): they run in
- *       the thread that ends it, under the supervisor, without a time limit; Ctrl+C stops the one that runs. A handler that
- *       calls {@code exit n} sets the exit code, as in bash.</li>
+ *   <li>The shell ends by itself ({@code exit}, Ctrl+D, the end of a script, a blocking error that stops it): the
+ *       {@code job-end} handlers of the jobs that have already ended run first, then these, in the thread that ends it,
+ *       under the supervisor, without a time limit; Ctrl+C stops the one that runs. A handler that calls {@code exit n}
+ *       sets the exit code, as in bash.</li>
  *   <li>A signal ends the process ({@code SIGTERM}, {@code SIGHUP}, the console window closed): they run from the shutdown
  *       hook, within {@code POWERJ_EXIT_TIMEOUT_MS}, once the line that runs has stopped. The code of the process is
  *       already decided (128 + the number of the signal): {@code exit n} cannot change it.</li>
@@ -64,7 +65,9 @@ final class ExitHandlers {
     }
 
     /**
-     * The shell ends by itself with {@code code}.
+     * The shell ends by itself with {@code code}: the {@code job-end} handlers of the jobs that have already ended run
+     * first ({@link Interpreter#awaitJobEnds()}), then the {@code exit} handlers. Neither has a time limit: Ctrl+C stops
+     * the one that runs, and a handler that never ends keeps a script without a terminal from ending (FR-82).
      * <p>
      * If a signal came first, the hook runs the handlers, with its code, and this waits for them: the process ends with the
      * hook. One case remains, as with any shell: a signal that comes after the end of the input was read (Ctrl+D, the
@@ -76,6 +79,11 @@ final class ExitHandlers {
      * @return the exit code of the shell: {@code code}, unless a handler called {@code exit n}
      */
     int run(int code, Throwable error, String signal) {
+        if (process.signal().isEmpty()) {
+            // before the handlers start: a signal that comes meanwhile runs them from the hook, and stops the job-end
+            // handler that runs as it stops a line (atShutdown)
+            interpreter.awaitJobEnds();
+        }
         // before the turn: the hook holds it while the handlers run, so waiting for it would wait for them
         if (process.signal().isEmpty() && started.compareAndSet(false, true)) {
             interpreter.end();

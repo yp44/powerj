@@ -260,6 +260,27 @@ class ReplLoopTest {
         assertThat(lastScreen.indexOf("job 1 ended")).isGreaterThan(ends);
     }
 
+    /**
+     * Second review of #268: a job that ends during the last line, Ctrl+D right after it, still runs its job-end handlers,
+     * all of them, before the exit handlers (FR-82). The slow one runs first, so the shell ends while the other waits.
+     */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // sleep
+    void aJobThatEndsDuringTheLastLineRunsItsHandlerBeforeTheExitHandlers() throws Exception {
+        line("on-event job-end { e -> \"job \" + e.job.id + \" ended\" } --name told");
+        line("on-event job-end { e -> Thread.sleep(500) } --name slow"); // the last declared runs first
+        line("on-event exit { \"exit handlers\" } --name bye");
+        line("/bin/sleep 0.1 &"); // the session has no PATH
+        line("Thread.sleep(1500)");
+        ctrlD();
+
+        assertThat(run()).isZero();
+
+        int ended = lastScreen.indexOf("job 1 ended");
+        assertThat(ended).as(lastScreen).isPositive();
+        assertThat(lastScreen.indexOf("exit handlers")).isGreaterThan(ended);
+    }
+
     /** Ctrl+C while a line is typed stops a job-end handler that runs, and cancels no line (review of #268, FR-82). */
     @Test
     @DisabledOnOs(OS.WINDOWS) // sleep
