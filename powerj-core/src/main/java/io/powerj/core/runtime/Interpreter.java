@@ -171,6 +171,10 @@ public final class Interpreter implements CommandCatalog {
      * line with its handlers, and the {@code job-end} handlers wait for it (FR-82): they never run while a line does, so
      * a {@code cd}, an {@code env --set} or an assignment of theirs never changes the session under a running line.
      * Reentrant: the thread that holds it may take it again.
+     * <p>
+     * {@code $prompt} (FR-79) and the preview (FR-66) do not take it: they are evaluated while the user types, and must
+     * never wait for a handler. They may therefore read a directory or a variable that a {@code job-end} handler is
+     * changing; they only read, and the next prompt sees the change whole.
      */
     public Turn turn() {
         turn.lock();

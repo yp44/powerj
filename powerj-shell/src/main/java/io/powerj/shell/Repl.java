@@ -115,7 +115,8 @@ public final class Repl {
      * <p>
      * The shell holds the {@linkplain Interpreter#turn() turn} from the end of the input of a line to its last handler:
      * the {@code job-end} handlers run only while it waits for a line (FR-82), and a line typed meanwhile waits for them.
-     * Ctrl+C, at the prompt or while the line waits, stops the one that runs.
+     * Ctrl+C, at the prompt or while the line waits, stops the one that runs. {@code $prompt} and the preview are
+     * evaluated outside of the turn, since they must never wait: they may read a state that such a handler is changing.
      * <p>
      * A signal that ends the process stops the line that runs ({@link ExitHandlers#atShutdown}): the loop then ends, without
      * the handlers of the line, and the {@code exit} handlers run from the shutdown hook.

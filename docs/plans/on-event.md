@@ -47,6 +47,8 @@ the completion share one description.
    second review found a job that ended during the last line of a script lost: its handler waited for the turn, and the
    end of the script skipped it. When the shell ends by itself, `ExitHandlers.run` now calls
    `Interpreter.awaitJobEnds()` before the `exit` handlers: no other job is queued, and those queued run first.
+   `$prompt` and the preview stay outside of the turn: they must never wait while the user types (FR-79), so they may
+   read a state that a `job-end` handler is changing; they only read, and the next prompt sees it whole.
 7. **The handlers that delay the prompt have no time limit**; Ctrl+C stops the one that runs. Nor do the `job-end` and
    `exit` handlers when the shell ends by itself: a script without a terminal waits for one that never ends (FR-82,
    `help on-event`); `POWERJ_EXIT_TIMEOUT_MS` counts only after a signal.
