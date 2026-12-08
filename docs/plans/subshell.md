@@ -34,7 +34,7 @@ it does not fork a session.
 | Block `{ … }` | Parameters and `var` locals live in `Evaluator.LOCALS`, an immutable map bound by a `ScopedValue`, captured as in a Java lambda (`Evaluator.java:256-286`, FR-81). `$x = …` is refused inside. | **Locals only.** `(cd …)` and `env --set` in a block change the session. |
 | `cmd &` | Native commands only; a cmdlet, built-in or expression is refused (`PipelineExecutor.java:133-136`, FR-75). Started through FFM in a process group of its own, with `session.currentDirectory()` and `session.environmentSnapshot()` (`NativeRunner.java:425`). | **Full, by the OS**: a separate process with a copy of the directory and environment. No `fg`/`bg`/`wait`. |
 | Stages of a pipeline | Threads that read the shared session; hence its `volatile` fields and synchronized environment (review C-13). | None needed: they only read. |
-| `job-end` handlers | Wait for the **turn** of the session (`Interpreter.turn`, a fair `ReentrantLock`): a line with its handlers, or the handlers, never both (FR-82). | **Serialized, not isolated**: their `cd` or assignment does change the session, but only between two lines. |
+| `job-end` handlers | Wait for the **turn** of the session (`Interpreter.turn`, a fair `ReentrantLock`): a line with its handlers, or the handlers, never both (FR-82). | **Taken in turns, not isolated**: their `cd` or assignment does change the session, but only between two lines. |
 
 The state of a session (`Session.java`):
 
@@ -61,7 +61,7 @@ environment asks the session:
 - built-ins: `Builtin` receives the session as an argument (`Builtins.cd(List<Object>, Session)`).
 
 So the whole state of "a shell" is a `Session` object. A subshell is **a second `Session`, copied from the first, with an
-interpreter of its own**, run on a thread. That is isolation instead of serialization: the child changes its own copy, so it
+interpreter of its own**, run on a thread. That is isolation instead of taking turns: the child changes its own copy, so it
 needs no turn.
 
 ## Goals
