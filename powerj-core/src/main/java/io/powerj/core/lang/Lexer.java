@@ -159,7 +159,8 @@ public final class Lexer {
     /**
      * The pieces written without a blank after {@code first} are one word (FR-32c): {@code "my docs"/*},
      * {@code $dir/*.txt}, {@code --message="a b"}, {@code x"y"z}. Only plain text, a quoted text and a variable
-     * start or go on a compound word; a group, a block or a Java call ends the word, as before.
+     * start or go on a compound word, and a subshell {@code $( … )} (FR-83); a group, a block or a Java call ends the
+     * word, as before.
      */
     private Token glue(Token first) {
         if (!isPiece(first) || !continues()) {
@@ -175,7 +176,8 @@ public final class Lexer {
 
     private static boolean isPiece(Token token) {
         return token instanceof Token.Word || token instanceof Token.Expr(var expression)
-                && (expression instanceof Ast.StringExpression || expression instanceof Ast.VariableExpression);
+                && (expression instanceof Ast.StringExpression || expression instanceof Ast.VariableExpression
+                    || expression instanceof Ast.Subshell); // $(cd build; $pwd)/out is one path (FR-83)
     }
 
     /** The word goes on at the current position: not at a blank, a separator, an operator or a bracket. */
@@ -184,11 +186,13 @@ public final class Lexer {
     }
 
     /**
-     * The piece at the current position: a quoted text, a variable (only right after a quoted text or a variable:
+     * The piece at the current position: a quoted text, a variable or a subshell (only right after a quoted text, a
+     * variable or a subshell:
      * in the middle of plain text, {@code $} is a plain character as before, {@code grep foo$}), or plain text.
      */
     private Token piece(Token previous) {
-        if (peek() == '"' || (!(previous instanceof Token.Word) && peek() == '$' && isVariableStart(pos + 1))) {
+        if (peek() == '"' || (!(previous instanceof Token.Word) && peek() == '$'
+                && (isVariableStart(pos + 1) || pos + 1 < input.length() && input.charAt(pos + 1) == '('))) {
             var scanned = ExpressionParser.scan(input, pos, ExpressionParser.Mode.ARGUMENT, context);
             pos = scanned.end();
             return new Token.Expr(scanned.value());

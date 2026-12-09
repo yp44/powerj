@@ -25,9 +25,9 @@ In an empty folder: `mkdir sub`. On Windows, `sh -c "exit 3"` is written `cmd /c
 | 1 | `(cd sub && $pwd)` | `syntax: unexpected "&&"`: a group still holds one pipeline. |
 | 2 | `$(cd sub && $pwd)`, then `$pwd` | The path of `sub`, then the folder of the test: the `cd` stayed inside. |
 | 3 | `$a = "Hello.txt"; $b = $(cd sub; touch $a; $a = "goodbye.txt"; touch $a; (ls --filter "*.txt")*.path)`, then `$a`, then `$b` | `Hello.txt`; `$b` holds the two `FileEntry` that `touch` emitted, then the list of the paths of `sub/Hello.txt` and `sub/goodbye.txt` (a list that a statement emits stays one object); no `.txt` file in the folder of the test. |
-| 4 | `$(env --set PJ_TEST 1; env PJ_TEST)`, then `env PJ_TEST` | `PJ_TEST 1`, then `env: no such variable: PJ_TEST`: the environment of the shell did not change. |
+| 4 | `$(env --set PJ_TEST 1; env PJ_TEST)`, then `env PJ_TEST` | A table with the line `PJ_TEST  1`, then `env: no such variable: PJ_TEST`: the environment of the shell did not change. |
 | 5 | `$(import java.util.zip.*; new CRC32().getValue())`, then `new CRC32()` | `0`, then `class not found: CRC32`: the import stayed inside. |
-| 6 | `$l = new java.util.ArrayList(); $($l.add(1); $l = null); $l` | `true` (the value of `add`), then `[1]`: the variable is copied, the list it holds is shared. |
+| 6 | `$l = new java.util.ArrayList(); $($l.add(1); $l = null); $l` | `true` (the value of `add`), then `1` (the list, one element per line): the variable is copied, the list it holds is shared. |
 | 7 | `$x = $(1; 2; 3); $x.size()`, then `$y = $(cd sub); $y == null` | `3`, then `true`. |
 | 8 | Type `$v = $(` and Enter, `cd sub` and Enter, `"in " + $pwd.fileName` and Enter, `)` and Enter; then `$v` | The prompt waits with `>> ` until the `)`; then `in sub`: a line break separates two statements. |
 | 9 | `"$(1 + 2) and $($pwd.fileName.toString().length() > 0)"` | `3 and true`: one expression is read as in parentheses, `>` compares. |
@@ -43,6 +43,12 @@ In an empty folder: `mkdir sub`. On Windows, `sh -c "exit 3"` is written `cmd /c
 | 19 | `$(on-event cd { e -> "in " + e.directory.fileName } --name c; cd sub; "done")` | `in sub`, then `done`. |
 | 20 | `$(on-event line-end { 1 } --name l)`, then the same with `line-start`, `job-end` and `int` | `on-event: a subshell $( … ) has no line-end event; its own handlers are of exit (its end), cd and err` (and the same for the others). |
 | 21 | `$(mod-load x.jar)` | `mod-load cannot run in a subshell $( … ): modules belong to the whole shell; load it outside of $( … )`. |
-| 22 | `$(on-event exit { e -> "end " + e.signal } --name b; sleep 30)`, then Ctrl+C | `end INT`, then the prompt. |
+| 22 | In a real terminal: `$(on-event exit { e -> "end " + e.signal + " " + e.exitCode } --name b; sleep 30)`, then Ctrl+C | `end INT 130`, then the prompt, every time (whether the terminal's SIGINT ends `sleep` before PowerJ's interruption or after). |
 | 23 | `$(cd sub; sh -c "sleep 1" &)`, then `jobs`, then `$(cd sub) &` | The job is listed: it is a job of the shell; about one second later, `[1] done …`; then `& only applies to native commands (programs), not to cmdlets, built-in commands or expressions`. |
 | 24 | Type `$(cd sub && git log; nope)` without pressing Enter | `cd` and `git` are colored as commands, `nope` as unknown, as on a line. |
+| 25 | Type `$(cd su` and Tab, then `$(cd sub; ls --fi` and Tab | `sub/` is proposed, then `--filter`: inside `$(`, completion is that of a command. |
+| 26 | `mkdir sub/out sub/keep; rm -r $(cd sub; $pwd)/out; ls sub` | Only `keep` is left: `$(…)/out` is one argument, as `$dir/out` is. |
+| 27 | `$(import java.util.zip.*; help CRC32)` | The help of `java.util.zip.CRC32`. |
+| 28 | `$x = "hi"; $($x > out.txt); $("hello" > hello.txt); ls *.txt` | `hello.txt` and `out.txt`: a `>` before a file name redirects, as on a line. |
+| 29 | In a script file: `$(`, `  # go to sub`, `  cd sub`, `  $pwd`, `)` on five lines | The path of `sub`: a line that starts with `#` is a comment. |
+| 30 | Type `$(` and Enter, `$x = 3 +` and Enter, `4` and Enter, `)` and Enter | `syntax: unexpected "line break" (position …)`: a line break ends a statement, and the message says so. |

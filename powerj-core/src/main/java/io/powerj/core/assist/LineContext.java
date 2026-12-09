@@ -29,7 +29,8 @@ record LineContext(Frame frame, boolean inString, int stringStart) {
                 }
                 case '{' -> frame = new Frame(Frame.Kind.BLOCK, i + 1, frame);
                 case '(', '[' -> {
-                    boolean command = frame.kind == Frame.Kind.COMMAND && c == '('
+                    boolean subshell = c == '(' && i > 0 && line.charAt(i - 1) == '$'; // $( … ) holds commands (FR-83)
+                    boolean command = subshell || frame.kind == Frame.Kind.COMMAND && c == '('
                             && (i == 0 || !Character.isJavaIdentifierPart(line.charAt(i - 1)));
                     frame = new Frame(command ? Frame.Kind.COMMAND : Frame.Kind.EXPRESSION, i + 1, frame);
                 }
@@ -44,6 +45,14 @@ record LineContext(Frame frame, boolean inString, int stringStart) {
                             frame.stageStarts.clear(); // ||: new statement
                             i++;
                         }
+                        frame.stageStarts.add(i + 1);
+                    }
+                }
+                case '\n' -> {
+                    // in a subshell written on several lines, a line break ends a statement, as a ; does (FR-83)
+                    if (frame.kind == Frame.Kind.COMMAND && frame.parent != null
+                            && !Scanning.statementBreaks(line.substring(frame.start, i + 1)).endsWith("\n")) {
+                        frame.stageStarts.clear();
                         frame.stageStarts.add(i + 1);
                     }
                 }

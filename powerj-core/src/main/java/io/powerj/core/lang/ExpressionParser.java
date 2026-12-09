@@ -645,9 +645,8 @@ public final class ExpressionParser {
             case Ident(var name, _, _) when name.equals("null") -> new Ast.Literal(null);
             case Ident(var name, _, _) when name.equals("now") -> new Ast.Now();
             case Ident(var name, _, _) when name.equals("new") -> instantiation();
-            case Ident(var name, _, var end) -> {
-                // a command: neither a class, a call nor a parameter (pwd, ls -l)
-                unknownName |= !context.startsExpression(name) && (end >= input.length() || ".(:".indexOf(input.charAt(end)) < 0);
+            case Ident(var name, var at, var end) -> {
+                unknownName |= isCommandName(name, at, end);
                 yield new Ast.Name(name);
             }
             case Symbol(var text, _, _) when text.equals("(") -> group(token);
@@ -775,7 +774,9 @@ public final class ExpressionParser {
         reset(open + 1);
         Expression single = null;
         String content = input.substring(contentStart, close).stripTrailing();
-        if (Scanning.statementBreaks(content).equals(content)) { // several lines are several statements, as on a line
+        // several statements, separated by ; or by lines, are never one expression: not tried, nor parsed twice, which
+        // would cost twice per level of $( $( … ) … )
+        if (!Scanning.hasTopLevelSemicolon(input, contentStart, close) && Scanning.statementBreaks(content).equals(content)) {
             try {
                 single = wholeExpression(contentStart, close, true);
             } catch (SyntaxException e) {
@@ -795,6 +796,28 @@ public final class ExpressionParser {
         }
         reset(close + 1);
         return new Ast.Subshell(script);
+    }
+
+    /**
+     * Would a line read the name {@code name} at {@code [at, end[} as a command (FR-83)? Not a class or a static field,
+     * not a parameter, not a call ({@code f(…)}, {@code a.b.c(…)}), not a method reference: {@code pwd}, {@code ls -l},
+     * {@code out.txt} after a {@code >}, as {@link Lexer#expressionAt} reads a dotted name.
+     */
+    private boolean isCommandName(String name, int at, int end) {
+        if (context.startsExpression(name) || end < input.length() && "(:".indexOf(input.charAt(end)) >= 0) {
+            return false;
+        }
+        if (end >= input.length() || input.charAt(end) != '.') {
+            return true;
+        }
+        int chainEnd = end;
+        while (chainEnd < input.length() && (Character.isLetterOrDigit(input.charAt(chainEnd))
+                || input.charAt(chainEnd) == '_' || input.charAt(chainEnd) == '.')) {
+            chainEnd++;
+        }
+        String chain = input.substring(at, chainEnd);
+        boolean called = chainEnd < input.length() && input.charAt(chainEnd) == '(';
+        return !called && !context.startsExpression(chain);
     }
 
     /** {@code [type] value} (conversion) or {@code [1, 2, 3]} (list). */

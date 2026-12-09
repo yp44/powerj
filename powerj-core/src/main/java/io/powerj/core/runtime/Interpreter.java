@@ -134,7 +134,8 @@ public final class Interpreter implements CommandCatalog {
         builtins.put("cd", Builtins::cd);
         builtins.put("pwd", Builtins::pwd);
         builtins.put("which", Builtins.which(this::resolution));
-        builtins.put("help", (args, _) -> Help.run(args, registry, List.copyOf(builtins.keySet()), session.java()));
+        // the session given, not this one: in a subshell, its imports (FR-83)
+        builtins.put("help", (args, current) -> Help.run(args, registry, List.copyOf(builtins.keySet()), current.java()));
         builtins.put("import", Builtins::importClasses);
         builtins.put("mod-load", Builtins.modLoad(modules, io));
         builtins.put("mod-list", Builtins.modList(registry));
@@ -434,6 +435,9 @@ public final class Interpreter implements CommandCatalog {
         return new Ran(succeeded, untested && session.exitRequest().isEmpty(), nativeBefore);
     }
 
+    /** The exit code of a command that SIGINT ended, 128 + 2, and that of a script that Ctrl+C stopped (FR-04d). */
+    private static final int SIGINT_EXIT_CODE = 130;
+
     /**
      * A subshell {@code $( … )} (FR-83): runs its statements on a copy of this session, with an interpreter of its own,
      * and gives back what they emitted. What the copy changes is forgotten, except the history that {@code $last},
@@ -481,31 +485,36 @@ public final class Interpreter implements CommandCatalog {
 
     /**
      * Runs the {@code exit} handlers of the subshell that ends (FR-83), with its code: that of {@code exit n}; after
-     * Ctrl+C, 130 with the signal {@code INT}; otherwise the code of its last statement if it ran a native command, or
+     * Ctrl+C, 130 with the signal {@code INT}, also when the terminal's SIGINT ended its native command first; otherwise the code of its last statement if it ran a native command, or
      * {@code 0} or {@code 1}. After Ctrl+C they run all the same: the interruption waits for them, as a {@code finally}.
      */
     private void subshellEnds(Ran ran, boolean cancelled) {
+        boolean interrupted = Thread.interrupted(); // the handlers run before the cancellation goes on
+        NativeRun after = session.lastNative().orElse(null);
+        boolean ranNative = ran != null && after != null && after != ran.nativeBefore() && after.exitCode() != null;
+        // Ctrl+C: the interruption came, or the terminal's SIGINT ended the native command first (128 + 2), as a line
+        // counts it cancelled (Supervisor.interrupted)
+        boolean signalled = cancelled || interrupted
+                || ranNative && !ran.succeeded() && after.exitCode() == SIGINT_EXIT_CODE;
         int code;
         OptionalInt exit = session.exitRequest();
         if (exit.isPresent()) {
             code = exit.getAsInt();
-        } else if (cancelled || ran == null) {
-            code = 130;
+        } else if (signalled || ran == null) {
+            code = SIGINT_EXIT_CODE;
         } else {
-            NativeRun after = session.lastNative().orElse(null);
-            code = after != null && after != ran.nativeBefore() && after.exitCode() != null ? after.exitCode()
-                    : ran.succeeded() ? 0 : 1;
+            code = ranNative ? after.exitCode() : ran.succeeded() ? 0 : 1;
         }
         Throwable error = reporter.statementError().orElse(null);
-        boolean interrupted = Thread.interrupted(); // the handlers run before the cancellation goes on
         try {
-            fire(ExitEvent.of(lastLine, code, error, cancelled ? "INT" : null), io, Supervisor::inline);
+            fire(ExitEvent.of(lastLine, code, error, signalled ? "INT" : null), io, Supervisor::inline);
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
         }
     }
+
 
     /**
      * Calls {@code block} without arguments, outside of any line typed (FR-79, the prompt {@code $prompt}): what it runs

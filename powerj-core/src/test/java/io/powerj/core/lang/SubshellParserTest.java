@@ -120,6 +120,54 @@ class SubshellParserTest {
                         assertThat(body.expression()).isInstanceOf(Ast.Get.class));
     }
 
+    /** Review of #270: $(…)/x is one word, as $dir/x is (FR-32c): rm -r $(cd build; $pwd)/out removes out only. */
+    @Test
+    void aSubshellIsAPieceOfACompoundWord() {
+        var args = ((Command) Parser.parse("rm -r $(cd build; $pwd)/out \"a\"$(pwd)").steps().getFirst().statement()
+                .body()).arguments();
+        assertThat(args).hasSize(3);
+        assertThat(args.get(1)).isInstanceOfSatisfying(Ast.CompoundArgument.class, word -> {
+            assertThat(word.pieces()).hasSize(2);
+            assertThat(word.pieces().getFirst()).isInstanceOfSatisfying(Ast.ExpressionPiece.class, piece ->
+                    assertThat(piece.expression()).isInstanceOf(Subshell.class));
+            assertThat(word.pieces().get(1)).isEqualTo(new Ast.TextPiece("/out"));
+        });
+        assertThat(args.get(2)).isInstanceOf(Ast.CompoundArgument.class); // after a quoted text too
+    }
+
+    /** Review of #270: a > before a file name redirects, as on a line; before a value it compares. */
+    @Test
+    void aDottedNameThatIsNotAClassIsAFileName() {
+        assertThat(subshell("$($x > out.txt)").steps()).singleElement().satisfies(step ->
+                assertThat(step.statement().redirects()).hasSize(1));
+        assertThat(subshell("$(\"hello\" > hello.txt)").steps()).singleElement().satisfies(step ->
+                assertThat(step.statement().redirects()).hasSize(1));
+        assertThat(subshell("$($x > a.b.size())").steps()).singleElement().satisfies(step ->
+                assertThat(step.statement().redirects()).isEmpty()); // a call
+    }
+
+    /** Review of #270: as in a script, a line that starts with # is a comment. */
+    @Test
+    void aCommentLineIsIgnored() {
+        assertThat(subshell("$(\n  # go there (or not)\n  cd sub\n  # then\n  pwd\n)").steps())
+                .extracting(SubshellParserTest::commandName).containsExactly("cd", "pwd");
+        assertThat(subshell("$(ls |\n  # filter\n  where x)").steps()).singleElement().satisfies(step ->
+                assertThat(step.statement().pipeline().stages()).hasSize(2));
+        assertThat(subshell("$(echo \"a\n# not a comment\")").steps()).hasSize(1); // in a string, text
+        assertThat(Scanning.statementBreaks("a\n # c\nb")).isEqualTo("a;    ;b");
+    }
+
+    /** Review of #270: $( $( $( … ; 1); 1); 1) used to be parsed twice per level. */
+    @Test
+    @org.junit.jupiter.api.Timeout(5)
+    void deepSubshellsAreParsedInLinearTime() {
+        String line = "1";
+        for (int i = 0; i < 40; i++) {
+            line = "$(" + line + "; 1)";
+        }
+        assertThat(subshell(line).steps()).hasSize(2);
+    }
+
     @Test
     void errorsSayWhatIsWrongWhereItIsInTheLine() {
         assertThatThrownBy(() -> Parser.parse("$()")).hasMessageContaining("empty parentheses");
@@ -130,6 +178,10 @@ class SubshellParserTest {
             assertThat(e.offset()).isGreaterThanOrEqualTo(5); // in the line, not in the subshell
         });
         assertThat(subshell("$(a; )").steps()).hasSize(1); // a ; after the last statement is allowed
+        // review of #270: a line break is named as such, not as the ; it stands for
+        assertThatThrownBy(() -> Parser.parse("$(\n  $x = 3 +\n  4\n)")).isInstanceOfSatisfying(SyntaxException.class,
+                e -> assertThat(e.getMessage()).contains("line break").doesNotContain("\";\""));
+
     }
 
     @Test

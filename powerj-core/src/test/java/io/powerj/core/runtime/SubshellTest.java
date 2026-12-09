@@ -142,6 +142,28 @@ class SubshellTest {
         assertThat(errors).isNotEmpty();
     }
 
+    /** Review of #270: $(…)/x is one argument, as $dir/x is. */
+    @Test
+    void aSubshellGluesToTheTextAfterIt() throws Exception {
+        Files.createDirectories(sub.resolve("inner"));
+
+        run("cd $(cd sub; $pwd)/inner");
+
+        assertThat(errors).isEmpty();
+        assertThat(session.currentDirectory()).isEqualTo(sub.resolve("inner"));
+    }
+
+    /** Review of #270: help knows the imports of the subshell, and the shell does not learn them. */
+    @Test
+    void helpSeesTheImportsOfTheSubshell() throws Exception {
+        run("$(import java.util.zip.*; help CRC32)");
+
+        assertThat(errors).isEmpty();
+        assertThat(output()).contains("java.util.zip.CRC32");
+        run("help CRC32");
+        assertThat(errors).isNotEmpty();
+    }
+
     @Test
     void theShellIsNotStoppedByAnExitInside() throws Exception {
         run("$v = $(\"a\"; exit 4; \"b\")");
@@ -417,6 +439,21 @@ class SubshellTest {
             assertThat(errors).as(event).singleElement().asString().contains(event).contains("subshell");
         }
         assertThat(session.eventHandlers().toRun(new ExitEvent("exit", "", 0, null, null))).isEmpty();
+    }
+
+    /** Review of #270: the terminal's SIGINT may end the native command before the interruption reaches the line. */
+    @Test
+    void aNativeCommandEndedBySigintEndsTheSubshellAsCtrlCDoes() throws Exception {
+        needsSh();
+        run("$(on-event exit { e -> $seen.add(e) } --name b; sh -c \"kill -INT \\$\\$\")");
+        run("$(on-event exit { e -> $seen.add(e) } --name b; sh -c \"kill -INT \\$\\$\"; \"after\")");
+
+        assertThat(seen).hasSize(2);
+        assertThat((ExitEvent) seen.getFirst()).satisfies(e -> {
+            assertThat(e.signal()).isEqualTo("INT");
+            assertThat(e.exitCode()).isEqualTo(130);
+        });
+        assertThat(((ExitEvent) seen.get(1)).signal()).isNull(); // the subshell went on: no Ctrl+C
     }
 
     @Test

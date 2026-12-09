@@ -71,6 +71,17 @@ class CompletionsContextTest {
         assertThat(after("opts \"a $(f(\"b\")) c\" no")).contains("notes.txt");
     }
 
+    /** Review of #270: a subshell $( … ) holds commands (FR-83), on one line or several. */
+    @Test
+    void insideASubshellTheCommandsAndTheirArgumentsAreOffered() throws Exception {
+        Files.createDirectory(tmp.resolve("subdir"));
+        assertThat(after("$(cd su")).contains("subdir/");
+        assertThat(after("$x = $(op")).contains("opts");
+        assertThat(after("$(cd subdir; opts --ou")).contains("--out");
+        assertThat(after("$(cd subdir\nopts --ou")).contains("--out"); // a line break ends a statement
+        assertThat(after("$(cd subdir &&\n  opts no")).contains("notes.txt");
+    }
+
     @Test
     void insideAnUnclosedStringOfAnArgumentThePathsAreOffered() {
         assertThat(after("opts \"no")).contains("notes.txt");

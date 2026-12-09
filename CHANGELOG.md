@@ -1845,10 +1845,12 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `ShellStatistics` and `JavaClasses`; a child `Interpreter`; `Interpreter.runSteps`, shared by a line and a subshell;
   `Evaluator.ACTIVE` and `SubshellResult`; `Highlights` colors the statements of a subshell as commands. The
   specification has FR-83 and updates FR-02, FR-04c, FR-82, the strings and the grammar; plan
-  [subshell.md](docs/plans/subshell.md); acceptance sheet [subshell.md](docs/acceptance/subshell.md) (24 rows); README.
+  [subshell.md](docs/plans/subshell.md); acceptance sheet [subshell.md](docs/acceptance/subshell.md) (30 rows); README.
 - In preview (FR-66), a redirection or a `&` inside a subshell stops the preview before a file is touched.
-- Tests: `SubshellParserTest` (9), `SubshellTest` (30), and new cases in `SessionTest`, `HighlightsTest`, `PreviewTest`
-  and `LexerTest`; the smoke test `ci/smoke/subshell.sh` and its counterpart `subshell.ps1` run the packaged launcher.
+- `$(cd build; $pwd)/out` is one argument (FR-32c); a `# comment` line inside a multi-line `$(` is ignored; Tab
+  completes commands and their arguments inside `$(`; `help` sees the imports of the subshell.
+- Tests: `SubshellParserTest` (13), `SubshellTest` (33), and new cases in `SessionTest`, `HighlightsTest`, `PreviewTest`,
+  `CompletionsContextTest` and `LexerTest`; the smoke test `ci/smoke/subshell.sh` and its counterpart `subshell.ps1` run the packaged launcher.
 
 ## [0.1.0] — never released (baseline)
 

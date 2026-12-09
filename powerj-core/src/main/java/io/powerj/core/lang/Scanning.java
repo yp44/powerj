@@ -46,6 +46,32 @@ public final class Scanning {
         return false;
     }
 
+    /**
+     * Does {@code text} hold a {@code ;} between {@code from} and {@code to} that is not inside a string, a character,
+     * a block, a group or a list: a separator of statements?
+     */
+    public static boolean hasTopLevelSemicolon(String text, int from, int to) {
+        for (int i = from; i < to; i++) {
+            char c = text.charAt(i);
+            if (c == '"' || c == '\'') {
+                int end = quotedEnd(text, i);
+                if (end < 0) {
+                    return false;
+                }
+                i = end - 1;
+            } else if (c == '(' || c == '{' || c == '[') {
+                int close = matching(text, i);
+                if (close < 0) {
+                    return false;
+                }
+                i = close;
+            } else if (c == ';') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Position of the first character at or after {@code from} that is not a blank. */
     public static int skipBlanks(String text, int from) {
         int at = from;
@@ -58,14 +84,23 @@ public final class Scanning {
     /**
      * {@code text} with each line break that ends a statement replaced by {@code ;}, for the content of a subshell
      * {@code $( … )} (FR-83): a line break outside strings, characters, groups, blocks and lists, unless the line ends with
-     * {@code |}, {@code &&} or {@code ||}, which go on on the next line as at the prompt (FR-02). The text keeps its length,
+     * {@code |}, {@code &&} or {@code ||}, which go on on the next line as at the prompt (FR-02). A line whose first
+     * character that is not a blank is {@code #} is a comment, as in a script: it becomes blanks. The text keeps its length,
      * so that a position in it is one in {@code text}.
      */
     public static String statementBreaks(String text) {
         char[] chars = text.toCharArray();
         int at = 0;
+        boolean lineStart = true; // only blanks since the start of the line
         while (at < chars.length) {
             char c = chars[at];
+            if (lineStart && c == '#') {
+                while (at < chars.length && chars[at] != '\n') {
+                    chars[at++] = ' '; // a comment line, as in a script: a blank of the same length
+                }
+                continue;
+            }
+            lineStart = c == '\n' || lineStart && Character.isWhitespace(c);
             if (c == '"' || c == '\'') {
                 int end = quotedEnd(text, at);
                 if (end < 0 && c == '"') {

@@ -67,8 +67,19 @@ public final class Parser {
      */
     static Ast.Script script(String text, ParseContext context) {
         String separated = Scanning.statementBreaks(text);
-        Lexer.Tokens lexed = Lexer.tokenizeWithStarts(separated, context);
-        Ast.Script script = new Parser(lexed.tokens(), context, lexed.starts(), lexed.length()).script();
+        Ast.Script script;
+        try {
+            Lexer.Tokens lexed = Lexer.tokenizeWithStarts(separated, context);
+            script = new Parser(lexed.tokens(), context, lexed.starts(), lexed.length()).script();
+        } catch (SyntaxException e) {
+            int at = e.offset();
+            if (at >= 0 && at < text.length() && text.charAt(at) == '\n' && separated.charAt(at) == ';') {
+                // the ; is a line break that the user typed (review of #270): "unexpected line break"
+                throw e.replacing(Messages.get("syntax.unexpected", ";"),
+                        Messages.get("syntax.unexpected", Messages.get("syntax.lineBreak")));
+            }
+            throw e;
+        }
         if (script.steps().isEmpty()) {
             throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
         }

@@ -55,6 +55,11 @@ public final class SyntaxException extends RuntimeException {
         return new SyntaxException(message.toString(), offset + start, true);
     }
 
+    /** The same error, its message with {@code replacement} for {@code text}, at the same place. */
+    SyntaxException replacing(String text, String replacement) {
+        return new SyntaxException(getMessage().replace(text, replacement), offset, true);
+    }
+
     /** Index in the line (UTF-16 units) of what is wrong, or -1. */
     public int offset() {
         return offset;
