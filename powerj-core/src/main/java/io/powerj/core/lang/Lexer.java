@@ -151,7 +151,7 @@ public final class Lexer {
             pos = scanned.end();
             token = new Token.Expr(scanned.value());
         } else {
-            token = word();
+            token = word(!head);
         }
         return head ? token : glue(token);
     }
@@ -186,18 +186,23 @@ public final class Lexer {
     }
 
     /**
-     * The piece at the current position: a quoted text, a variable or a subshell (only right after a quoted text, a
-     * variable or a subshell:
-     * in the middle of plain text, {@code $} is a plain character as before, {@code grep foo$}), or plain text.
+     * The piece at the current position: a quoted text, a subshell, a variable (only right after a quoted text, a
+     * variable or a subshell: in the middle of plain text, {@code $name} is plain text as before, {@code grep foo$}), or
+     * plain text.
      */
     private Token piece(Token previous) {
-        if (peek() == '"' || (!(previous instanceof Token.Word) && peek() == '$'
-                && (isVariableStart(pos + 1) || pos + 1 < input.length() && input.charAt(pos + 1) == '('))) {
+        // in plain text, $name stays text (grep foo$, a$b), but $( … ) is a subshell wherever it is: x$(pwd)
+        if (peek() == '"' || isSubshellStart(pos) || !(previous instanceof Token.Word) && peek() == '$'
+                && isVariableStart(pos + 1)) {
             var scanned = ExpressionParser.scan(input, pos, ExpressionParser.Mode.ARGUMENT, context);
             pos = scanned.end();
             return new Token.Expr(scanned.value());
         }
-        return word();
+        return word(true);
+    }
+
+    private boolean isSubshellStart(int at) {
+        return input.startsWith("$(", at);
     }
 
     /** {@code $name =} (but not {@code $name ==}). */
@@ -294,9 +299,10 @@ public final class Lexer {
         return qualified.lookingAt() && qualified.end() < input.length() && input.charAt(qualified.end()) == '(';
     }
 
-    private Token.Word word() {
+    /** @param beforeSubshell an argument: the text ends before a {@code $(}, which is the next piece of the word (FR-83) */
+    private Token.Word word(boolean beforeSubshell) {
         int start = pos;
-        while (!atEnd() && !isWordEnd(input, pos)) {
+        while (!atEnd() && !isWordEnd(input, pos) && !(beforeSubshell && pos > start && isSubshellStart(pos))) {
             pos++;
         }
         return new Token.Word(input.substring(start, pos));

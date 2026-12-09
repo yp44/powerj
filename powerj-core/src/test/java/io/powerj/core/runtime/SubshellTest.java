@@ -151,6 +151,11 @@ class SubshellTest {
 
         assertThat(errors).isEmpty();
         assertThat(session.currentDirectory()).isEqualTo(sub.resolve("inner"));
+
+        run("cd " + tmp);
+        run("cd s$(\"u\")b"); // in the middle of plain text too
+        assertThat(errors).isEmpty();
+        assertThat(session.currentDirectory()).isEqualTo(sub);
     }
 
     /** Review of #270: help knows the imports of the subshell, and the shell does not learn them. */

@@ -133,6 +133,20 @@ class SubshellParserTest {
             assertThat(word.pieces().get(1)).isEqualTo(new Ast.TextPiece("/out"));
         });
         assertThat(args.get(2)).isInstanceOf(Ast.CompoundArgument.class); // after a quoted text too
+
+        // in the middle of plain text too: written without a blank, it is one argument, wherever $( is
+        var glued = ((Command) Parser.parse("echo x$(pwd)/y a$b foo$ log-$(1 + 1)-x").steps().getFirst().statement()
+                .body()).arguments();
+        assertThat(glued).hasSize(4);
+        assertThat(glued.getFirst()).isInstanceOfSatisfying(Ast.CompoundArgument.class, word -> {
+            assertThat(word.pieces()).hasSize(3);
+            assertThat(word.pieces().getFirst()).isEqualTo(new Ast.TextPiece("x"));
+            assertThat(word.pieces().get(2)).isEqualTo(new Ast.TextPiece("/y"));
+        });
+        assertThat(glued.get(1)).isEqualTo(new Ast.WordArgument("a$b")); // $name in plain text stays text (FR-32c)
+        assertThat(glued.get(2)).isEqualTo(new Ast.WordArgument("foo$"));
+        assertThat(glued.get(3)).isInstanceOfSatisfying(Ast.CompoundArgument.class, word ->
+                assertThat(word.pieces()).hasSize(3));
     }
 
     /** Review of #270: a > before a file name redirects, as on a line; before a value it compares. */

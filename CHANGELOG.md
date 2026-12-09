@@ -1840,6 +1840,8 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   displayed, not part of the value.
 - **Changed: `"$( … )"` in a string is a subshell.** The interpolations that worked give the same text; a `cd` or an
   assignment inside no longer changes the shell.
+- **Changed: `$( … )` glues to the text around it**, in the middle of plain text too (FR-32c): `x$(pwd)/y` is one
+  argument, as in bash; it was the text `x$` followed by a group. `$name` in plain text stays text (`grep foo$`).
 - Inside: `Ast.Subshell`, `Parser.script(text, context)`, `Scanning.statementBreaks`, `ExpressionParser.subshell`;
   `Session.child()`, `Session.subshell()`, `Session.takeHistory`, and `copy()` of `SessionState`, `Variables`,
   `ShellStatistics` and `JavaClasses`; a child `Interpreter`; `Interpreter.runSteps`, shared by a line and a subshell;
