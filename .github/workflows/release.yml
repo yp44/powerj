@@ -79,6 +79,7 @@ jobs:
           ci/smoke/tilde.sh
           ci/smoke/wildcards.sh
           ci/smoke/on-event.sh
+          ci/smoke/subshell.sh
 
       - name: Add the files to the draft
         run: |
@@ -134,6 +135,10 @@ jobs:
       - name: Smoke test of the third-party modules
         shell: pwsh
         run: ci/smoke/third-party-modules.ps1
+
+      - name: Smoke test of the subshell $( … )
+        shell: pwsh
+        run: ci/smoke/subshell.ps1
 
       - name: Smoke test of the graphical module (powerj-fx)
         shell: pwsh
