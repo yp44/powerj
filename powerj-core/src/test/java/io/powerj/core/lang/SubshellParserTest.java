@@ -63,6 +63,10 @@ class SubshellParserTest {
         assertThat(connectors(subshell("$(a &&\n b ||\n c)"))).containsExactly(Connector.ALWAYS,
                 Connector.IF_SUCCESS, Connector.IF_FAILURE);
         assertThat(subshell("$(\n\n a\n\n)").steps()).hasSize(1); // blank lines are empty statements
+        // review of #270: a blank line after | or && does not end the statement, as at the top level
+        Script blank = subshell("$(ls |\n\n  where x\n b &&\n   \n c)");
+        assertThat(connectors(blank)).containsExactly(Connector.ALWAYS, Connector.ALWAYS, Connector.IF_SUCCESS);
+        assertThat(blank.steps().getFirst().statement().pipeline().stages()).hasSize(2);
     }
 
     @Test
@@ -81,10 +85,18 @@ class SubshellParserTest {
                         new Ast.VariableExpression("n", List.of()), new Ast.Literal(1)))));
         assertThat(subshell("$($a && $b)").steps()).singleElement().satisfies(step ->
                 assertThat(step.statement().redirects()).isEmpty());
-        assertThat(subshell("$(1 +\n 2)").steps()).hasSize(1); // an expression may span lines
+        assertThat(subshell("$(\n  $n > 1\n)").steps()).singleElement().satisfies(step ->
+                assertThat(step.statement().redirects()).isEmpty()); // one expression between line breaks
         // not one expression: statements
+        assertThat(subshell("$(\n$x\n-1\n)").steps()).hasSize(2); // two lines are two statements, as on a line
+        assertThat(subshell("$($ok && pwd)").steps()).hasSize(2); // review of #270: pwd is a command here
+        assertThat(subshell("$($x || ls -l)").steps()).hasSize(2);
+        assertThat(subshell("$([1].stream().map(x -> x + 1).toList())").steps()).singleElement().satisfies(step ->
+                assertThat(step.statement().body()).isInstanceOf(ExpressionBody.class)); // x is a parameter
         assertThat(subshell("$($ok && mvn package)").steps()).hasSize(2);
         assertThat(subshell("$(Files.exists(p) || mkdir build)").steps()).hasSize(2);
+        assertThat(subshell("$(Math.max(1, 2))").steps()).singleElement().satisfies(step ->
+                assertThat(step.statement().body()).isInstanceOf(ExpressionBody.class)); // a call, not a command
     }
 
     @Test

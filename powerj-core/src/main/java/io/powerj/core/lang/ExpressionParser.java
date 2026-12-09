@@ -71,6 +71,11 @@ public final class ExpressionParser {
     private ParseContext context;
     private int pos;
     private int depth;
+    /**
+     * A bare name that is neither a class nor a parameter was read: a command, as a line would read it. Set while the
+     * content of a {@code $( … )} is tried as one expression ({@link #wholeExpression}).
+     */
+    private boolean unknownName;
     private Tok lookahead;
 
     private ExpressionParser(String input, int start, Mode mode, ParseContext context) {
@@ -640,7 +645,11 @@ public final class ExpressionParser {
             case Ident(var name, _, _) when name.equals("null") -> new Ast.Literal(null);
             case Ident(var name, _, _) when name.equals("now") -> new Ast.Now();
             case Ident(var name, _, _) when name.equals("new") -> instantiation();
-            case Ident(var name, _, _) -> new Ast.Name(name);
+            case Ident(var name, _, var end) -> {
+                // a command: neither a class, a call nor a parameter (pwd, ls -l)
+                unknownName |= !context.startsExpression(name) && (end >= input.length() || ".(:".indexOf(input.charAt(end)) < 0);
+                yield new Ast.Name(name);
+            }
             case Symbol(var text, _, _) when text.equals("(") -> group(token);
             case Symbol(var text, _, _) when text.equals("$(") -> subshell(token);
             case Symbol(var text, _, _) when text.equals("[") -> castOrList(token);
@@ -704,7 +713,7 @@ public final class ExpressionParser {
         if (contentStart == close) {
             throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
         }
-        Expression inner = wholeExpression(contentStart, close);
+        Expression inner = wholeExpression(contentStart, close, false);
         if (inner != null) {
             return inner;
         }
@@ -722,29 +731,36 @@ public final class ExpressionParser {
      * The content of a group that ends at {@code close} read as one expression, as Java reads it ({@code (1 + 2)},
      * {@code ($a > 1 && $b)}): its value, with the position after the {@code )}; {@code null}, with the position unknown,
      * if it is not one (a command, a value followed by a pipeline: {@code ($l | where { … })}).
+     *
+     * @param noCommand not one either if it holds a bare name that a line would read as a command
+     *                  ({@code $($ok && pwd)}, FR-83); a group keeps its Java reading
      */
-    private Expression wholeExpression(int contentStart, int close) {
+    private Expression wholeExpression(int contentStart, int close, boolean noCommand) {
         if (!Lexer.expressionAt(input, contentStart, context) || Scanning.hasTopLevelPipe(input, contentStart, close)) {
             return null;
         }
         depth++;
-        Expression inner;
+        boolean outer = unknownName;
+        unknownName = false;
         try {
-            inner = expression();
+            Expression inner = expression();
+            if (!(noCommand && unknownName) && !atEnd() && isSymbol(peek(), ")") && peek().at() == close) {
+                next();
+                return inner;
+            }
+            return null;
         } finally {
             depth--;
+            unknownName = outer;
         }
-        if (!atEnd() && isSymbol(peek(), ")") && peek().at() == close) {
-            next();
-            return inner;
-        }
-        return null;
     }
 
     /**
      * {@code $( … )}: a subshell (FR-83), whose statements run on a copy of the session. A content that is one expression
      * is read as in parentheses, so that {@code "$($n > 1)"} compares and {@code $($a && $b)} is a logical and, as before;
-     * otherwise it is a list of statements, chained as on a line ({@link Parser#script}).
+     * otherwise it is a list of statements, chained as on a line ({@link Parser#script}). It is not one expression when it
+     * spans several statements of a line ({@code $(\n$x\n-1\n)} is {@code $x}, then {@code -1}) or holds a bare name that a
+     * line would read as a command ({@code $($ok && pwd)} chains).
      */
     private Expression subshell(Tok dollar) {
         int open = dollar.at() + 1;
@@ -757,11 +773,14 @@ public final class ExpressionParser {
             throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
         }
         reset(open + 1);
-        Expression single;
-        try {
-            single = wholeExpression(contentStart, close);
-        } catch (SyntaxException e) {
-            single = null; // not an expression: the statements say what is wrong
+        Expression single = null;
+        String content = input.substring(contentStart, close).stripTrailing();
+        if (Scanning.statementBreaks(content).equals(content)) { // several lines are several statements, as on a line
+            try {
+                single = wholeExpression(contentStart, close, true);
+            } catch (SyntaxException e) {
+                single = null; // not an expression: the statements say what is wrong
+            }
         }
         if (single != null) {
             var statement = new Ast.Statement(Optional.empty(),

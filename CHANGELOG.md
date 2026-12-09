@@ -1824,7 +1824,8 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `powerj` would start blank and give back only text. `( … )` is unchanged: one pipeline, isolated from nothing.
 - **Statements** as on a line: `;`, `&&`, `||`, and a line break, which ends a statement except after `|`, `&&` or `||`
   and inside a block, a group or a string. When the whole content is one expression, it is that expression, as in
-  parentheses, so that `"$($n > 1)"` still compares and `$($a && $b)` is still a logical and.
+  parentheses, so that `"$($n > 1)"` still compares and `$($a && $b)` is still a logical and; not when it spans
+  several lines that a line would split, or holds a bare name that a line reads as a command (`$($ok && pwd)` chains).
 - **What it changes stays in it**: the current, previous and config directory, the environment, the variables (the map
   is copied; the objects it holds are shared) and the imports. `$?`, `$last`, `$exit` and `$errors` are copied in, and
   the shell takes the subshell's outcome at its end. Background jobs are the shell's. `mod-load` is refused inside.
@@ -1845,8 +1846,9 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `Evaluator.ACTIVE` and `SubshellResult`; `Highlights` colors the statements of a subshell as commands. The
   specification has FR-83 and updates FR-02, FR-04c, FR-82, the strings and the grammar; plan
   [subshell.md](docs/plans/subshell.md); acceptance sheet [subshell.md](docs/acceptance/subshell.md) (24 rows); README.
-- Tests: `SubshellParserTest` (9), `SubshellTest` (27), and new cases in `SessionTest`, `HighlightsTest` and
-  `LexerTest`; the smoke test `ci/smoke/subshell.sh` and its counterpart `subshell.ps1` run the packaged launcher.
+- In preview (FR-66), a redirection or a `&` inside a subshell stops the preview before a file is touched.
+- Tests: `SubshellParserTest` (9), `SubshellTest` (30), and new cases in `SessionTest`, `HighlightsTest`, `PreviewTest`
+  and `LexerTest`; the smoke test `ci/smoke/subshell.sh` and its counterpart `subshell.ps1` run the packaged launcher.
 
 ## [0.1.0] — never released (baseline)
 

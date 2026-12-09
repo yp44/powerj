@@ -19,7 +19,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.powerj.api.Cmdlet;
+import io.powerj.api.CmdletContext;
+import io.powerj.api.CmdletInfo;
+import io.powerj.api.Option;
+import io.powerj.api.ScriptBlock;
 import io.powerj.core.command.CmdletRegistry;
+import io.powerj.core.java.Applicable;
 import io.powerj.core.nativeexec.BackgroundLauncher;
 import io.powerj.fs.Host;
 
@@ -28,6 +34,18 @@ import io.powerj.fs.Host;
  * same process and the same thread, and whose value is what its statements emit.
  */
 class SubshellTest {
+
+    /** Runs a block for each object, on the thread of its stage. */
+    @CmdletInfo(name = "apply", summary = "Applies a block")
+    static final class Apply implements Cmdlet<Apply.Params, Object, Object> {
+
+        record Params(@Option(position = 0) ScriptBlock block) { }
+
+        @Override
+        public void process(Params params, Object input, CmdletContext<Object> context) {
+            context.emit(params.block().invoke(input));
+        }
+    }
 
     @TempDir
     Path tmp;
@@ -46,7 +64,7 @@ class SubshellTest {
         sub = Files.createDirectories(tmp.resolve("sub")).toRealPath();
         session = new Session(tmp, tmp, System.getenv()); // the PATH, for sh
         interpreter = new Interpreter(session, new ShellIo(new PrintWriter(out, true), errors::add, false),
-                java.util.Map.of(), CmdletRegistry.of(List.of()));
+                java.util.Map.of(), CmdletRegistry.of(List.of(new Apply())));
         session.setVariable("seen", seen);
     }
 
@@ -219,6 +237,48 @@ class SubshellTest {
         run("$where = $g()");
 
         assertThat(variable("where")).isEqualTo(tmp.getFileName());
+    }
+
+    /** Review of #270: the threads of the stages of a pipeline run in the subshell too. */
+    @Test
+    void theStagesOfAPipelineRunInTheSubshell() throws Exception {
+        run("$f = { $pwd.fileName.toString() }");
+
+        run("$in = $(cd sub; [1, 2] | apply { $f() } | apply { $_ })");
+        run("$each = [1, 2] | apply { $(cd sub; $pwd.fileName.toString()) } | apply { $_ }");
+
+        assertThat(variable("in")).isEqualTo(List.of("sub", "sub"));
+        assertThat(variable("each")).isEqualTo(List.of("sub", "sub"));
+        assertThat(session.currentDirectory()).isEqualTo(tmp);
+    }
+
+    /** Review of #270: outside of a line ($prompt, a handler of the shell), as in a line. */
+    @Test
+    void aBlockMadeInTheSubshellRunsInTheShellOutsideOfALineToo() throws Exception {
+        run("$g = $(cd sub; { $pwd.fileName.toString() })");
+        String here = tmp.getFileName().toString();
+
+        assertThat(interpreter.callDetached((Applicable) variable("g"))).isEqualTo(here);
+        run("on-event cd { e -> var a = $seen.add($g()); null } --name c");
+        run("cd sub");
+        assertThat(seen).containsExactly("sub"); // the shell is now in sub
+    }
+
+    /** Review of #270: a subshell run by $prompt or a handler of the shell keeps its own outcome while it runs. */
+    @Test
+    void aSubshellOutsideOfALineRecordsItsOwnOutcome() throws Exception {
+        needsSh();
+        run("$p = { $(sh -c \"exit 3\"; \"\" + $? + \" \" + $exit) }");
+        run("$q = { $(on-event cd { \"in\" } --name c; on-event exit { e -> \"end \" + e.exitCode } --name x; cd sub; sh -c \"exit 2\") }");
+        run("1 + 1");
+        out.getBuffer().setLength(0);
+
+        assertThat(interpreter.callDetached((Applicable) variable("p"))).isEqualTo("false 3");
+        interpreter.callDetached((Applicable) variable("q"));
+
+        assertThat(output()).isEqualTo("in\nend 2\n");
+        assertThat(session.lastSucceeded()).isTrue(); // the shell's own outcome is still that of 1 + 1
+        assertThat(session.lastNative()).isEmpty();
     }
 
     @Test

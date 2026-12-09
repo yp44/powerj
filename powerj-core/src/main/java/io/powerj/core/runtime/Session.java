@@ -188,7 +188,7 @@ public final class Session {
     }
 
     void recordNative(NativeRun run) {
-        if (!lines.stale()) {
+        if (!stale()) {
             statistics.recordNative(run);
         }
     }
@@ -198,16 +198,26 @@ public final class Session {
     }
 
     void recordSuccess(boolean succeeded) {
-        if (!lines.stale()) {
+        if (!stale()) {
             statistics.recordSuccess(succeeded);
         }
     }
 
     /** Keeps the original exception of an error for {@code $errors} (FR-53). */
     public void recordError(Throwable error) {
-        if (!lines.stale()) {
+        if (!stale()) {
             statistics.recordError(error);
         }
+    }
+
+    /**
+     * {@code true} if what the current thread writes here belongs to nothing: it runs a line that Ctrl+C abandoned, or
+     * outside of any line ({@code $prompt}, a handler of {@code on-event}). Never for the session of a subshell: it is a
+     * copy that its own statements write, wherever the subshell runs; what the shell takes from it at its end goes through
+     * the shell's own check ({@link #takeHistory}).
+     */
+    boolean stale() {
+        return !subshell && lines.stale();
     }
 
     /** Which line is the interpreter's: what a line abandoned by Ctrl+C writes when it ends is ignored. */

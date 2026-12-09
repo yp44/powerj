@@ -34,6 +34,7 @@ import io.powerj.core.error.PjError;
 import io.powerj.core.error.PjException;
 import io.powerj.core.i18n.Messages;
 import io.powerj.core.java.Applicable;
+import io.powerj.core.java.PreviewGuard;
 import io.powerj.core.lang.Ast.Statement;
 import io.powerj.core.lang.Ast;
 import io.powerj.core.lang.Connector;
@@ -514,7 +515,16 @@ public final class Interpreter implements CommandCatalog {
      * @throws CancellationException if the calling thread is interrupted
      */
     public Object callDetached(Applicable block) {
-        return session.lines().detached(() -> block.apply(new Object[0]));
+        return detached(() -> block.apply(new Object[0]));
+    }
+
+    /**
+     * Runs {@code body} outside of any line ({@link Lines#detached}), with the evaluator of this interpreter as the one
+     * that runs blocks: a block made in a subshell and called by {@code $prompt} or by a handler of the shell runs in the
+     * shell, as it does in a line (FR-83); a handler of a subshell runs in it.
+     */
+    private <T, X extends Throwable> T detached(ScopedValue.CallableOp<T, X> body) throws X {
+        return session.lines().detached(() -> ScopedValue.where(Evaluator.ACTIVE, evaluator).call(body));
     }
 
     /** The text of the last line executed, or {@code null} if none was: the {@code line} of an {@link ExitEvent}. */
@@ -591,7 +601,7 @@ public final class Interpreter implements CommandCatalog {
             }
             String label = OnEvent.NAME + " " + handler.label(event);
             Outcome outcome = runner.apply(label, () -> {
-                session.lines().detached(() -> {
+                detached(() -> {
                     Object value = OnEvent.call(handler.action(), event);
                     if (value != null) {
                         try (var output = new StatementOutput(shown, Optional.empty(), ExecutionObserver.NONE)) {
@@ -625,7 +635,7 @@ public final class Interpreter implements CommandCatalog {
      * made by a handler or by {@code $prompt}, which run outside of any line, runs none, nor one of a line abandoned.
      */
     private void directoryChanged(Path after, Path before) {
-        if (session.eventHandlers().has(ShellEvent.CD) && !session.lines().stale()) {
+        if (session.eventHandlers().has(ShellEvent.CD) && !session.stale()) {
             fire(CdEvent.of(lastLine, after, before), io, Supervisor::inline);
         }
     }
@@ -770,6 +780,14 @@ public final class Interpreter implements CommandCatalog {
     /** @param collect what a statement of a subshell emits goes there (FR-83); {@code null}: displayed */
     private boolean statement(Statement statement, Consumer<Object> collect) throws InterruptedException {
         Optional<NativeRunner.FileTarget> errTarget = Optional.empty();
+        // The preview refuses these at the level of the line (PreviewMode.check); a subshell holds statements of its own,
+        // which must be refused before a file is truncated or a job started (FR-66, FR-83).
+        if (!statement.pipeline().redirects().isEmpty()) {
+            PreviewGuard.deny(Messages.get("preview.off.redirection"));
+        }
+        if (statement.background()) {
+            PreviewGuard.deny(Messages.get("preview.off.background"));
+        }
         try {
             // `2>` is truncated here, once for the whole statement: a blocking error reported at the end appends to the file
             // instead of erasing the errors of the stages before it (R-05).
@@ -814,7 +832,8 @@ public final class Interpreter implements CommandCatalog {
      * @param colors {@code true} if the lines may contain ANSI colors
      */
     public PreviewResult preview(String line, int limit, int width, boolean colors) {
-        return preview.preview(line, limit, width, colors);
+        // a block made in a subshell runs in the shell here too, as in a line (FR-83)
+        return ScopedValue.where(Evaluator.ACTIVE, evaluator).call(() -> preview.preview(line, limit, width, colors));
     }
 
     /** The settings of the preview mode (FR-66) as the environment of the session holds them now. */

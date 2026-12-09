@@ -276,6 +276,22 @@ class PreviewTest {
         assertThat(preview("1; 2")).isInstanceOf(PreviewResult.Off.class);
     }
 
+    /** Review of #270: a subshell holds statements of its own; their redirections must not touch a file. */
+    @Test
+    void aSubshellIsPreviewedWithoutItsRedirectionsOrJobs() throws Exception {
+        Files.writeString(tmp.resolve("keep.log"), "precious");
+
+        assertThat(off("$(sh -c \"echo hi\" 2> keep.log)")).contains("redirection");
+        assertThat(off("$(1; \"x\" > made.txt)")).contains("redirection");
+        assertThat(off("\"in $(1; \"x\" > made.txt)\"")).contains("redirection");
+        assertThat(off("$(sh -c \"echo hi\" &)")).isNotEmpty();
+
+        assertThat(tmp.resolve("keep.log")).hasContent("precious");
+        assertThat(tmp.resolve("made.txt")).doesNotExist();
+        assertThat(session.jobs().list()).isEmpty();
+        assertThat(values("$(1; 2)")).containsExactly(1, 2);
+    }
+
     @Test
     void exitIsNotPreviewed() {
         assertThat(off("System.exit(3)")).contains("exit");

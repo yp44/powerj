@@ -90,10 +90,14 @@ public final class Scanning {
         return new String(chars);
     }
 
-    /** The line that ends at {@code lineBreak} ends with {@code |}, {@code &&} or {@code ||}. */
+    /**
+     * The line that ends at {@code lineBreak} ends with {@code |}, {@code &&} or {@code ||}, blank lines after it
+     * included, as at the top level (a line break kept goes on the line before it; one that ended a statement is a
+     * {@code ;} by now).
+     */
     private static boolean continuesOnNextLine(char[] chars, int lineBreak) {
         int last = lineBreak - 1;
-        while (last >= 0 && chars[last] != '\n' && Character.isWhitespace(chars[last])) {
+        while (last >= 0 && Character.isWhitespace(chars[last])) {
             last--;
         }
         return last >= 0 && (chars[last] == '|' || chars[last] == '&' && last > 0 && chars[last - 1] == '&');

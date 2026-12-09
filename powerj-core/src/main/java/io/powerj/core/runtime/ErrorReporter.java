@@ -48,14 +48,14 @@ final class ErrorReporter {
      * abandoned: its next statement would clear the error of the statement that runs now.
      */
     void statementStarts() {
-        if (!session.lines().stale()) {
+        if (!session.stale()) {
             statementError = null;
         }
     }
 
     /** The line hit a blocking error (an error, not just a failed command): {@code error}, or a {@link PjException}. */
     void blocking(Throwable error) {
-        if (!session.lines().stale()) { // a line that Ctrl+C abandoned does not mark the one that runs now
+        if (!session.stale()) { // a line that Ctrl+C abandoned does not mark the one that runs now
             blocking = true;
             // the original exception, the one $errors keeps (FR-53), rather than the message made from it
             Throwable original = error instanceof PjException e ? e.error().cause().orElse(e) : error;

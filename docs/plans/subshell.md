@@ -20,7 +20,9 @@ built-ins all ask the `Session`. A subshell is therefore a **second `Session`, c
    `$( )`). The strings already had `"$($n > 1)"` and `"$($a && $b)"`, where `>` compares and `&&` is a logical and;
    read as statements, `>` would redirect to a file named `1`. So when the whole content is one expression, it is that
    expression, as before; otherwise it is a list of statements. `$($ok && mvn package)` is not one expression (`mvn
-   package` is not), so it chains.
+   package` is not), so it chains. The review of #270 added two limits: a bare name that a line would read as a command
+   (`$($ok && pwd)`) makes it statements, and so does a content of several lines that a line would split
+   (`$(` line break `$x` line break `-1` line break `)` is `$x`, then `-1`, not `$x - 1`).
 3. **Value**: every value emitted by its statements, in order (`Evaluator.single`): none is `null`, one is the object,
    several a list. A statement whose output is redirected adds nothing.
 4. **Success**: that of the last statement that ran; `exit n` ends the subshell only, with the success `n == 0`.
@@ -59,6 +61,12 @@ built-ins all ask the `Session`. A subshell is therefore a **second `Session`, c
 - **The active evaluator.** A `CompiledBlock` keeps the `Evaluator` it was made with, so a block of the shell called in a
   subshell would run on the shell. `Evaluator.ACTIVE`, a `ScopedValue` bound by `Interpreter.run` and by the subshell
   (and carried to the threads of the stages by `Lines.propagate`), says which evaluator runs the block.
+- **Outside of a line.** `$prompt` and the handlers of the shell run outside of any line, where the session keeps no
+  write (`Lines.detached`). The session of a subshell is not concerned (`Session.stale()` is false for it): it is a
+  copy that its own statements write; what the shell takes back at its end goes through the shell's check. They bind
+  the shell's evaluator as the active one, as a line does, so a block made in a subshell runs in the shell there too.
+- **Preview** (FR-66). `PreviewMode` refuses a redirection or a `&` of the line; those of a statement inside a
+  subshell are refused by `Interpreter.statement` (`PreviewGuard.deny`) before a file is opened or a job started.
 - **Success of an expression statement.** `PipelineExecutor.expressionStep` takes the success of a subshell from its
   result, not from "the value is not `false`".
 - **Elsewhere.** `Captures` walks the statements of the subshell; `TypeInference` gives the type of its only
@@ -66,9 +74,9 @@ built-ins all ask the `Session`. A subshell is therefore a **second `Session`, c
   waits for the `)`.
 
 ## Cost
-A subshell copies the map of the variables, the environment and the imports, and builds an interpreter: a few
-microseconds, nothing next to a native command. An interpolation `"$(1 + 2)"` pays it too, since it is now a subshell;
-it stays far below what a prompt (FR-79) or a `select` over a folder can notice.
+A subshell copies the map of the variables, the environment and the imports, and builds an interpreter. An
+interpolation `"$(1 + 2)"` pays it too, since it is now a subshell, in `$prompt` and in a `select` over a folder as
+anywhere. It has not been measured: the JMH benchmark of phase 0 of #269 is still to do.
 
 ## Tests
 `SubshellParserTest` (parsing, line breaks, expression first, strings, positions of the errors), `SubshellTest`
