@@ -64,9 +64,12 @@ class LexerTest {
         var parts = ((Ast.StringExpression) ((Token.Expr) Lexer.tokenize("\"n=$(1 + 2) $(ls).\"").getFirst())
                 .expression()).parts();
         assertThat(parts).hasSize(5);
-        assertThat(parts.get(1)).isEqualTo(new StringPart.Embedded(new Ast.Binary(Ast.Operator.ADD,
-                new Ast.Literal(1), new Ast.Literal(2))));
-        assertThat(((StringPart.Embedded) parts.get(3)).expression()).isInstanceOf(Ast.SubExpression.class);
+        // a $( ) of a string is a subshell (FR-83); one expression is its only statement
+        assertThat(((StringPart.Embedded) parts.get(1)).expression()).isInstanceOfSatisfying(Ast.Subshell.class,
+                sub -> assertThat(sub.script().steps()).singleElement().satisfies(step ->
+                        assertThat(step.statement().body()).isEqualTo(new Ast.ExpressionBody(new Ast.Binary(
+                                Ast.Operator.ADD, new Ast.Literal(1), new Ast.Literal(2))))));
+        assertThat(((StringPart.Embedded) parts.get(3)).expression()).isInstanceOf(Ast.Subshell.class);
     }
 
     @Test

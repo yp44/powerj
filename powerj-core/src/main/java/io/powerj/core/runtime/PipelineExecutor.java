@@ -358,10 +358,22 @@ final class PipelineExecutor {
         };
     }
 
-    /** An expression at the head of a pipeline: its value is the first object. */
+    /**
+     * An expression at the head of a pipeline: its value is the first object. It succeeds unless its value is
+     * {@code false}; a subshell {@code $( … )} written alone succeeds as its last statement did (FR-83).
+     */
     private Prepared expressionStep(Ast.Expression expression, boolean followed) {
         return new ObjectStep((_, output, _) -> {
-            Object value = evaluator.evaluate(expression);
+            Object value;
+            boolean succeeded;
+            if (expression instanceof Ast.Subshell subshell) {
+                var result = evaluator.subshell(subshell);
+                value = Evaluator.single(result.values());
+                succeeded = result.succeeded();
+            } else {
+                value = evaluator.evaluate(expression);
+                succeeded = !(value instanceof Boolean b) || b;
+            }
             if (followed && value instanceof Collected<?> list) {
                 // $l | map { … }: a value at the head of a pipeline is always unrolled, like any list;
                 // only a list passed from one command to the next stays whole (FR-36d).
@@ -369,7 +381,7 @@ final class PipelineExecutor {
             } else {
                 output.accept(value);
             }
-            return !(value instanceof Boolean b) || b;
+            return succeeded;
         }, "expression");
     }
 

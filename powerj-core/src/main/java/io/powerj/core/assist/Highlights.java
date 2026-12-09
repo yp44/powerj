@@ -70,6 +70,12 @@ public final class Highlights {
                 i = end;
                 continue;
             }
+            if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '(') {
+                nesting.push('('); // a subshell $( … ) holds commands, as a group does (FR-83)
+                head = true;
+                i += 2;
+                continue;
+            }
             switch (c) {
                 case '{', '[' -> {
                     nesting.push(c);

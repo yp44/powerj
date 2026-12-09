@@ -70,7 +70,7 @@ public record CompiledBlock(String source, List<String> parameters, Expression b
         long start = probe == null ? 0 : System.nanoTime();
         try {
             return ScopedValue.where(Evaluator.CURRENT, current).where(Evaluator.LOCALS, locals)
-                    .call(() -> evaluator.evaluate(body));
+                    .call(() -> (Evaluator.ACTIVE.isBound() ? Evaluator.ACTIVE.get() : evaluator).evaluate(body));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CancellationException();

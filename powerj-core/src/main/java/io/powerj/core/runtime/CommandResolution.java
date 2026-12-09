@@ -34,6 +34,14 @@ public final class CommandResolution {
     }
 
     /**
+     * The same resolution with other built-in commands: those of a subshell (FR-83), which refuse what a subshell cannot
+     * do. The names of the {@code PATH} are looked up again by the new one.
+     */
+    CommandResolution withBuiltins(Map<String, Builtin> others) {
+        return new CommandResolution(others, registry, natives);
+    }
+
+    /**
      * What the word being typed stands for, to colour it: as {@link #resolve(String, Session)}, except that a bare word is looked
      * up in the cached names of the {@code PATH} instead of on the file system, which the highlighting would do at every keystroke
      * (audit v2, S-08). A word with a directory part ({@code ./run}, {@code bin/tool}) is still resolved on the file system: that

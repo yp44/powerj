@@ -56,6 +56,50 @@ public final class Scanning {
     }
 
     /**
+     * {@code text} with each line break that ends a statement replaced by {@code ;}, for the content of a subshell
+     * {@code $( … )} (FR-83): a line break outside strings, characters, groups, blocks and lists, unless the line ends with
+     * {@code |}, {@code &&} or {@code ||}, which go on on the next line as at the prompt (FR-02). The text keeps its length,
+     * so that a position in it is one in {@code text}.
+     */
+    public static String statementBreaks(String text) {
+        char[] chars = text.toCharArray();
+        int at = 0;
+        while (at < chars.length) {
+            char c = chars[at];
+            if (c == '"' || c == '\'') {
+                int end = quotedEnd(text, at);
+                if (end < 0 && c == '"') {
+                    break; // the lexer reports the unclosed string
+                }
+                at = end < 0 ? at + 1 : end; // a lone ' is an ordinary character (echo it's)
+                continue;
+            }
+            if (c == '(' || c == '[' || c == '{') {
+                int close = matching(text, at);
+                if (close < 0) {
+                    break; // the lexer reports the unclosed bracket
+                }
+                at = close + 1;
+                continue;
+            }
+            if (c == '\n' && !continuesOnNextLine(chars, at)) {
+                chars[at] = ';';
+            }
+            at++;
+        }
+        return new String(chars);
+    }
+
+    /** The line that ends at {@code lineBreak} ends with {@code |}, {@code &&} or {@code ||}. */
+    private static boolean continuesOnNextLine(char[] chars, int lineBreak) {
+        int last = lineBreak - 1;
+        while (last >= 0 && chars[last] != '\n' && Character.isWhitespace(chars[last])) {
+            last--;
+        }
+        return last >= 0 && (chars[last] == '|' || chars[last] == '&' && last > 0 && chars[last - 1] == '&');
+    }
+
+    /**
      * Position following the string opened at {@code open}; -1 if it is not closed. A {@code $( … )} interpolation
      * may hold strings and groups of its own, and what is in them does not end the string.
      */

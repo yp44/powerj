@@ -1,6 +1,7 @@
 package io.powerj.core.runtime;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,12 +26,13 @@ import io.powerj.fs.Host;
 public final class Session {
 
     private final SessionState state;
-    private final Variables variables = new Variables();
-    private final ShellStatistics statistics = new ShellStatistics();
-    private final Lines lines = new Lines();
-    private final JavaClasses java = new JavaClasses();
-    private final Jobs jobs = new Jobs();
+    private final Variables variables;
+    private final ShellStatistics statistics;
+    private final Lines lines;
+    private final JavaClasses java;
+    private final Jobs jobs;
     private final EventHandlers eventHandlers = new EventHandlers();
+    private final boolean subshell;
     private volatile Integer exitRequest;
     private volatile BiConsumer<Path, Path> directoryChanged = (_, _) -> { };
 
@@ -41,7 +43,52 @@ public final class Session {
      * @param environment      initial environment (copied)
      */
     public Session(Path home, Path currentDirectory, Map<String, String> environment) {
-        this.state = new SessionState(home, currentDirectory, environment);
+        this(new SessionState(home, currentDirectory, environment), new Variables(), new ShellStatistics(), new Lines(),
+                new JavaClasses(), new Jobs(), false);
+    }
+
+    private Session(SessionState state, Variables variables, ShellStatistics statistics, Lines lines, JavaClasses java,
+                    Jobs jobs, boolean subshell) {
+        this.state = state;
+        this.variables = variables;
+        this.statistics = statistics;
+        this.lines = lines;
+        this.java = java;
+        this.jobs = jobs;
+        this.subshell = subshell;
+    }
+
+    /**
+     * The session of a subshell {@code $( … )} (FR-83): a copy of this one, whose changes are not seen here. It copies the
+     * directories, the environment, the variables (the map, not the objects they hold), the imports and the outcome of the
+     * last command; it starts without {@code on-event} handlers and without an exit request. It shares the jobs, which
+     * belong to the shell, and the {@link Lines}: a subshell runs inside a line of this session, and its writes are kept
+     * or ignored as those of that line are.
+     */
+    Session child() {
+        return new Session(state.copy(), variables.copy(), statistics.copy(), lines, java.copy(), jobs, true);
+    }
+
+    /** {@code true} for the session of a subshell ({@link #child()}). */
+    public boolean subshell() {
+        return subshell;
+    }
+
+    /**
+     * Takes what a subshell made of this session's history: the last native command it ran ({@code $last},
+     * {@code $exit}), if it ran one, and the errors it kept for {@code $errors}, in their order.
+     */
+    void takeHistory(Session child) {
+        child.lastNative().filter(run -> lastNative().orElse(null) != run).ifPresent(this::recordNative);
+        List<Throwable> known = recentErrors();
+        List<Throwable> fresh = new ArrayList<>();
+        for (Throwable error : child.recentErrors()) { // the most recent first
+            if (known.stream().anyMatch(old -> old == error)) {
+                break;
+            }
+            fresh.add(error);
+        }
+        fresh.reversed().forEach(this::recordError);
     }
 
     /** Home directory, designated by {@code ~} (FR-62): {@code HOME}, else {@code USERPROFILE}, else the startup one. */

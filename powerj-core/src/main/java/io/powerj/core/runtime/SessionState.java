@@ -33,6 +33,17 @@ final class SessionState {
         this.environment = Collections.synchronizedMap(copy);
     }
 
+    /**
+     * A copy for a subshell (FR-83): the same home and directories, and a copy of the environment. What the copy changes
+     * is not seen here, and the reverse.
+     */
+    SessionState copy() {
+        var copy = new SessionState(home, currentDirectory, environmentSnapshot());
+        copy.previousDirectory = previousDirectory;
+        copy.configDirectory = configDirectory;
+        return copy;
+    }
+
     /** Environment variable names are case-insensitive on Windows. */
     private static TreeMap<String, String> newEnvironment() {
         return Host.windows() ? new TreeMap<>(String.CASE_INSENSITIVE_ORDER) : new TreeMap<>();

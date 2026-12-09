@@ -4,6 +4,7 @@ import java.io.File;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -54,26 +55,69 @@ public final class Evaluator {
     /** {@code null} value in {@link #LOCALS}. */
     static final Object NULL = new Object();
 
+    /**
+     * The evaluator of the subshell that runs (FR-83): a block called in it runs in it, whichever evaluator made it
+     * ({@code $f = { (ls) }} then {@code $(cd sub; $f())} lists {@code sub}), as a function called in a bash subshell
+     * runs there. Unbound outside of a subshell: a block runs with the evaluator that made it.
+     */
+    static final ScopedValue<Evaluator> ACTIVE = ScopedValue.newInstance();
+
     /** Runs the pipeline of a subexpression {@code ( … )} and returns its values. */
     @FunctionalInterface
     interface PipelineRunner {
         List<Object> capture(Ast.Pipeline pipeline) throws InterruptedException;
     }
 
+    /** How a subshell {@code $( … )} ended (FR-83): what its statements emitted, and whether its last one succeeded. */
+    record SubshellResult(List<Object> values, boolean succeeded) {
+        SubshellResult {
+            values = Collections.unmodifiableList(new ArrayList<>(values)); // a value may be null
+        }
+    }
+
+    /** Runs the statements of a subshell on a copy of the session (FR-83). */
+    @FunctionalInterface
+    interface SubshellRunner {
+        SubshellResult run(Ast.Script script) throws InterruptedException;
+    }
+
     private final Session session;
     private final PipelineRunner runner;
+    private final SubshellRunner subshells;
     private final Supplier<ParseContext> parseContext;
     private final CallPolicy policy;
 
     /**
+     * An evaluator that runs no subshell: {@code $( … )} is an error (tests of a part of the interpreter).
+     *
      * @param runner runs the pipeline of a subexpression
      * @param parseContext what the text of a block is read with, as the interpreter reads a line
      */
     Evaluator(Session session, PipelineRunner runner, Supplier<ParseContext> parseContext) {
+        this(session, runner, _ -> {
+            throw new PjException(Messages.get("subshell.unavailable"));
+        }, parseContext);
+    }
+
+    /**
+     * @param runner    runs the pipeline of a subexpression
+     * @param subshells runs the statements of a subshell
+     * @param parseContext what the text of a block is read with, as the interpreter reads a line
+     */
+    Evaluator(Session session, PipelineRunner runner, SubshellRunner subshells, Supplier<ParseContext> parseContext) {
         this.session = session;
         this.runner = runner;
+        this.subshells = subshells;
         this.parseContext = parseContext;
         this.policy = new CallPolicy(session::requestExit);
+    }
+
+    /**
+     * Runs a subshell (FR-83) and tells how it ended: its values, and its success for {@code &&}, {@code ||} and
+     * {@code $?} when it is a statement of its own ({@code $(…) || "failed"}).
+     */
+    SubshellResult subshell(Ast.Subshell subshell) throws InterruptedException {
+        return subshells.run(subshell.script());
     }
 
     /** Value of the expression; a name that denotes neither a value nor a class is an error. */
@@ -196,6 +240,7 @@ public final class Evaluator {
             case Ast.VariableExpression(var name, var accessors) -> PropertyAccess.apply(variable(name), accessors);
             case Ast.StringExpression(var parts) -> interpolate(parts);
             case Ast.SubExpression(var pipeline) -> single(runner.capture(pipeline));
+            case Ast.Subshell(var script) -> single(subshells.run(script).values());
             case Ast.BlockExpression(var source, var body) -> new CompiledBlock(source, null, body, this, captured());
             case Ast.Lambda(var source, var parameters, var body) ->
                     new CompiledBlock(source, parameters, body, this, captured());

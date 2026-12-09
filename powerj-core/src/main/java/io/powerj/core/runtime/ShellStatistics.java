@@ -30,6 +30,18 @@ public final class ShellStatistics {
     private final Deque<PerfReport> perfReports = new ArrayDeque<>();
     private int perfLines;
 
+    /**
+     * A copy for a subshell (FR-83): its {@code $?}, {@code $exit}, {@code $last} and {@code $errors} start as these. The
+     * perf reports stay here: a subshell is measured as a part of its line.
+     */
+    synchronized ShellStatistics copy() {
+        var copy = new ShellStatistics();
+        copy.lastNative = lastNative;
+        copy.lastSucceeded = lastSucceeded;
+        copy.errors.addAll(errors);
+        return copy;
+    }
+
     Optional<NativeRun> lastNative() {
         return Optional.ofNullable(lastNative);
     }

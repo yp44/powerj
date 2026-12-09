@@ -187,11 +187,11 @@ public final class ExpressionParser {
         return new Lexer.Scanned<>(expression, parser.pos);
     }
 
-    /** Group {@code ( … )} starting at {@code open}: expression or pipeline; used for {@code $( … )}. */
-    static Lexer.Scanned<Expression> group(String input, int open, ParseContext context) {
-        var parser = new ExpressionParser(input, open, Mode.BLOCK, context);
-        Tok paren = parser.next();
-        Expression expression = parser.group(paren);
+    /** Subshell {@code $( … )} whose {@code $} is at {@code dollar} (FR-83); used for the {@code $( … )} of a string. */
+    static Lexer.Scanned<Expression> subshell(String input, int dollar, ParseContext context) {
+        var parser = new ExpressionParser(input, dollar, Mode.BLOCK, context);
+        Tok token = parser.next();
+        Expression expression = parser.subshell(token);
         return new Lexer.Scanned<>(expression, parser.pos);
     }
 
@@ -642,6 +642,7 @@ public final class ExpressionParser {
             case Ident(var name, _, _) when name.equals("new") -> instantiation();
             case Ident(var name, _, _) -> new Ast.Name(name);
             case Symbol(var text, _, _) when text.equals("(") -> group(token);
+            case Symbol(var text, _, _) when text.equals("$(") -> subshell(token);
             case Symbol(var text, _, _) when text.equals("[") -> castOrList(token);
             case Symbol(var text, _, _) when text.equals("{") -> block(token);
             case Symbol _ -> throw unexpected(token);
@@ -703,15 +704,9 @@ public final class ExpressionParser {
         if (contentStart == close) {
             throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
         }
-        if (Lexer.expressionAt(input, contentStart, context) && !Scanning.hasTopLevelPipe(input, contentStart, close)) {
-            depth++;
-            Expression inner = expression();
-            depth--;
-            if (!atEnd() && isSymbol(peek(), ")") && peek().at() == close) {
-                next();
-                return inner;
-            }
-            // value followed by a pipeline: ($l | where { … })
+        Expression inner = wholeExpression(contentStart, close);
+        if (inner != null) {
+            return inner;
         }
         Ast.Pipeline pipeline;
         try {
@@ -721,6 +716,66 @@ public final class ExpressionParser {
         }
         reset(close + 1);
         return new Ast.SubExpression(pipeline);
+    }
+
+    /**
+     * The content of a group that ends at {@code close} read as one expression, as Java reads it ({@code (1 + 2)},
+     * {@code ($a > 1 && $b)}): its value, with the position after the {@code )}; {@code null}, with the position unknown,
+     * if it is not one (a command, a value followed by a pipeline: {@code ($l | where { … })}).
+     */
+    private Expression wholeExpression(int contentStart, int close) {
+        if (!Lexer.expressionAt(input, contentStart, context) || Scanning.hasTopLevelPipe(input, contentStart, close)) {
+            return null;
+        }
+        depth++;
+        Expression inner;
+        try {
+            inner = expression();
+        } finally {
+            depth--;
+        }
+        if (!atEnd() && isSymbol(peek(), ")") && peek().at() == close) {
+            next();
+            return inner;
+        }
+        return null;
+    }
+
+    /**
+     * {@code $( … )}: a subshell (FR-83), whose statements run on a copy of the session. A content that is one expression
+     * is read as in parentheses, so that {@code "$($n > 1)"} compares and {@code $($a && $b)} is a logical and, as before;
+     * otherwise it is a list of statements, chained as on a line ({@link Parser#script}).
+     */
+    private Expression subshell(Tok dollar) {
+        int open = dollar.at() + 1;
+        int close = Scanning.matching(input, open);
+        if (close < 0) {
+            throw new SyntaxException(Messages.get("syntax.missingCloseParen", column(open)), open);
+        }
+        int contentStart = Scanning.skipBlanks(input, open + 1);
+        if (contentStart == close) {
+            throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
+        }
+        reset(open + 1);
+        Expression single;
+        try {
+            single = wholeExpression(contentStart, close);
+        } catch (SyntaxException e) {
+            single = null; // not an expression: the statements say what is wrong
+        }
+        if (single != null) {
+            var statement = new Ast.Statement(Optional.empty(),
+                    new Ast.Pipeline(List.of(new Ast.Stage(new Ast.ExpressionBody(single), false)), List.of()));
+            return new Ast.Subshell(new Ast.Script(List.of(new Ast.Step(Connector.ALWAYS, statement))));
+        }
+        Ast.Script script;
+        try {
+            script = Parser.script(input.substring(open + 1, close), context);
+        } catch (SyntaxException e) {
+            throw e.within(input, open + 1); // its positions are those of the content: move them into the line
+        }
+        reset(close + 1);
+        return new Ast.Subshell(script);
     }
 
     /** {@code [type] value} (conversion) or {@code [1, 2, 3]} (list). */
@@ -873,6 +928,9 @@ public final class ExpressionParser {
         if (c == '\'') {
             var scanned = character(start);
             return new Value(scanned.value(), start, scanned.end());
+        }
+        if (c == '$' && start + 1 < input.length() && input.charAt(start + 1) == '(') {
+            return new Symbol("$(", start, start + 1); // a subshell (FR-83): its ( is read with its content
         }
         if (c == '$') {
             return variable(start);

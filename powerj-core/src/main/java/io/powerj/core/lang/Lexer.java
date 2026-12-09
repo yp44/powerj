@@ -232,7 +232,8 @@ public final class Lexer {
         }
         char c = input.charAt(at);
         if (c == '$') {
-            return at + 1 < input.length() && (isIdentifierStart(input.charAt(at + 1)) || input.charAt(at + 1) == '?');
+            return at + 1 < input.length()
+                    && (isIdentifierStart(input.charAt(at + 1)) || input.charAt(at + 1) == '?' || input.charAt(at + 1) == '(');
         }
         if (c == '"' || c == '(' || c == '{' || c == '[' || c == '\'') {
             return true;
@@ -277,7 +278,7 @@ public final class Lexer {
     private boolean argumentExpressionAt() {
         char c = peek();
         if (c == '$') {
-            return isVariableStart(pos + 1);
+            return isVariableStart(pos + 1) || pos + 1 < input.length() && input.charAt(pos + 1) == '('; // $( … ), FR-83
         }
         if (c == '"' || c == '(' || c == '{') {
             return true;
@@ -419,7 +420,7 @@ public final class Lexer {
                             text.setLength(0);
                         }
                         if (peek() == '(') {
-                            var group = ExpressionParser.group(input, pos, context);
+                            var group = ExpressionParser.subshell(input, pos - 1, context); // FR-83
                             pos = group.end();
                             parts.add(new StringPart.Embedded(group.value()));
                         } else {

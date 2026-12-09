@@ -59,6 +59,22 @@ public final class Parser {
         return pipeline;
     }
 
+    /**
+     * Statements alone (content of a subshell {@code $( … )}, FR-83): chained by {@code ;}, {@code &&}, {@code ||},
+     * {@code &}, and by a line break, which ends a statement as {@code ;} does unless the line ends with {@code |},
+     * {@code &&} or {@code ||} ({@link Scanning#statementBreaks}). The positions of its errors are those of
+     * {@code text}.
+     */
+    static Ast.Script script(String text, ParseContext context) {
+        String separated = Scanning.statementBreaks(text);
+        Lexer.Tokens lexed = Lexer.tokenizeWithStarts(separated, context);
+        Ast.Script script = new Parser(lexed.tokens(), context, lexed.starts(), lexed.length()).script();
+        if (script.steps().isEmpty()) {
+            throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
+        }
+        return script;
+    }
+
     private Ast.Script script() {
         List<Step> steps = new ArrayList<>();
         var connector = Connector.ALWAYS;

@@ -46,12 +46,21 @@ final class Lines {
         return RUNNING.isBound() && RUNNING.get() != latest.get();
     }
 
-    /** {@code task}, which will run as the line of the current thread (a pipeline stage thread). */
+    /**
+     * {@code task}, which will run as the line of the current thread (a pipeline stage thread), and in the subshell the
+     * current thread runs, if any ({@link Evaluator#ACTIVE}, FR-83).
+     */
     Runnable propagate(Runnable task) {
+        Runnable inSubshell = task;
+        if (Evaluator.ACTIVE.isBound()) {
+            Evaluator active = Evaluator.ACTIVE.get();
+            inSubshell = () -> ScopedValue.where(Evaluator.ACTIVE, active).run(task);
+        }
         if (!RUNNING.isBound()) {
-            return task;
+            return inSubshell;
         }
         long line = RUNNING.get();
-        return () -> ScopedValue.where(RUNNING, line).run(task);
+        Runnable bound = inSubshell;
+        return () -> ScopedValue.where(RUNNING, line).run(bound);
     }
 }
