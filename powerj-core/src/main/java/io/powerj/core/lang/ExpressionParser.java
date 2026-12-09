@@ -2,6 +2,7 @@ package io.powerj.core.lang;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -771,11 +772,39 @@ public final class ExpressionParser {
         if (contentStart == close) {
             throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
         }
+        // the subshells of one line are parsed once each: the outer one may read its content twice (as an expression,
+        // then as statements), and without the memo each level would double the work of the ones inside it
+        if (!SUBSHELLS.isBound()) {
+            return ScopedValue.where(SUBSHELLS, new HashMap<>()).call(() -> subshell(dollar));
+        }
+        var key = new SubshellText(input.substring(open, close + 1), context);
+        Object parsed = SUBSHELLS.get().get(key);
+        if (parsed == null) {
+            parsed = subshellContent(open, contentStart, close);
+            SUBSHELLS.get().put(key, parsed);
+        }
+        reset(close + 1);
+        if (parsed instanceof SyntaxException e) {
+            throw e.within(input, open + 1); // its positions are those of the content: move them into the line
+        }
+        return (Ast.Subshell) parsed;
+    }
+
+    /** The subshells already parsed, by their text and what the parser knew, while a line is parsed. */
+    private static final ScopedValue<Map<SubshellText, Object>> SUBSHELLS = ScopedValue.newInstance();
+
+    /** A subshell {@code $( … )}, parentheses included, read with {@code context}. */
+    private record SubshellText(String text, ParseContext context) {}
+
+    /**
+     * The content of the subshell {@code $(} at {@code open}: its {@link Ast.Subshell}, or the {@link SyntaxException}
+     * that it holds, whose positions are those of the content, from {@code open + 1}.
+     */
+    private Object subshellContent(int open, int contentStart, int close) {
         reset(open + 1);
         Expression single = null;
         String content = input.substring(contentStart, close).stripTrailing();
-        // several statements, separated by ; or by lines, are never one expression: not tried, nor parsed twice, which
-        // would cost twice per level of $( $( … ) … )
+        // several statements, separated by ; or by lines, are never one expression: not tried
         if (!Scanning.hasTopLevelSemicolon(input, contentStart, close) && Scanning.statementBreaks(content).equals(content)) {
             try {
                 single = wholeExpression(contentStart, close, true);
@@ -788,14 +817,11 @@ public final class ExpressionParser {
                     new Ast.Pipeline(List.of(new Ast.Stage(new Ast.ExpressionBody(single), false)), List.of()));
             return new Ast.Subshell(new Ast.Script(List.of(new Ast.Step(Connector.ALWAYS, statement))));
         }
-        Ast.Script script;
         try {
-            script = Parser.script(input.substring(open + 1, close), context);
+            return new Ast.Subshell(Parser.script(input.substring(open + 1, close), context));
         } catch (SyntaxException e) {
-            throw e.within(input, open + 1); // its positions are those of the content: move them into the line
+            return e;
         }
-        reset(close + 1);
-        return new Ast.Subshell(script);
     }
 
     /**

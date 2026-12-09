@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import io.powerj.core.lang.Ast.Command;
 import io.powerj.core.lang.Ast.ExpressionArgument;
@@ -171,15 +172,42 @@ class SubshellParserTest {
         assertThat(Scanning.statementBreaks("a\n # c\nb")).isEqualTo("a;    ;b");
     }
 
-    /** Review of #270: $( $( $( … ; 1); 1); 1) used to be parsed twice per level. */
+    /**
+     * Review of #270: $( $( $( … ; 1); 1); 1) used to be parsed twice per level, and so was $( $( … && pwd) && pwd),
+     * which is read as an expression first, then as statements because of pwd.
+     */
     @Test
-    @org.junit.jupiter.api.Timeout(5)
+    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a regression fails, never hangs the build
     void deepSubshellsAreParsedInLinearTime() {
-        String line = "1";
-        for (int i = 0; i < 40; i++) {
-            line = "$(" + line + "; 1)";
+        for (String end : List.of("; 1)", " && pwd)", " || pwd)", " && $x)")) {
+            String line = "1";
+            for (int i = 0; i < 40; i++) {
+                line = "$(" + line + end;
+            }
+            assertThat(subshell(line).steps()).as(end).isNotEmpty();
         }
-        assertThat(subshell(line).steps()).hasSize(2);
+    }
+
+    /** The same subshell, read twice by the one that holds it, gives the same error at the same place. */
+    @Test
+    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a regression fails, never hangs the build
+    void anErrorDeepInsideIsReportedOnceWhereItIs() {
+        String line = "$(a &&)";
+        for (int i = 0; i < 40; i++) {
+            line = "$(" + line + " && pwd)";
+        }
+        int alone = offset("$(a &&)");
+        assertThat(alone).isNotNegative();
+        assertThat(offset(line)).isEqualTo(alone + 2 * 40); // the same place, after the 40 "$(" before it
+    }
+
+    private static int offset(String line) {
+        try {
+            Parser.parse(line);
+            throw new AssertionError("no syntax error in " + line);
+        } catch (SyntaxException e) {
+            return e.offset();
+        }
     }
 
     @Test

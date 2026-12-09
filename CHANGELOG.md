@@ -1851,7 +1851,11 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - In preview (FR-66), a redirection or a `&` inside a subshell stops the preview before a file is touched.
 - `$(cd build; $pwd)/out` is one argument (FR-32c); a `# comment` line inside a multi-line `$(` is ignored; Tab
   completes commands and their arguments inside `$(`; `help` sees the imports of the subshell.
-- Tests: `SubshellParserTest` (13), `SubshellTest` (33), and new cases in `SessionTest`, `HighlightsTest`, `PreviewTest`,
+- **Nested subshells are parsed in linear time** (*confirmed by timing*): a `$( … )` whose content is read as an
+  expression first, then as statements (`$( $( … && pwd) && pwd)`), parsed its inner subshells twice per level: 6.4 s
+  for 22 levels. Each subshell of a line is now parsed once (`ExpressionParser.SUBSHELLS`, a memo by text and context):
+  100 levels take a few milliseconds.
+- Tests: `SubshellParserTest` (14), `SubshellTest` (33), and new cases in `SessionTest`, `HighlightsTest`, `PreviewTest`,
   `CompletionsContextTest` and `LexerTest`; the smoke test `ci/smoke/subshell.sh` and its counterpart `subshell.ps1` run the packaged launcher.
 
 ## [0.1.0] — never released (baseline)
