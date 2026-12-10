@@ -5,9 +5,15 @@
 smoke subshell {
     New-Item -ItemType Directory -Path "$WORK\sub" | Out-Null
     Push-Location $WORK
+    # The lines are run from .pj files, not with -c: the double quotes of an argument do not reach powerj.exe intact
+    # (they arrived stripped: "$a = a.txt").
+    '$a = "a.txt"; $b = $(cd sub; touch $a; $a = "b.txt"; touch $a; env --set PJ_SUB 1; ls --filter "*.txt" | map { $_.name }); "b=" + $b.size() + " " + $b[2] + " " + $b[3]; "a=" + $a; "pwd=" + $pwd.fileName; "env=" + (env | where { $_.name == "PJ_SUB" } | count)' |
+        Set-Content -LiteralPath "$WORK\state.pj"
+    '$(^cmd /c exit 3) || "failed " + $exit; $(exit 4); "still here " + $?; $(on-event exit { e -> "bye " + e.exitCode } --name b; "x")' |
+        Set-Content -LiteralPath "$WORK\exit.pj"
     try {
-        $out = & $PJ -c '$a = "a.txt"; $b = $(cd sub; touch $a; $a = "b.txt"; touch $a; env --set PJ_SUB 1; ls --filter "*.txt" | map { $_.name }); "b=" + $b.size() + " " + $b[2] + " " + $b[3]; "a=" + $a; "pwd=" + $pwd.fileName; "env=" + (env | where { $_.name == "PJ_SUB" } | count)' 2>&1
-        $out += & $PJ -c '$(^cmd /c exit 3) || "failed " + $exit; $(exit 4); "still here " + $?; $(on-event exit { e -> "bye " + e.exitCode } --name b; "x")' 2>&1
+        $out = & $PJ "$WORK\state.pj" 2>&1
+        $out += & $PJ "$WORK\exit.pj" 2>&1
     } finally {
         Pop-Location
     }
