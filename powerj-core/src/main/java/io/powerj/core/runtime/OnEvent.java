@@ -1,6 +1,7 @@
 package io.powerj.core.runtime;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,13 @@ public final class OnEvent {
      */
     public static final String WARN_REPLACE_VARIABLE = "POWERJ_ON_EVENT_WARN_REPLACE";
 
+    /**
+     * The events that happen in a subshell {@code $( … )} (FR-83): its end, its {@code cd} and its failure. It is not a
+     * line ({@code line-start}, {@code line-end}), its jobs end after it ({@code job-end}), and a Ctrl+C there is the
+     * {@code exit} of the subshell with the signal {@code INT}.
+     */
+    static final Set<ShellEvent> SUBSHELL_EVENTS = EnumSet.of(ShellEvent.EXIT, ShellEvent.CD, ShellEvent.ERR);
+
     /** A name: a letter, then letters, digits, {@code _} or {@code -}; case-sensitive (ADR 0012). */
     private static final Pattern HANDLER_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_-]*");
 
@@ -67,11 +75,19 @@ public final class OnEvent {
      */
     static Builtin builtin(Supplier<String> origin, Consumer<String> warnings) {
         return (args, session) -> run(OptionBinder.bind(NAME, Parameters.class, args), session.eventHandlers(),
-                session.java(), origin.get(), session.environment(), warnings);
+                session.java(), origin.get(), session.environment(), warnings, session.subshell());
     }
 
     static List<Object> run(Parameters parameters, EventHandlers handlers, JavaClasses java, String origin,
                             Map<String, String> environment, Consumer<String> warnings) {
+        return run(parameters, handlers, java, origin, environment, warnings, false);
+    }
+
+    /**
+     * @param subshell the handlers are those of a subshell (FR-83): only the events of {@link #SUBSHELL_EVENTS}
+     */
+    static List<Object> run(Parameters parameters, EventHandlers handlers, JavaClasses java, String origin,
+                            Map<String, String> environment, Consumer<String> warnings, boolean subshell) {
         if (parameters.remove() != null) {
             if (parameters.event() != null || parameters.action() != null || parameters.name() != null
                     || parameters.type() != null) {
@@ -88,6 +104,13 @@ public final class OnEvent {
             throw new PjException(Messages.get("onEvent.eventExpected", String.join(", ", ShellEvent.names())));
         }
         Set<ShellEvent> events = events(parameters.event());
+        if (subshell) {
+            for (ShellEvent event : events) {
+                if (!SUBSHELL_EVENTS.contains(event)) {
+                    throw new PjException(Messages.get("subshell.eventRefused", event.text()));
+                }
+            }
+        }
         Applicable action = action(parameters.action(), parameters.event());
         String name = parameters.name();
         if (name == null) {

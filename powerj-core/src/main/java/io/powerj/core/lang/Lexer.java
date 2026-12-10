@@ -151,7 +151,7 @@ public final class Lexer {
             pos = scanned.end();
             token = new Token.Expr(scanned.value());
         } else {
-            token = word();
+            token = word(!head);
         }
         return head ? token : glue(token);
     }
@@ -159,7 +159,8 @@ public final class Lexer {
     /**
      * The pieces written without a blank after {@code first} are one word (FR-32c): {@code "my docs"/*},
      * {@code $dir/*.txt}, {@code --message="a b"}, {@code x"y"z}. Only plain text, a quoted text and a variable
-     * start or go on a compound word; a group, a block or a Java call ends the word, as before.
+     * start or go on a compound word, and a subshell {@code $( … )} (FR-83); a group, a block or a Java call ends the
+     * word, as before.
      */
     private Token glue(Token first) {
         if (!isPiece(first) || !continues()) {
@@ -175,7 +176,8 @@ public final class Lexer {
 
     private static boolean isPiece(Token token) {
         return token instanceof Token.Word || token instanceof Token.Expr(var expression)
-                && (expression instanceof Ast.StringExpression || expression instanceof Ast.VariableExpression);
+                && (expression instanceof Ast.StringExpression || expression instanceof Ast.VariableExpression
+                    || expression instanceof Ast.Subshell); // $(cd build; $pwd)/out is one path (FR-83)
     }
 
     /** The word goes on at the current position: not at a blank, a separator, an operator or a bracket. */
@@ -184,16 +186,23 @@ public final class Lexer {
     }
 
     /**
-     * The piece at the current position: a quoted text, a variable (only right after a quoted text or a variable:
-     * in the middle of plain text, {@code $} is a plain character as before, {@code grep foo$}), or plain text.
+     * The piece at the current position: a quoted text, a subshell, a variable (only right after a quoted text, a
+     * variable or a subshell: in the middle of plain text, {@code $name} is plain text as before, {@code grep foo$}), or
+     * plain text.
      */
     private Token piece(Token previous) {
-        if (peek() == '"' || (!(previous instanceof Token.Word) && peek() == '$' && isVariableStart(pos + 1))) {
+        // in plain text, $name stays text (grep foo$, a$b), but $( … ) is a subshell wherever it is: x$(pwd)
+        if (peek() == '"' || isSubshellStart(pos) || !(previous instanceof Token.Word) && peek() == '$'
+                && isVariableStart(pos + 1)) {
             var scanned = ExpressionParser.scan(input, pos, ExpressionParser.Mode.ARGUMENT, context);
             pos = scanned.end();
             return new Token.Expr(scanned.value());
         }
-        return word();
+        return word(true);
+    }
+
+    private boolean isSubshellStart(int at) {
+        return input.startsWith("$(", at);
     }
 
     /** {@code $name =} (but not {@code $name ==}). */
@@ -232,7 +241,8 @@ public final class Lexer {
         }
         char c = input.charAt(at);
         if (c == '$') {
-            return at + 1 < input.length() && (isIdentifierStart(input.charAt(at + 1)) || input.charAt(at + 1) == '?');
+            return at + 1 < input.length()
+                    && (isIdentifierStart(input.charAt(at + 1)) || input.charAt(at + 1) == '?' || input.charAt(at + 1) == '(');
         }
         if (c == '"' || c == '(' || c == '{' || c == '[' || c == '\'') {
             return true;
@@ -277,7 +287,7 @@ public final class Lexer {
     private boolean argumentExpressionAt() {
         char c = peek();
         if (c == '$') {
-            return isVariableStart(pos + 1);
+            return isVariableStart(pos + 1) || pos + 1 < input.length() && input.charAt(pos + 1) == '('; // $( … ), FR-83
         }
         if (c == '"' || c == '(' || c == '{') {
             return true;
@@ -289,9 +299,10 @@ public final class Lexer {
         return qualified.lookingAt() && qualified.end() < input.length() && input.charAt(qualified.end()) == '(';
     }
 
-    private Token.Word word() {
+    /** @param beforeSubshell an argument: the text ends before a {@code $(}, which is the next piece of the word (FR-83) */
+    private Token.Word word(boolean beforeSubshell) {
         int start = pos;
-        while (!atEnd() && !isWordEnd(input, pos)) {
+        while (!atEnd() && !isWordEnd(input, pos) && !(beforeSubshell && pos > start && isSubshellStart(pos))) {
             pos++;
         }
         return new Token.Word(input.substring(start, pos));
@@ -419,7 +430,7 @@ public final class Lexer {
                             text.setLength(0);
                         }
                         if (peek() == '(') {
-                            var group = ExpressionParser.group(input, pos, context);
+                            var group = ExpressionParser.subshell(input, pos - 1, context); // FR-83
                             pos = group.end();
                             parts.add(new StringPart.Embedded(group.value()));
                         } else {

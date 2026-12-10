@@ -125,6 +125,7 @@ Overloads, varargs and argument conversions follow Java rules; `System.exit` and
 
 - **Pipelines** `|` of cmdlets, native commands and expressions; collections are unrolled element by element.
 - **Chaining** like Java statements: `a ; b`, `a && b`, `a || b` (`mvn package && java -jar target/app.jar`); `$?` and `$exit` give the last result.
+- **Subshell** `$( … )`: statements chained as on a line, run on a copy of the shell's state, so a `cd`, an `env --set`, an `import` or a variable inside is forgotten at its end: `$(cd build && mvn -q package) && java -jar build/target/app.jar`; its value is what its statements emit (`$b = $(cd /tmp; $pwd)`), its own `on-event exit` handlers clean up when it ends.
 - **Background** native commands with `&`, as on Unix: `xeyes &` gives the prompt back at once; `jobs` lists them, `jobs | kill` stops them, and the end of each one is reported before the prompt.
 - **Event handlers** with `on-event`: a block that runs when the shell ends, whatever ends it (`exit`, Ctrl+D, the end of a script, an error, `SIGTERM`), when Ctrl+C cancels a line, when a line fails, when `cd` changes the directory, around each line typed, or when a background job ends; see *Configuration*.
 - **Variables** `$x = …`, `$_` in blocks, `$errors`, `$profile`.

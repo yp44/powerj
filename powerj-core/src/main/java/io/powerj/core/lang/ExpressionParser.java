@@ -2,6 +2,7 @@ package io.powerj.core.lang;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +72,11 @@ public final class ExpressionParser {
     private ParseContext context;
     private int pos;
     private int depth;
+    /**
+     * A bare name that is neither a class nor a parameter was read: a command, as a line would read it. Set while the
+     * content of a {@code $( … )} is tried as one expression ({@link #wholeExpression}).
+     */
+    private boolean unknownName;
     private Tok lookahead;
 
     private ExpressionParser(String input, int start, Mode mode, ParseContext context) {
@@ -187,11 +193,11 @@ public final class ExpressionParser {
         return new Lexer.Scanned<>(expression, parser.pos);
     }
 
-    /** Group {@code ( … )} starting at {@code open}: expression or pipeline; used for {@code $( … )}. */
-    static Lexer.Scanned<Expression> group(String input, int open, ParseContext context) {
-        var parser = new ExpressionParser(input, open, Mode.BLOCK, context);
-        Tok paren = parser.next();
-        Expression expression = parser.group(paren);
+    /** Subshell {@code $( … )} whose {@code $} is at {@code dollar} (FR-83); used for the {@code $( … )} of a string. */
+    static Lexer.Scanned<Expression> subshell(String input, int dollar, ParseContext context) {
+        var parser = new ExpressionParser(input, dollar, Mode.BLOCK, context);
+        Tok token = parser.next();
+        Expression expression = parser.subshell(token);
         return new Lexer.Scanned<>(expression, parser.pos);
     }
 
@@ -640,8 +646,12 @@ public final class ExpressionParser {
             case Ident(var name, _, _) when name.equals("null") -> new Ast.Literal(null);
             case Ident(var name, _, _) when name.equals("now") -> new Ast.Now();
             case Ident(var name, _, _) when name.equals("new") -> instantiation();
-            case Ident(var name, _, _) -> new Ast.Name(name);
+            case Ident(var name, var at, var end) -> {
+                unknownName |= isCommandName(name, at, end);
+                yield new Ast.Name(name);
+            }
             case Symbol(var text, _, _) when text.equals("(") -> group(token);
+            case Symbol(var text, _, _) when text.equals("$(") -> subshell(token);
             case Symbol(var text, _, _) when text.equals("[") -> castOrList(token);
             case Symbol(var text, _, _) when text.equals("{") -> block(token);
             case Symbol _ -> throw unexpected(token);
@@ -703,15 +713,9 @@ public final class ExpressionParser {
         if (contentStart == close) {
             throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
         }
-        if (Lexer.expressionAt(input, contentStart, context) && !Scanning.hasTopLevelPipe(input, contentStart, close)) {
-            depth++;
-            Expression inner = expression();
-            depth--;
-            if (!atEnd() && isSymbol(peek(), ")") && peek().at() == close) {
-                next();
-                return inner;
-            }
-            // value followed by a pipeline: ($l | where { … })
+        Expression inner = wholeExpression(contentStart, close, false);
+        if (inner != null) {
+            return inner;
         }
         Ast.Pipeline pipeline;
         try {
@@ -721,6 +725,125 @@ public final class ExpressionParser {
         }
         reset(close + 1);
         return new Ast.SubExpression(pipeline);
+    }
+
+    /**
+     * The content of a group that ends at {@code close} read as one expression, as Java reads it ({@code (1 + 2)},
+     * {@code ($a > 1 && $b)}): its value, with the position after the {@code )}; {@code null}, with the position unknown,
+     * if it is not one (a command, a value followed by a pipeline: {@code ($l | where { … })}).
+     *
+     * @param noCommand not one either if it holds a bare name that a line would read as a command
+     *                  ({@code $($ok && pwd)}, FR-83); a group keeps its Java reading
+     */
+    private Expression wholeExpression(int contentStart, int close, boolean noCommand) {
+        if (!Lexer.expressionAt(input, contentStart, context) || Scanning.hasTopLevelPipe(input, contentStart, close)) {
+            return null;
+        }
+        depth++;
+        boolean outer = unknownName;
+        unknownName = false;
+        try {
+            Expression inner = expression();
+            if (!(noCommand && unknownName) && !atEnd() && isSymbol(peek(), ")") && peek().at() == close) {
+                next();
+                return inner;
+            }
+            return null;
+        } finally {
+            depth--;
+            unknownName = outer;
+        }
+    }
+
+    /**
+     * {@code $( … )}: a subshell (FR-83), whose statements run on a copy of the session. A content that is one expression
+     * is read as in parentheses, so that {@code "$($n > 1)"} compares and {@code $($a && $b)} is a logical and, as before;
+     * otherwise it is a list of statements, chained as on a line ({@link Parser#script}). It is not one expression when it
+     * spans several statements of a line ({@code $(\n$x\n-1\n)} is {@code $x}, then {@code -1}) or holds a bare name that a
+     * line would read as a command ({@code $($ok && pwd)} chains).
+     */
+    private Expression subshell(Tok dollar) {
+        int open = dollar.at() + 1;
+        int close = Scanning.matching(input, open);
+        if (close < 0) {
+            throw new SyntaxException(Messages.get("syntax.missingCloseParen", column(open)), open);
+        }
+        int contentStart = Scanning.skipBlanks(input, open + 1);
+        if (contentStart == close) {
+            throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
+        }
+        // the subshells of one line are parsed once each: the outer one may read its content twice (as an expression,
+        // then as statements), and without the memo each level would double the work of the ones inside it
+        if (!SUBSHELLS.isBound()) {
+            return ScopedValue.where(SUBSHELLS, new HashMap<>()).call(() -> subshell(dollar));
+        }
+        var key = new SubshellText(input.substring(open, close + 1), context);
+        Object parsed = SUBSHELLS.get().get(key);
+        if (parsed == null) {
+            parsed = subshellContent(open, contentStart, close);
+            SUBSHELLS.get().put(key, parsed);
+        }
+        reset(close + 1);
+        if (parsed instanceof SyntaxException e) {
+            throw e.within(input, open + 1); // its positions are those of the content: move them into the line
+        }
+        return (Ast.Subshell) parsed;
+    }
+
+    /** The subshells already parsed, by their text and what the parser knew, while a line is parsed. */
+    private static final ScopedValue<Map<SubshellText, Object>> SUBSHELLS = ScopedValue.newInstance();
+
+    /** A subshell {@code $( … )}, parentheses included, read with {@code context}. */
+    private record SubshellText(String text, ParseContext context) {}
+
+    /**
+     * The content of the subshell {@code $(} at {@code open}: its {@link Ast.Subshell}, or the {@link SyntaxException}
+     * that it holds, whose positions are those of the content, from {@code open + 1}.
+     */
+    private Object subshellContent(int open, int contentStart, int close) {
+        reset(open + 1);
+        Expression single = null;
+        String content = input.substring(contentStart, close).stripTrailing();
+        // several statements, separated by ; or by lines, are never one expression: not tried
+        if (!Scanning.hasTopLevelSemicolon(input, contentStart, close) && Scanning.statementBreaks(content).equals(content)) {
+            try {
+                single = wholeExpression(contentStart, close, true);
+            } catch (SyntaxException e) {
+                single = null; // not an expression: the statements say what is wrong
+            }
+        }
+        if (single != null) {
+            var statement = new Ast.Statement(Optional.empty(),
+                    new Ast.Pipeline(List.of(new Ast.Stage(new Ast.ExpressionBody(single), false)), List.of()));
+            return new Ast.Subshell(new Ast.Script(List.of(new Ast.Step(Connector.ALWAYS, statement))));
+        }
+        try {
+            return new Ast.Subshell(Parser.script(input.substring(open + 1, close), context));
+        } catch (SyntaxException e) {
+            return e;
+        }
+    }
+
+    /**
+     * Would a line read the name {@code name} at {@code [at, end[} as a command (FR-83)? Not a class or a static field,
+     * not a parameter, not a call ({@code f(…)}, {@code a.b.c(…)}), not a method reference: {@code pwd}, {@code ls -l},
+     * {@code out.txt} after a {@code >}, as {@link Lexer#expressionAt} reads a dotted name.
+     */
+    private boolean isCommandName(String name, int at, int end) {
+        if (context.startsExpression(name) || end < input.length() && "(:".indexOf(input.charAt(end)) >= 0) {
+            return false;
+        }
+        if (end >= input.length() || input.charAt(end) != '.') {
+            return true;
+        }
+        int chainEnd = end;
+        while (chainEnd < input.length() && (Character.isLetterOrDigit(input.charAt(chainEnd))
+                || input.charAt(chainEnd) == '_' || input.charAt(chainEnd) == '.')) {
+            chainEnd++;
+        }
+        String chain = input.substring(at, chainEnd);
+        boolean called = chainEnd < input.length() && input.charAt(chainEnd) == '(';
+        return !called && !context.startsExpression(chain);
     }
 
     /** {@code [type] value} (conversion) or {@code [1, 2, 3]} (list). */
@@ -873,6 +996,9 @@ public final class ExpressionParser {
         if (c == '\'') {
             var scanned = character(start);
             return new Value(scanned.value(), start, scanned.end());
+        }
+        if (c == '$' && start + 1 < input.length() && input.charAt(start + 1) == '(') {
+            return new Symbol("$(", start, start + 1); // a subshell (FR-83): its ( is read with its content
         }
         if (c == '$') {
             return variable(start);

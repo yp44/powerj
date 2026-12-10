@@ -95,6 +95,9 @@ jobs:
       - name: Smoke test of the handlers of on-event (exit, SIGTERM, SIGINT)
         run: ci/smoke/on-event.sh
 
+      - name: Smoke test of the subshell $( … )
+        run: ci/smoke/subshell.sh
+
       - name: Graphical module powerj-fx
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -211,6 +214,7 @@ jobs:
           ci/smoke/tilde.sh
           ci/smoke/wildcards.sh
           ci/smoke/on-event.sh
+          ci/smoke/subshell.sh
 
       - name: Application image (macOS)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -267,6 +271,10 @@ jobs:
       - name: Smoke test of the third-party modules
         shell: pwsh
         run: ci/smoke/third-party-modules.ps1
+
+      - name: Smoke test of the subshell $( … )
+        shell: pwsh
+        run: ci/smoke/subshell.ps1
 
       # Loading and consent only: opening a window is checked by hand (docs/acceptance/fx-grid.md).
       - name: Smoke test of the graphical module (powerj-fx)

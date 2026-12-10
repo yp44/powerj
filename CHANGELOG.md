@@ -1817,6 +1817,47 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
   `SIGINT` to a child JVM (Linux and macOS); the smoke test `ci/smoke/on-event.sh` runs the packaged launcher. Each new
   test was checked to fail when the code it covers is broken.
 
+### Added and changed (the subshell `$( … )`, [#269](https://github.com/yp44/powerj/issues/269))
+- **`$( statements )` runs a list of statements on a copy of the shell's state** (new requirement FR-83), as bash's
+  `( … )` and `$( … )`: `$(cd build && mvn -q package) && java -jar build/target/app.jar` builds in `build` and leaves
+  the shell where it was. It runs in the same process and on the same thread: a `fork()` cannot copy a JVM, and a child
+  `powerj` would start blank and give back only text. `( … )` is unchanged: one pipeline, isolated from nothing.
+- **Statements** as on a line: `;`, `&&`, `||`, and a line break, which ends a statement except after `|`, `&&` or `||`
+  and inside a block, a group or a string. When the whole content is one expression, it is that expression, as in
+  parentheses, so that `"$($n > 1)"` still compares and `$($a && $b)` is still a logical and; not when it spans
+  several lines that a line would split, or holds a bare name that a line reads as a command (`$($ok && pwd)` chains).
+- **What it changes stays in it**: the current, previous and config directory, the environment, the variables (the map
+  is copied; the objects it holds are shared) and the imports. `$?`, `$last`, `$exit` and `$errors` are copied in, and
+  the shell takes the subshell's outcome at its end. Background jobs are the shell's. `mod-load` is refused inside.
+- **Value and success**: its value is every value its statements emit, in order (`null`, the object, or a list);
+  nothing is displayed. It succeeds as its last statement did: `$(sh -c "exit 3") || "failed"` prints `failed`. `exit n`
+  ends the subshell only. `$exit` stays the code of the last native command.
+- **Blocks**: a block called in a subshell runs there, wherever it was made (`$f = { $pwd }; $(cd sub; $f())`), through
+  the evaluator that runs (`Evaluator.ACTIVE`); a subshell in a block sees the block's locals.
+- **`on-event`**: the shell's handlers do not run in a subshell. A subshell may declare its own `exit` (its end, whatever
+  ends it, Ctrl+C included, with `signal` `"INT"` and the exit code 130), `cd` and `err` handlers, local to it;
+  `line-start`, `line-end`, `job-end` and `int` are refused there, since they never happen in it. What they return is
+  displayed, not part of the value.
+- **Changed: `"$( … )"` in a string is a subshell.** The interpolations that worked give the same text; a `cd` or an
+  assignment inside no longer changes the shell.
+- **Changed: `$( … )` glues to the text around it**, in the middle of plain text too (FR-32c): `x$(pwd)/y` is one
+  argument, as in bash; it was the text `x$` followed by a group. `$name` in plain text stays text (`grep foo$`).
+- Inside: `Ast.Subshell`, `Parser.script(text, context)`, `Scanning.statementBreaks`, `ExpressionParser.subshell`;
+  `Session.child()`, `Session.subshell()`, `Session.takeHistory`, and `copy()` of `SessionState`, `Variables`,
+  `ShellStatistics` and `JavaClasses`; a child `Interpreter`; `Interpreter.runSteps`, shared by a line and a subshell;
+  `Evaluator.ACTIVE` and `SubshellResult`; `Highlights` colors the statements of a subshell as commands. The
+  specification has FR-83 and updates FR-02, FR-04c, FR-82, the strings and the grammar; plan
+  [subshell.md](docs/plans/subshell.md); acceptance sheet [subshell.md](docs/acceptance/subshell.md) (30 rows); README.
+- In preview (FR-66), a redirection or a `&` inside a subshell stops the preview before a file is touched.
+- `$(cd build; $pwd)/out` is one argument (FR-32c); a `# comment` line inside a multi-line `$(` is ignored; Tab
+  completes commands and their arguments inside `$(`; `help` sees the imports of the subshell.
+- **Nested subshells are parsed in linear time** (*confirmed by timing*): a `$( … )` whose content is read as an
+  expression first, then as statements (`$( $( … && pwd) && pwd)`), parsed its inner subshells twice per level: 6.4 s
+  for 22 levels. Each subshell of a line is now parsed once (`ExpressionParser.SUBSHELLS`, a memo by text and context):
+  100 levels take a few milliseconds.
+- Tests: `SubshellParserTest` (14), `SubshellTest` (33), and new cases in `SessionTest`, `HighlightsTest`, `PreviewTest`,
+  `CompletionsContextTest` and `LexerTest`; the smoke test `ci/smoke/subshell.sh` and its counterpart `subshell.ps1` run the packaged launcher.
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

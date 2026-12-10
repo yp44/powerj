@@ -176,4 +176,54 @@ class SessionTest {
         readWhileFilling((session, i) -> session.setVariable("v" + i, i),
                 session -> assertThat(session.variableNames()).contains("pwd"));
     }
+
+    /** FR-83: the session of a subshell is a copy; what it changes stays in it. */
+    @Test
+    void theSessionOfASubshellIsACopy() throws Exception {
+        var session = session();
+        java.nio.file.Files.createDirectories(tmp.resolve("sub"));
+        var shared = new java.util.ArrayList<String>();
+        session.setVariable("a", 1);
+        session.setVariable("list", shared);
+
+        Session child = session.child();
+        child.changeDirectory(Path.of("sub"));
+        child.environment().put("LANG", "fr");
+        child.setVariable("a", 2);
+        child.setVariable("b", 3);
+        child.java().addImport("java.util.zip.*");
+
+        assertThat(child.subshell()).isTrue();
+        assertThat(session.subshell()).isFalse();
+        assertThat(child.currentDirectory()).isEqualTo(tmp.resolve("sub"));
+        assertThat(session.currentDirectory()).isEqualTo(tmp);
+        assertThat(session.previousDirectory()).isEmpty();
+        assertThat(session.environment()).containsEntry("LANG", "C");
+        assertThat(session.variable("a")).isEqualTo(1);
+        assertThat(session.variableNames()).doesNotContain("b");
+        assertThat(session.java().imports()).doesNotContain("java.util.zip.*");
+        assertThat(child.java().imports()).contains("java.util.zip.*");
+        assertThat(child.variable("list")).isSameAs(shared); // the objects are shared, not copied
+        assertThat(child.jobs()).isSameAs(session.jobs());
+        assertThat(child.eventHandlers()).isNotSameAs(session.eventHandlers());
+    }
+
+    /** FR-83: the errors a subshell kept come back to the shell, in their order, without the ones it had copied. */
+    @Test
+    void theShellTakesTheErrorsOfASubshell() {
+        var session = session();
+        var old = new IllegalStateException("old");
+        session.recordError(old);
+        Session child = session.child();
+        var first = new IllegalStateException("first");
+        var second = new IllegalStateException("second");
+        child.recordError(first);
+        child.recordError(second);
+
+        session.takeHistory(child);
+
+        assertThat(session.recentErrors()).containsExactly(second, first, old);
+        session.takeHistory(session.child()); // nothing new
+        assertThat(session.recentErrors()).containsExactly(second, first, old);
+    }
 }

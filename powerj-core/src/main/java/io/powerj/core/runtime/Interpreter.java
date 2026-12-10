@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -33,6 +34,7 @@ import io.powerj.core.error.PjError;
 import io.powerj.core.error.PjException;
 import io.powerj.core.i18n.Messages;
 import io.powerj.core.java.Applicable;
+import io.powerj.core.java.PreviewGuard;
 import io.powerj.core.lang.Ast.Statement;
 import io.powerj.core.lang.Ast;
 import io.powerj.core.lang.Connector;
@@ -65,6 +67,7 @@ public final class Interpreter implements CommandCatalog {
     private final Evaluator evaluator;
     private final ErrorReporter reporter;
     private final PipelineExecutor executor;
+    private final NativeRunner nativeRunner;
     private final PreviewMode preview;
     private final LineMeasuring perf;
     /** Who measures the line being executed. */
@@ -122,7 +125,8 @@ public final class Interpreter implements CommandCatalog {
         this.session = session;
         this.io = io;
         this.registry = registry;
-        this.evaluator = new Evaluator(session, this::capture, this::parseContext);
+        this.nativeRunner = nativeRunner;
+        this.evaluator = new Evaluator(session, this::capture, this::subshell, this::parseContext);
         this.reporter = new ErrorReporter(session, io);
         this.perf = measuring;
         this.modules = new ModuleLoader(registry, Collections.unmodifiableSet(builtins.keySet()));
@@ -130,7 +134,8 @@ public final class Interpreter implements CommandCatalog {
         builtins.put("cd", Builtins::cd);
         builtins.put("pwd", Builtins::pwd);
         builtins.put("which", Builtins.which(this::resolution));
-        builtins.put("help", (args, _) -> Help.run(args, registry, List.copyOf(builtins.keySet()), session.java()));
+        // the session given, not this one: in a subshell, its imports (FR-83)
+        builtins.put("help", (args, current) -> Help.run(args, registry, List.copyOf(builtins.keySet()), current.java()));
         builtins.put("import", Builtins::importClasses);
         builtins.put("mod-load", Builtins.modLoad(modules, io));
         builtins.put("mod-list", Builtins.modList(registry));
@@ -144,6 +149,34 @@ public final class Interpreter implements CommandCatalog {
         this.preview = new PreviewMode(this::parseContext, executor, this::previewSettings);
         session.jobs().onEnd(this::jobEnded);
         session.onDirectoryChange(this::directoryChanged);
+    }
+
+    /**
+     * The interpreter of a subshell {@code $( … )} (FR-83), on {@code child}, a copy of the session of {@code parent}. It
+     * shares what does not change, the commands, the cmdlets and the output, and refuses {@code mod-load}: modules belong
+     * to the whole shell. It does not register with the jobs, which keep one listener: the {@code job-end} handlers stay
+     * those of the shell. The {@code cd} of the subshell runs the {@code cd} handlers that the subshell declared.
+     */
+    private Interpreter(Interpreter parent, Session child) {
+        this.session = child;
+        this.io = parent.io;
+        this.registry = parent.registry;
+        this.nativeRunner = parent.nativeRunner;
+        this.evaluator = new Evaluator(child, this::capture, this::subshell, this::parseContext);
+        this.reporter = new ErrorReporter(child, io);
+        this.perf = LineMeasuring.OFF; // the line that holds the subshell is measured as a whole
+        this.modules = parent.modules;
+        this.origin = parent.origin;
+        this.lastLine = parent.lastLine;
+        builtins.putAll(parent.builtins);
+        builtins.put("mod-load", (_, _) -> {
+            throw new PjException(Messages.get("subshell.refused", "mod-load", Messages.get("subshell.modules")));
+        });
+        this.resolution = parent.resolution.withBuiltins(builtins);
+        this.executor = new PipelineExecutor(child, io, resolution, nativeRunner, evaluator, reporter,
+                () -> parent.observer);
+        this.preview = parent.preview;
+        child.onDirectoryChange(this::directoryChanged);
     }
 
     /**
@@ -337,37 +370,12 @@ public final class Interpreter implements CommandCatalog {
         observer = measurement.observer();
         boolean cancelled = false;
         try {
-            boolean succeeded = true;
-            List<Ast.Step> steps = script.steps();
-            int last = -1; // the last step that ran
-            NativeRun nativeBefore = null; // the native command run before it, to tell whether it ran one
-            for (int i = 0; i < steps.size(); i++) {
-                Ast.Step step = steps.get(i);
-                if (session.exitRequest().isPresent()) {
-                    return;
-                }
-                if (Thread.currentThread().isInterrupted()) {
-                    throw new CancellationException(); // Ctrl+C, or a line abandoned by a second Ctrl+C (#165)
-                }
-                boolean run = switch (step.connector()) {
-                    case ALWAYS -> true;
-                    case IF_SUCCESS -> succeeded;
-                    case IF_FAILURE -> !succeeded;
-                };
-                if (run) {
-                    nativeBefore = session.lastNative().orElse(null);
-                    reporter.statementStarts();
-                    succeeded = statement(step.statement());
-                    session.recordSuccess(succeeded);
-                    last = i;
-                }
-            }
-            // As bash's ERR: the last statement that ran failed, and no && or || after it tested it.
-            if (!succeeded && last >= 0 && (last == steps.size() - 1 || steps.get(last + 1).connector() == Connector.ALWAYS)
-                    && session.eventHandlers().has(ShellEvent.ERR)) {
+            // A block called in this line runs in this shell, even one that a subshell made and gave back (FR-83).
+            Ran ran = ScopedValue.where(Evaluator.ACTIVE, evaluator).call(() -> runSteps(script.steps(), null));
+            if (ran.failedUntested() && session.eventHandlers().has(ShellEvent.ERR)) {
                 // A line that a second Ctrl+C abandoned, and that ends while a later one runs, does not overwrite what
                 // the later one wrote: the failure of a line is replaced by a later line's only.
-                var mine = new LineFailure(number, failureOf(line, nativeBefore));
+                var mine = new LineFailure(number, failureOf(line, ran.nativeBefore()));
                 failure.accumulateAndGet(mine, (kept, written) -> kept == null || kept.line() < written.line() ? written : kept);
             }
         } catch (InterruptedException | CancellationException e) {
@@ -382,6 +390,133 @@ public final class Interpreter implements CommandCatalog {
     }
 
     /**
+     * How the statements of a line or of a subshell ran.
+     *
+     * @param succeeded      the last statement that ran succeeded (or none ran)
+     * @param failedUntested as bash's {@code ERR}: the last statement that ran failed, and no {@code &&} or {@code ||}
+     *                       after it tested it; never after {@code exit}
+     * @param nativeBefore   the native command run before that statement, to tell whether it ran one
+     */
+    private record Ran(boolean succeeded, boolean failedUntested, NativeRun nativeBefore) { }
+
+    /**
+     * Runs the statements chained by {@code ;}, {@code &&}, {@code ||} and {@code &} (FR-04c), until the end or an
+     * {@code exit}. What they emit is displayed, or given to {@code collect} for a subshell (FR-83).
+     *
+     * @throws CancellationException on Ctrl+C, or for a line abandoned by a second Ctrl+C (#165)
+     */
+    private Ran runSteps(List<Ast.Step> steps, Consumer<Object> collect) throws InterruptedException {
+        boolean succeeded = true;
+        int last = -1; // the last step that ran
+        NativeRun nativeBefore = null;
+        for (int i = 0; i < steps.size(); i++) {
+            Ast.Step step = steps.get(i);
+            if (session.exitRequest().isPresent()) {
+                return new Ran(succeeded, false, nativeBefore);
+            }
+            if (Thread.currentThread().isInterrupted()) {
+                throw new CancellationException(); // Ctrl+C, or a line abandoned by a second Ctrl+C (#165)
+            }
+            boolean run = switch (step.connector()) {
+                case ALWAYS -> true;
+                case IF_SUCCESS -> succeeded;
+                case IF_FAILURE -> !succeeded;
+            };
+            if (run) {
+                nativeBefore = session.lastNative().orElse(null);
+                reporter.statementStarts();
+                succeeded = statement(step.statement(), collect);
+                session.recordSuccess(succeeded);
+                last = i;
+            }
+        }
+        boolean untested = !succeeded && last >= 0
+                && (last == steps.size() - 1 || steps.get(last + 1).connector() == Connector.ALWAYS);
+        return new Ran(succeeded, untested && session.exitRequest().isEmpty(), nativeBefore);
+    }
+
+    /** The exit code of a command that SIGINT ended, 128 + 2, and that of a script that Ctrl+C stopped (FR-04d). */
+    private static final int SIGINT_EXIT_CODE = 130;
+
+    /**
+     * A subshell {@code $( … )} (FR-83): runs its statements on a copy of this session, with an interpreter of its own,
+     * and gives back what they emitted. What the copy changes is forgotten, except the history that {@code $last},
+     * {@code $exit} and {@code $errors} read ({@link Session#takeHistory}).
+     */
+    private Evaluator.SubshellResult subshell(Ast.Script script) throws InterruptedException {
+        Session child = session.child();
+        try {
+            return new Interpreter(this, child).runSubshell(script);
+        } finally {
+            session.takeHistory(child);
+        }
+    }
+
+    /**
+     * The statements of the subshell this interpreter is, in it: a block called there runs there
+     * ({@link Evaluator#ACTIVE}). Its own {@code err} handlers run if its last statement failed untested; its own
+     * {@code exit} handlers run when it ends, whatever the way, Ctrl+C included, as a {@code finally}.
+     */
+    private Evaluator.SubshellResult runSubshell(Ast.Script script) throws InterruptedException {
+        return ScopedValue.where(Evaluator.ACTIVE, evaluator).call(() -> {
+            List<Object> values = new ArrayList<>();
+            Ran ran = null;
+            boolean cancelled = false;
+            try {
+                ran = runSteps(script.steps(), values::add);
+                if (ran.failedUntested() && session.eventHandlers().has(ShellEvent.ERR)) {
+                    ErrorEvent event = failureOf(lastLine, ran.nativeBefore());
+                    if (event != null) {
+                        fire(event, io, Supervisor::inline);
+                    }
+                }
+            } catch (InterruptedException | CancellationException e) {
+                cancelled = true;
+                throw e;
+            } finally {
+                if (session.eventHandlers().has(ShellEvent.EXIT)) {
+                    subshellEnds(ran, cancelled);
+                }
+            }
+            OptionalInt exit = session.exitRequest();
+            return new Evaluator.SubshellResult(values, exit.isPresent() ? exit.getAsInt() == 0 : ran.succeeded());
+        });
+    }
+
+    /**
+     * Runs the {@code exit} handlers of the subshell that ends (FR-83), with its code: that of {@code exit n}; after
+     * Ctrl+C, 130 with the signal {@code INT}, also when the terminal's SIGINT ended its native command first; otherwise the code of its last statement if it ran a native command, or
+     * {@code 0} or {@code 1}. After Ctrl+C they run all the same: the interruption waits for them, as a {@code finally}.
+     */
+    private void subshellEnds(Ran ran, boolean cancelled) {
+        boolean interrupted = Thread.interrupted(); // the handlers run before the cancellation goes on
+        NativeRun after = session.lastNative().orElse(null);
+        boolean ranNative = ran != null && after != null && after != ran.nativeBefore() && after.exitCode() != null;
+        // Ctrl+C: the interruption came, or the terminal's SIGINT ended the native command first (128 + 2), as a line
+        // counts it cancelled (Supervisor.interrupted)
+        boolean signalled = cancelled || interrupted
+                || ranNative && !ran.succeeded() && after.exitCode() == SIGINT_EXIT_CODE;
+        int code;
+        OptionalInt exit = session.exitRequest();
+        if (exit.isPresent()) {
+            code = exit.getAsInt();
+        } else if (signalled || ran == null) {
+            code = SIGINT_EXIT_CODE;
+        } else {
+            code = ranNative ? after.exitCode() : ran.succeeded() ? 0 : 1;
+        }
+        Throwable error = reporter.statementError().orElse(null);
+        try {
+            fire(ExitEvent.of(lastLine, code, error, signalled ? "INT" : null), io, Supervisor::inline);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+
+    /**
      * Calls {@code block} without arguments, outside of any line typed (FR-79, the prompt {@code $prompt}): what it runs
      * is not recorded, so {@code $?}, {@code $exit}, {@code $last} and {@code $errors} stay those of the last line.
      *
@@ -389,7 +524,16 @@ public final class Interpreter implements CommandCatalog {
      * @throws CancellationException if the calling thread is interrupted
      */
     public Object callDetached(Applicable block) {
-        return session.lines().detached(() -> block.apply(new Object[0]));
+        return detached(() -> block.apply(new Object[0]));
+    }
+
+    /**
+     * Runs {@code body} outside of any line ({@link Lines#detached}), with the evaluator of this interpreter as the one
+     * that runs blocks: a block made in a subshell and called by {@code $prompt} or by a handler of the shell runs in the
+     * shell, as it does in a line (FR-83); a handler of a subshell runs in it.
+     */
+    private <T, X extends Throwable> T detached(ScopedValue.CallableOp<T, X> body) throws X {
+        return session.lines().detached(() -> ScopedValue.where(Evaluator.ACTIVE, evaluator).call(body));
     }
 
     /** The text of the last line executed, or {@code null} if none was: the {@code line} of an {@link ExitEvent}. */
@@ -466,7 +610,7 @@ public final class Interpreter implements CommandCatalog {
             }
             String label = OnEvent.NAME + " " + handler.label(event);
             Outcome outcome = runner.apply(label, () -> {
-                session.lines().detached(() -> {
+                detached(() -> {
                     Object value = OnEvent.call(handler.action(), event);
                     if (value != null) {
                         try (var output = new StatementOutput(shown, Optional.empty(), ExecutionObserver.NONE)) {
@@ -500,7 +644,7 @@ public final class Interpreter implements CommandCatalog {
      * made by a handler or by {@code $prompt}, which run outside of any line, runs none, nor one of a line abandoned.
      */
     private void directoryChanged(Path after, Path before) {
-        if (session.eventHandlers().has(ShellEvent.CD) && !session.lines().stale()) {
+        if (session.eventHandlers().has(ShellEvent.CD) && !session.stale()) {
             fire(CdEvent.of(lastLine, after, before), io, Supervisor::inline);
         }
     }
@@ -642,8 +786,17 @@ public final class Interpreter implements CommandCatalog {
         perf.onAutoExit(action);
     }
 
-    private boolean statement(Statement statement) throws InterruptedException {
+    /** @param collect what a statement of a subshell emits goes there (FR-83); {@code null}: displayed */
+    private boolean statement(Statement statement, Consumer<Object> collect) throws InterruptedException {
         Optional<NativeRunner.FileTarget> errTarget = Optional.empty();
+        // The preview refuses these at the level of the line (PreviewMode.check); a subshell holds statements of its own,
+        // which must be refused before a file is truncated or a job started (FR-66, FR-83).
+        if (!statement.pipeline().redirects().isEmpty()) {
+            PreviewGuard.deny(Messages.get("preview.off.redirection"));
+        }
+        if (statement.background()) {
+            PreviewGuard.deny(Messages.get("preview.off.background"));
+        }
         try {
             // `2>` is truncated here, once for the whole statement: a blocking error reported at the end appends to the file
             // instead of erasing the errors of the stages before it (R-05).
@@ -665,6 +818,9 @@ public final class Interpreter implements CommandCatalog {
                 session.setVariable(statement.assignTo().get(), Evaluator.single(values));
                 return succeeded;
             }
+            if (collect != null && outTarget.isEmpty()) {
+                return executor.execute(statement.pipeline(), collect, true, redirections);
+            }
             try (var output = new StatementOutput(io, outTarget, observer)) {
                 return executor.execute(statement.pipeline(), output::accept, false, redirections);
             }
@@ -685,7 +841,8 @@ public final class Interpreter implements CommandCatalog {
      * @param colors {@code true} if the lines may contain ANSI colors
      */
     public PreviewResult preview(String line, int limit, int width, boolean colors) {
-        return preview.preview(line, limit, width, colors);
+        // a block made in a subshell runs in the shell here too, as in a line (FR-83)
+        return ScopedValue.where(Evaluator.ACTIVE, evaluator).call(() -> preview.preview(line, limit, width, colors));
     }
 
     /** The settings of the preview mode (FR-66) as the environment of the session holds them now. */

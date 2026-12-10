@@ -113,7 +113,7 @@ Each requirement has an identifier `FR-xx` and one or more verifiable **acceptan
 - **Never blocking.** If the block throws, returns `null`, is not a block, or runs longer than **`POWERJ_PROMPT_TIMEOUT_MS`** of the session environment (milliseconds, default `500`; not a positive integer → `500`; more than `10000` → `10000`), the default prompt is shown for that line and a message below the line being typed says why (`$prompt failed: …`, `$prompt returned null`, `$prompt must be a block such as …`, `$prompt took longer than 500 ms…`; with `$debug = true`, the Java stack trace). Ctrl+C during the evaluation gives the default prompt at once. A block still running since the previous line is not started again (`$prompt has not ended since the previous line`). The message comes back at each line until `$prompt` is fixed. Without a line editor (a "dumb" terminal), the message is printed before the prompt.
 - CA: with `$prompt = { "λ " + $pwd.fileName + " $ " }` in `profile.pj`, the first prompt is `λ dev $ ` and it follows `cd`; `$prompt = { (git branch --show-current) + "> " }` in a repository shows the branch; after `sh -c "exit 3"`, `$prompt = { "[" + $exit + "] > " }` shows `[3] > ` and `$exit` is still `3`; `$prompt = { $POWERJ_MODE_CURRENT + "> " }` shows `normal> `, then `preview> ` after Alt+V, `perf> ` after Alt+P; `$prompt = { "100%N-%M> " }` shows `100%N-%M> `; `$prompt = { "abc".charAt(10) }` shows the default prompt and `$prompt failed: …` below the line, at each line; `$prompt = "PJ> "` shows the default prompt and how to write the block; `env --set POWERJ_PROMPT_TIMEOUT_MS 50` and `$prompt = { Thread.sleep(2000) }` show the default prompt and `$prompt took longer than 50 ms…`; with `POWERJ_PROMPT_TIMEOUT_MS` at `10000`, Ctrl+C during `Thread.sleep(20000)` gives the default prompt at once; `$prompt = null` gives `PJ <dir>> ` back.
 
-**FR-02 — Multi-line input.** If a line ends with `|`, `&&` or `||`, or if a brace, parenthesis or quote is left open (no continuation with `\`, so that `cd C:\` remains valid), the shell displays a continuation prompt `>> ` and waits for the rest.
+**FR-02 — Multi-line input.** If a line ends with `|`, `&&` or `||`, or if a brace, parenthesis or quote is left open (no continuation with `\`, so that `cd C:\` remains valid), the shell displays a continuation prompt `>> ` and waits for the rest. Inside a subshell `$( … )`, a line break ends a statement, as a `;` does, unless the line ends with `|`, `&&` or `||` or a block, a group or a string is open (FR-83).
 - CA: `ls |` + Enter displays `>> `; `where { $_.dir }` + Enter runs the complete pipeline.
 
 **FR-03 — Interruption (Ctrl+C).** Ctrl+C **kills the running command** and returns control without ever exiting the shell:
@@ -159,7 +159,7 @@ The current directory belongs to the shell: it is the base for relative paths of
 | `a \|\| b` | Runs `b` only if `a` **failed**. |
 | `a & b` | Starts the native command `a` **in the background** and runs `b` at once (FR-75). |
 
-"Succeeded" is defined as follows: native command → return code 0; cmdlet or Java expression → no terminating error; expression with a `Boolean` value → its value. This rule gives the same reading as in Java (`&&`/`||` short-circuit, a command "evaluates to" its success): `mvn package && java -jar target/app.jar`, `Files.exists(Path.of("build")) || mkdir build`. `$?` reflects the success of the last command executed.
+"Succeeded" is defined as follows: native command → return code 0; cmdlet or Java expression → no terminating error; expression with a `Boolean` value → its value. This rule gives the same reading as in Java (`&&`/`||` short-circuit, a command "evaluates to" its success): `mvn package && java -jar target/app.jar`, `Files.exists(Path.of("build")) || mkdir build`. `$?` reflects the success of the last command executed. A group `( … )` holds one pipeline, so `(cd sub && $pwd)` is a syntax error; a subshell `$( … )` holds a list of statements chained the same way, on a copy of the shell's state (FR-83): `$(cd sub && $pwd)`.
 
 **FR-04d — Non-interactive mode.**
 
@@ -179,7 +179,7 @@ The options of the shell (`--cd`, `--debug`, `--no-profile`, `--version`, `--hel
 - CA: `powerj --cd C:\dev -c pwd` displays `C:\dev` whatever the directory of `cmd.exe`; `powerj --cd ~/docs` shows the prompt `PJ <home>/docs>`; `powerj --cd build script.pj` runs `script.pj` (found where it was typed) from `build`; `powerj --cd absent -c pwd` prints an error naming `absent` and `%ERRORLEVEL%` is 1; `powerj --cd` , `powerj --cd a --cd b` and `powerj --cd -c pwd` print the usage; a `cd` in `profile.pj` overrides `--cd`.
 - CA: `powerj -c "ls | where { $_.size > 1mb }"` from `cmd.exe`; `powerj -c "^cmd /c exit 3"` then `echo %ERRORLEVEL%` displays 3; `dir /b | powerj -c "where { $_.endsWith(\".txt\") }"`.
 
-**FR-82 — Handlers of the shell's events (`on-event`).** Status: the events `exit`, `int`, `err`, `cd`, `line-start`, `line-end` and `job-end` (#265, plan `docs/plans/on-event.md`); the signals `term`, `hup`, `usr1` come with #266. The built-in command **`on-event`** runs a block when something happens to the shell. In the manner of `env`, without arguments it lists the handlers, with arguments it changes them:
+**FR-82 — Handlers of the shell's events (`on-event`).** Status: the events `exit`, `int`, `err`, `cd`, `line-start`, `line-end` and `job-end` (#265, plan `docs/plans/on-event.md`); the signals `term`, `hup`, `usr1` come with #266. The built-in command **`on-event`** runs a block when something happens to the shell. In the manner of `env`, without arguments it lists the handlers, with arguments it changes them. In a subshell `$( … )` the handlers of the shell do not run, and the subshell may declare its own `exit`, `cd` and `err` handlers, local to it (FR-83):
 
 | Command | Effect |
 |---|---|
@@ -219,6 +219,50 @@ The options of the shell (`--cd`, `--debug`, `--no-profile`, `--version`, `--hel
 - CA (`cd` at startup): with `on-event cd { e -> "in " + e.directory.fileName + ", from " + e.previous } --name where` in `profile.pj`, `powerj` started in `demo` prints `in demo, from null` once, before the first prompt; with `cd demo` in the profile after the declaration, it prints `in demo, from …` once, for that `cd`, and nothing at startup; `powerj -c "1"` and `powerj --no-profile` print nothing; with `$state = new java.util.HashMap()`, `on-event cd { e -> $state.put("where", "" + e.directory.fileName) } --name where` and `$prompt = { $state.get("where") + "> " }` in the profile, the first prompt is `demo> `.
 - CA (`line-start`, `line-end`): `on-event line-start { e -> "start: " + e.line } --name start` and `on-event line-end { e -> "end: " + e.succeeded + " " + e.duration.toMillis() + " ms" } --name end`, then `40 + 2` prints `start: 40 + 2`, `42`, then `end: true …`; an empty line prints neither; `Files.readString(Path.of("absent"))` with an `err` handler prints the error, the `err` handler, then `end: false …`; `Thread.sleep(60000)` and Ctrl+C prints `^C`, the `int` handlers, then a `line-end` handler that shows `e.cancelled` prints `true`; a `line-end` handler `{ Thread.sleep(60000) } --name slow` delays the prompt until Ctrl+C, which prints `on-event line-end slow (prompt): interrupted`, then the next handler runs and the prompt comes back; a profile or a script with these handlers runs none of them for its own lines.
 - CA (`job-end`): `on-event job-end { e -> "job " + e.job.id + " ended, exit " + e.job.exitCode } --name jobs-done` then `sh -c "sleep 1; exit 3" &` prints `job 1 ended, exit 3` about one second later, above the line being typed, without Enter; `[1] done sh -c "sleep 1; exit 3" (exit 3)` is printed before the next prompt all the same; with `sh -c "sleep 1" &` then `Thread.sleep(3000)`, `job 1 ended, …` comes after the line has ended, and in a script whose last line is that `Thread.sleep(3000)`, it comes before the output of the `exit` handlers; a handler `{ Thread.sleep(60000) } --name slow` is stopped by Ctrl+C at the prompt (`on-event job-end slow (prompt): interrupted`), and the next line is not cancelled.
+
+**FR-83 — Subshell `$( … )`.** Status: done (#269, plan `docs/plans/subshell.md`). `$( statements )` runs a list of statements on a **copy of the shell's state**, in the same process and on the same thread, and gives what they emit. What it changes in that copy (the current directory, the environment, the variables, the imports) is forgotten when it ends, as in bash's `( … )` and `$( … )`:
+
+```
+cd /home/peter
+$a = "Hello.txt"
+$b = $(cd /tmp; $c = $a; $a = "goodbye.txt"; $c; $a; $pwd)
+$pwd           # /home/peter
+$a             # Hello.txt
+$b             # Hello.txt, goodbye.txt, /tmp
+```
+
+- **Where.** Wherever a value may stand: alone on a line, at the head of a pipeline, as an argument (`echo $(pwd)`) or a piece of one (`$(cd build; $pwd)/out` is one argument, FR-32c), in an expression (`$(cd sub; $pwd).fileName`), and in a string (`"in $(cd sub; $pwd.fileName)"`). A group `( … )` is unchanged: it holds one pipeline and isolates nothing.
+- **Statements.** As on a line (FR-04c): `;`, `&&`, `||`; a line break is a `;`, except after `|`, `&&` or `||` (blank lines after them included) and inside a block, a group or a string (FR-02); an error there names it `line break`. A line whose first character that is not a blank is `#` is a comment, as in a script (FR-04d); its brackets and quotes must be balanced, since the `)` that ends the subshell is found first. An assignment and a redirection (`> file`) are statements of the subshell; a statement whose output is redirected adds nothing to the value.
+- **One expression is read as in parentheses.** When the whole content is one expression, on one line, it is that expression: `"$($n > 1)"` compares, `$($a && $b)` is a logical and, `$(1 + 2)` gives 3, as before FR-83. Otherwise it is a list of statements: `$($ok && mvn package)` and `$($ok && pwd)` run the command when `$ok` is true (a bare name that a line reads as a command makes it statements, and so does a file name after `>`: `$("hello" > hello.txt)` writes the file), and `$(` line break `$x` line break `-1` line break `)` is two statements, as two lines would be.
+- **Value.** All the values that its statements emit, in order: none gives `null`, one gives that object, several give a list, as a group does (FR-32). A list that a statement emits stays one object, as at the end of a line (FR-36d): `$(ls | map { $_.name })` gives the names, `$((ls)*.name; "x")` a list of two, the names and `x`. Nothing is displayed. `touch` and `mkdir` emit what they create (FR-72), so it is part of the value.
+- **Success.** That of the last statement that ran (FR-04c): `$(sh -c "exit 3") || "failed"` prints `failed`; `$?` is then the success of the subshell. `exit n` ends the subshell only, with the success `n == 0`, and the shell goes on; `$exit` stays the exit code of the last native command (a native command run inside counts: `$last` and `$exit` are the subshell's last). The errors the subshell kept are added to `$errors`. A blocking error ends its statement, and the next one runs by its connector, as on a line. Ctrl+C cancels the subshell and the line that holds it.
+- **What is copied, shared, refused.**
+
+| State | In `$( )` |
+|---|---|
+| Current, previous and config directory; environment | copied |
+| Variables | the map is copied; the objects are shared: `$l.add(x)` inside changes the list outside, as a file written inside stays written |
+| Imports | copied: an `import` inside is forgotten at the end |
+| `$?`, `$last`, `$exit`, `$errors` | copied at the start; at the end the shell takes the subshell's outcome |
+| Background jobs | shared: `cmd &` inside is a job of the shell, started in the subshell's directory |
+| Handlers of `on-event` | not copied: see below |
+| `mod-load` | refused: modules belong to the JVM |
+
+- **Blocks.** A block called in a subshell runs there, wherever it was made: `$f = { $pwd.fileName }; $(cd sub; $f())` gives `sub`. A block made in a subshell and called outside runs in the shell, in a line as in `$prompt` or a handler of `on-event`. A subshell in a block sees the block's locals and parameters (`{ d -> $(cd $d && $pwd) }`).
+- **`on-event` in a subshell.** The handlers of the shell do not run in it: a `cd` inside runs no `cd` handler of the shell, a failure inside no `err` handler of the shell (the line that holds the `$( )` runs them by its own rule, FR-82), an `exit` inside no `exit` handler of the shell. A subshell may declare its own handlers of `exit`, `cd` and `err`; they run only for what happens in it, `on-event` there lists only them, and they are gone at its end. `line-start`, `line-end`, `job-end` and `int` never happen in a subshell and are refused there. What a handler of the subshell returns is displayed, not part of the value.
+  - `exit` runs when the subshell ends, whatever the way: its last statement, `exit n`, a blocking error, Ctrl+C, the last declared first, like a `finally`. `ExitEvent.exitCode` is `n` after `exit n`, 130 after Ctrl+C (`signal` is then `"INT"`, also when the terminal's SIGINT ended its last native command first, with 130), the code of the last statement if it was a native command, otherwise 0 on success and 1 on failure; `error` is the blocking error of the last statement, if any.
+  - `cd` runs for a `cd` of the subshell, at once, before its next statement.
+  - `err` runs when the last statement that ran failed and no `&&` or `||` tested it (FR-82), before the `exit` handlers.
+  ```
+  $(
+      $tmp = Files.createTempDirectory("build")
+      on-event exit { Files.delete($tmp) } --name tmp
+      cd $tmp && …
+  )
+  ```
+- **Elsewhere.** A subshell that `$prompt` or a handler of the shell runs records its own `$?`, `$last` and errors while it runs, and runs its own handlers; the shell keeps nothing of it, as of anything they run (FR-79). In preview (FR-66), a redirection or a `&` of a statement inside stops the preview before it touches a file.
+- **Not isolated** (ADR 0005, no sandbox): system properties, static fields, `Locale.setDefault`, files, processes. `Path.of("x")` in a Java call resolves against the JVM's directory, not `$pwd`, inside a subshell as outside. `$( … ) &` is refused: `&` applies to native commands only (FR-75).
+- CA: `$(cd sub && $pwd)` gives `…/sub`, then `$pwd` is unchanged; after `$(env --set X 1)`, `X` is not in `env`; after `$(import java.util.zip.*)`, `CRC32` is unknown; `$(sh -c "exit 3") || "f"` prints `f`; `$(exit 4)` leaves the shell running and `$?` false; `$l = new java.util.ArrayList(); $($l.add(1); $l = null); $l.size()` gives `1`; `$(on-event exit { "bye" } --name b; "x")` prints `bye` and gives `x`; `$(on-event line-end { 1 } --name e)` is refused; Ctrl+C during `$(on-event exit { e -> e.signal } --name b; sleep 30)` prints `INT`.
 
 ### 3.2 Line editing
 
@@ -450,15 +494,15 @@ Sizes and durations in readable format (`14.2 KB`, `2 h 05 min`; the decimal sep
 **FR-31 — Variables.** `$name = <pipeline>` assigns the result (one object → the object; several → list; none → `null`). Automatic variables: `$_` (current object), `$last` (metadata of the last native command), `$exit` (its return code), `$?` (success of the last command), `$errors` (recent errors), `$home`, `$pwd`. The interactive shell also sets `$POWERJ_MODE_CURRENT` (mode of the line editor) and `$ansi` (colors), and reads `$prompt` (FR-79).
 
 **FR-32 — Literals.** As in Java, with a few shell additions:
-- **strings** between double quotes, with **Java escapes**: `\\` for a backslash, `\"`, `\n`, `\t`, `\uXXXX` → `"C:\\Users\\yves"`; interpolation `$var` and `$(expr)` (`\$` for a literal `$`); text blocks `"""…"""`;
+- **strings** between double quotes, with **Java escapes**: `\\` for a backslash, `\"`, `\n`, `\t`, `\uXXXX` → `"C:\\Users\\yves"`; interpolation `$var` and `$( … )`, an expression or a subshell (FR-83) (`\$` for a literal `$`); text blocks `"""…"""`;
 - **characters** between single quotes: `'a'`, `'\n'` (type `char`, as in Java);
 - integers, decimals, `true`/`false`/`null`, sizes and durations (FR-19), `now`, lists `[1, 2, 3]`.
 
 **FR-32b — Unquoted command arguments.** A command argument written **without quotes** (`cd C:\Users`, `ls D:\photos`, `git log -n 5`) is taken **as is**: the backslash is not an escape character there, which makes it possible to type Windows paths naturally. Java escapes only apply **inside quotes**. An argument containing spaces is put between quotes, doubling the backslashes: `cd "C:\\Program Files"`.
 
-**FR-32c — Compound words.** Pieces written **without a blank between them** form **one** argument, as in a Unix shell. A piece is plain text, a text in double quotes (with its escapes and interpolations) or a variable: `"my docs"/*`, `$dir/*.txt`, `--message="a b"`, `x"y"z`, `"a""b"`, `"$home"/docs`.
+**FR-32c — Compound words.** Pieces written **without a blank between them** form **one** argument, as in a Unix shell. A piece is plain text, a text in double quotes (with its escapes and interpolations), a variable or a subshell `$( … )` (FR-83): `"my docs"/*`, `$dir/*.txt`, `--message="a b"`, `x"y"z`, `"a""b"`, `"$home"/docs`, `$(cd build; $pwd)/out`.
 - The argument is the **text** of its pieces one after the other. A word of **one** piece is as before: a lone variable keeps its value and its type (a cmdlet can receive a `FileEntry`), a lone text stays a `String`.
-- A variable is a piece at the start of the word, or right after a quoted text or another variable (`$a$b`, `"a"$b`). In the middle of plain text `$` is a plain character, as before (`grep foo$`, `echo a$b`). `$d.txt` and `"x".txt` are still the property `txt` of the value (FR-28): write `"$d.txt"`.
+- A variable is a piece at the start of the word, or right after a quoted text or another variable (`$a$b`, `"a"$b`). In the middle of plain text `$` is a plain character, as before (`grep foo$`, `echo a$b`). A subshell `$( … )` is a piece **wherever it is**, in the middle of plain text too: `x$(pwd)/y` and `log-$(1 + 1)-x` are one argument each. `$d.txt`, `"x".txt` and `$( … ).txt` are still the property `txt` of the value (FR-28): write `"$d.txt"`.
 - A blank, `;`, `|`, `>`, `&&`, `&` (background, FR-75), a group `( )` and a block `{ }` end the word, as before. A Java call and the call of a block `$f(…)` (FR-80) end the word when they start it (`$f(1)/y` is two arguments); after a quoted text or a variable, the word goes on (`"a"$f(1)/y` and `$a$o.m()/y` are one argument). The name of a command is never glued, and a line that **starts** with a text is still an expression (`"hello" > file.txt`, `"a" + "b"`).
 - Only the characters of the **plain-text** pieces are wildcards (FR-40): what a quoted text or a variable holds is literal. This holds for the file cmdlets as for the native programs: `rm "a?.txt"` removes the file of that name only (the shell hands a path option typed `Object` the word with its quoted wildcards marked, `GlobArgument`). `~` is the home folder (FR-62) at the start of the first piece if it is unquoted and followed by a slash (`~/"x"`).
 - The target of a redirection is such a word too: `"x" > "my docs"/out.txt`.
@@ -2062,6 +2106,7 @@ The backlog cmdlets (§12.3) are added **one per mini-iteration**, each with a s
 | 31 | Calling a block held by a variable: `$f(a, b)` | FR-80 | `docs/acceptance/block-call.md` |
 | 32 | Local variables in a block: `{ p -> var s = …; s.toUpperCase() }` | FR-81 | `docs/acceptance/local-variables.md` |
 | 33 | Handlers of the shell's events: `on-event exit { … } --name …`, `--remove <names>`, `POWERJ_ON_EVENT_WARN_REPLACE`, `POWERJ_EXIT_TIMEOUT_MS`, `on-event int { … }`, `on-event err --type … { … }`, `on-event cd { … }`, `on-event line-start { … }`, `on-event line-end { … }`, `on-event job-end { … }` (#265) | FR-82 | `docs/acceptance/on-event.md` |
+| 34 | Subshell: `$(cd sub && $pwd)`, statements on several lines, its value, `exit` inside, its own `on-event` handlers (#269) | FR-83 | `docs/acceptance/subshell.md` |
 
 Version 2 will introduce scripting (`if`, `foreach`, functions, `.pj` files).
 
@@ -2077,7 +2122,7 @@ line              = import | [ assignment | pipeline ] [ redirection* ] ;
 import            = "import" qualified_name [ ".*" ] ;
 assignment        = variable "=" pipeline ;
 pipeline          = stage { "|" stage } ;
-stage             = java_expression | command | "(" pipeline ")" ;
+stage             = java_expression | command | "(" pipeline ")" | subshell ;
 (* java_expression is tried first: qualified_name directly followed by "(", "new",
    cast, or a name designating a known class/static field (FR-46) *)
 java_expression   = postfix ;
@@ -2106,7 +2151,7 @@ cast              = "[" qualified_name "]" ;
 postfix           = primary [ arguments ] { "." ident [ arguments ] | "*." ident [ arguments ] | "::" ident | "[" expression "]" } ;   (* "*.": each element; primary arguments: only after a variable, the call of its block (FR-80) *)
 arguments         = "(" [ java_argument { "," java_argument } ] ")" ;   (* no space before "(" *)
 java_argument     = lambda | expression | block ;              (* lambda, block, method_reference → functional interface *)
-primary           = literal | variable | "(" pipeline ")" | list | method_reference
+primary           = literal | variable | "(" pipeline ")" | subshell | list | method_reference
                     | "new" qualified_name arguments
                     | qualified_name [ arguments ] ;              (* class, static field or static method *)
 qualified_name    = ident { "." ident } ;
@@ -2116,7 +2161,8 @@ variable          = "$" ( ident | "_" | "?" ) ;
 list              = "[" [ expression { "," expression } ] "]" ;
 literal           = string | character | number | unit | "true" | "false" | "null" | "now" ;
 unit              = number ( "b" | "kb" | "mb" | "gb" | "tb" | "s" | "m" | "h" | "d" ) ;
-string            = '"' { char | escape | "$" ident | "$(" pipeline ")" } '"' | text_block ;
+subshell          = "$(" ( expression | script ) ")" ;   (* FR-83: one expression first; in script, a line break is ";" except after "|", "&&", "||" *)
+string            = '"' { char | escape | "$" ident | subshell } '"' | text_block ;
 escape            = "\\" ( "\\" | '"' | "n" | "t" | "r" | "$" | "u" hex hex hex hex ) ;
 character         = "'" ( char | escape ) "'" ;
 word              = { non_blank_char } ;   (* unquoted argument: taken as is, literal "\" *)

@@ -2,6 +2,7 @@ package io.powerj.core.assist;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.File;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
@@ -69,6 +70,17 @@ class CompletionsContextTest {
     void aStringWithAnInterpolationOfStringsIsOneStringBeforeTheCursorToo() {
         // The cursor is past the string: the word being typed is a path of the arguments of opts.
         assertThat(after("opts \"a $(f(\"b\")) c\" no")).contains("notes.txt");
+    }
+
+    /** Review of #270: a subshell $( … ) holds commands (FR-83), on one line or several. */
+    @Test
+    void insideASubshellTheCommandsAndTheirArgumentsAreOffered() throws Exception {
+        Files.createDirectory(tmp.resolve("subdir"));
+        assertThat(after("$(cd su")).contains("subdir" + File.separator);
+        assertThat(after("$x = $(op")).contains("opts");
+        assertThat(after("$(cd subdir; opts --ou")).contains("--out");
+        assertThat(after("$(cd subdir\nopts --ou")).contains("--out"); // a line break ends a statement
+        assertThat(after("$(cd subdir &&\n  opts no")).contains("notes.txt");
     }
 
     @Test

@@ -60,6 +60,16 @@ class HighlightsTest {
     }
 
     @Test
+    void theStatementsOfASubshellAreCommands() {
+        String line = "$b = $(cd sub && git log; nope) && ls";
+        assertThat(colored(line, Kind.BUILTIN)).isEqualTo("cd");
+        assertThat(colored(line, Kind.NATIVE)).isEqualTo("git");
+        assertThat(colored(line, Kind.UNKNOWN)).isEqualTo("nope");
+        assertThat(colored(line, Kind.CMDLET)).isEqualTo("ls");
+        assertThat(colored(line, Kind.VARIABLE)).isEqualTo("$b");
+    }
+
+    @Test
     void aBlockCallIsColoredAsAJavaCall() {
         String line = "$apply(s -> (s.length()), \"abc\")";
         assertThat(colored(line, Kind.UNKNOWN)).isEmpty();

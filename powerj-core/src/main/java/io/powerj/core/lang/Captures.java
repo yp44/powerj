@@ -38,6 +38,8 @@ final class Captures {
             case Ast.VariableExpression(var name, _) -> use(name, names, inner);
             case Ast.StringExpression(var parts) -> parts.forEach(part -> part(part, names, inner));
             case Ast.SubExpression(var pipeline) -> pipeline(pipeline, names, inner);
+            case Ast.Subshell(var script) ->
+                    script.steps().forEach(step -> pipeline(step.statement().pipeline(), names, inner));
             case Ast.New(_, var arguments) -> all(arguments, names, inner);
             case Ast.Cast(_, var operand) -> expression(operand, names, inner);
             case Ast.BlockExpression(_, var body) -> expression(body, names, true);

@@ -257,6 +257,12 @@ final class TypeInference {
             case Ast.StringExpression _ -> TypeInfo.instance(String.class);
             case Ast.Literal(var value) -> value == null ? new TypeInfo.Unknown() : new TypeInfo.Instance(value.getClass(), value);
             case Ast.SubExpression(var pipeline) -> pipelineType(pipeline);
+            case Ast.Subshell(var script) -> { // FR-83: as its last statement, which gives the value when it is alone
+                Ast.Pipeline last = script.steps().getLast().statement().pipeline();
+                yield script.steps().size() == 1 && last.stages().size() == 1
+                        && last.stages().getFirst().body() instanceof Ast.ExpressionBody(var inner)
+                        ? typeOf(inner, scope) : pipelineType(last);
+            }
             case Ast.ListLiteral _ -> TypeInfo.instance(List.class);
             case Ast.Now() -> TypeInfo.instance(Instant.class);
             default -> new TypeInfo.Unknown();

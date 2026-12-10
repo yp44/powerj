@@ -20,6 +20,13 @@ final class Variables {
 
     private final Map<String, Object> values = new ConcurrentHashMap<>();
 
+    /** A copy for a subshell (FR-83): the same names and values; the objects themselves are shared, not copied. */
+    Variables copy() {
+        var copy = new Variables();
+        copy.values.putAll(values);
+        return copy;
+    }
+
     void set(String name, Object value) {
         values.put(name, value == null ? NULL : value);
     }

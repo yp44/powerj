@@ -61,6 +61,16 @@ public final class JavaClasses {
             new ConcurrentHashMap<>());
     private final Map<String, Optional<Class<?>>> qualifiedNames = new ConcurrentHashMap<>();
 
+    /**
+     * A copy for a subshell (FR-83): the same imports, which an {@code import} of the copy does not change here. The
+     * imports are immutable, so the copy starts from the same ones without copying them.
+     */
+    public JavaClasses copy() {
+        var copy = new JavaClasses();
+        copy.imports = imports;
+        return copy;
+    }
+
     /** Active imports, in order: packages ({@code java.util.*}) then classes. */
     public List<String> imports() {
         Imports current = imports;

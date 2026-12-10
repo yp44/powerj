@@ -59,6 +59,33 @@ public final class Parser {
         return pipeline;
     }
 
+    /**
+     * Statements alone (content of a subshell {@code $( … )}, FR-83): chained by {@code ;}, {@code &&}, {@code ||},
+     * {@code &}, and by a line break, which ends a statement as {@code ;} does unless the line ends with {@code |},
+     * {@code &&} or {@code ||} ({@link Scanning#statementBreaks}). The positions of its errors are those of
+     * {@code text}.
+     */
+    static Ast.Script script(String text, ParseContext context) {
+        String separated = Scanning.statementBreaks(text);
+        Ast.Script script;
+        try {
+            Lexer.Tokens lexed = Lexer.tokenizeWithStarts(separated, context);
+            script = new Parser(lexed.tokens(), context, lexed.starts(), lexed.length()).script();
+        } catch (SyntaxException e) {
+            int at = e.offset();
+            if (at >= 0 && at < text.length() && text.charAt(at) == '\n' && separated.charAt(at) == ';') {
+                // the ; is a line break that the user typed (review of #270): "unexpected line break"
+                throw e.replacing(Messages.get("syntax.unexpected", ";"),
+                        Messages.get("syntax.unexpected", Messages.get("syntax.lineBreak")));
+            }
+            throw e;
+        }
+        if (script.steps().isEmpty()) {
+            throw new SyntaxException(Messages.get("syntax.emptyParentheses"));
+        }
+        return script;
+    }
+
     private Ast.Script script() {
         List<Step> steps = new ArrayList<>();
         var connector = Connector.ALWAYS;

@@ -117,6 +117,12 @@ public final class Ast {
     public record SubExpression(Pipeline pipeline) implements Expression { }
 
     /**
+     * {@code $( … )}: a subshell (FR-83). Its statements run on a copy of the session, and what they emit is its value. A
+     * content that is one expression is a script of one statement, read as in parentheses ({@code $($n > 1)}).
+     */
+    public record Subshell(Script script) implements Expression { }
+
+    /**
      * Bare name in an expression: class ({@code Math}, {@code LocalDate}) or start of a qualified name
      * ({@code java} in {@code java.util.List.of(…)}), resolved at evaluation time (FR-46, FR-47).
      */
