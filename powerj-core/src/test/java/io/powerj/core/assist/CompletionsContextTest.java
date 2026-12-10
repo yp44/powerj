@@ -2,6 +2,7 @@ package io.powerj.core.assist;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.File;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
@@ -75,7 +76,7 @@ class CompletionsContextTest {
     @Test
     void insideASubshellTheCommandsAndTheirArgumentsAreOffered() throws Exception {
         Files.createDirectory(tmp.resolve("subdir"));
-        assertThat(after("$(cd su")).contains("subdir/");
+        assertThat(after("$(cd su")).contains("subdir" + File.separator);
         assertThat(after("$x = $(op")).contains("opts");
         assertThat(after("$(cd subdir; opts --ou")).contains("--out");
         assertThat(after("$(cd subdir\nopts --ou")).contains("--out"); // a line break ends a statement
