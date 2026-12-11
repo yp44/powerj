@@ -92,6 +92,7 @@ Out of scope for v1: control structures (`if`, `foreach`, functions — planned 
 | `range` | Objects between two bounds: positions (`range --from 5 --to 10`), regular expressions on a property (`range --from Paul --to Peter --property name`) or blocks, `--exclude`, `--repeat` | [first-last-range](docs/acceptance/first-last-range.md) |
 | `select` | Chooses and computes columns: `select name size`, `select file=name kb={ $_.size / 1kb }`; first in a pipeline it gives one row: `select content={(cat a.txt)}`; the `Row`s are tables and their columns stay properties (`\| sort kb -d`) | [select](docs/acceptance/select.md) |
 | `count`, `measure` | Count the objects (`ls -r \| count`); count, sum, average, min and max of a property (`ls -r \| measure size`, sizes in readable form) | [count-measure](docs/acceptance/count-measure.md) |
+| `sink` | Reads every object and emits nothing, as `/dev/null`: `$files = $(touch notes.txt \| sink; ls)`; the stages before it run to the end and their errors are still reported | [sink](docs/acceptance/sink.md) |
 | `group` | Groups by key: `ls -r \| group ext \| sort count -d \| first 5`; one `Group(key, count, items)` per key, several keys allowed, `--no-items` keeps only the counts | [group](docs/acceptance/group.md) |
 | `join` | Joins the pipeline objects with those of another source by key: `cat a.csv \| from-csv \| join --right { (cat b.csv \| from-csv) } -k id`; one `Row` per matching pair, `--left-key`/`--right-key` when the keys differ, `-o` keeps the objects without a match | [join](docs/acceptance/join.md) |
 | `mkdir`, `touch`, `cp`, `mv`, `rm` | File operations, also from the pipeline (`ls --filter *.tmp \| rm -v`); `-n` dry run, `-f` to overwrite, `-r` for folders, `-p <n>` to copy or remove a tree in virtual threads (`cp`, `rm`); `rm` and `mv` refuse the protected paths listed in `~/.powerj/protected-paths` | [fileops](docs/acceptance/fileops.md) |
@@ -352,7 +353,7 @@ All modules are JPMS modules (`module-info.java`); the only runtime dependency i
 | `powerj-fs` | File tree walk, sequential or parallel in virtual threads (`FileWalker`), reusable by any cmdlet; the operating system and its rules about file names (`Host`) |
 | `powerj-text` | What `core`, `cmdlets` and `fx` share about the output contract: how a value is read, shown and parsed ([ADR 0010](docs/adr/0010-shared-output-helpers-live-in-powerj-text.md)). Not API |
 | `powerj-core` | Lexer, parser, interpreter, pipeline, option binding, Java interoperability, completion engine, output formatting, native execution |
-| `powerj-cmdlets` | Built-in cmdlets (`ls`, `grep`, `cat`, `where`, `map`, `sort`, `first`, `last`, `range`, `select`, `count`, `measure`, `group`, `join`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `collect`, `env`) |
+| `powerj-cmdlets` | Built-in cmdlets (`ls`, `grep`, `cat`, `where`, `map`, `sort`, `first`, `last`, `range`, `select`, `count`, `measure`, `sink`, `group`, `join`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `collect`, `env`) |
 | `powerj-shell` | Entry point (`Main`), JLine REPL, profile, script mode, history expansion |
 | `powerj-fx` | Optional module, not in the distribution: the JavaFX cmdlets (`grid`); a template for a real third-party module (dependencies, messages, settings) |
 | `powerj-testing` | Test code that the modules share: the in-memory `CmdletContext` (`TestContext`) and the driver that runs a cmdlet as the shell does (`CmdletDriver`). Test scope only, never shipped |
@@ -462,7 +463,7 @@ Unit and integration tests use JUnit 5 and AssertJ: lexer, parser, option bindin
 PowerJ is in active development (version `0.2.0-SNAPSHOT`). Implemented so far:
 
 - REPL with line editing, persistent history and Ctrl+R; native commands, `cd`, chaining, background commands (`&`, `jobs`), variables, redirections; non-interactive mode;
-- object pipeline with the `ls`, `where`, `map`, `sort`, `first`, `last`, `range`, `select`, `count`, `measure`, `group`, `join`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `to-json`, `from-json`, `to-csv`, `from-csv`, `ps`, `kill`, `collect`, `env`, `grep`, `cat` and `perf` cmdlets, and a parallel file walker;
+- object pipeline with the `ls`, `where`, `map`, `sort`, `first`, `last`, `range`, `select`, `count`, `measure`, `sink`, `group`, `join`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `to-json`, `from-json`, `to-csv`, `from-csv`, `ps`, `kill`, `collect`, `env`, `grep`, `cat` and `perf` cmdlets, and a parallel file walker;
 - direct access to the JRE's Java API, Java-style lambdas and method references;
 - Tab completion and syntax highlighting;
 - third-party modules loaded from jars;

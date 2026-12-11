@@ -612,7 +612,7 @@ Short rule: **`$_` for one-line filters typed at the keyboard, a named lambda as
 
 ### 3.9 Cmdlets in the current scope
 
-The first steps delivered **four cmdlets**: `ls`, `where`, `map` and `env`; the mini-iterations added `collect` (FR-36d), `grep` (FR-64), `cat` (FR-65), `sort` (FR-67), `first`, `last` and `range` (FR-68), `select` (FR-69), `count` and `measure` (FR-70), `group` (FR-71), `join` (FR-78), and the file operations `mkdir`, `touch`, `cp`, `mv`, `rm` (FR-72), the conversions `to-json`, `from-json`, `to-csv`, `from-csv` (FR-73), and the processes `ps`, `kill` (FR-74), `perf` (FR-76), and `grid` (FR-77) in the optional module `powerj-fx`. The first two alone cover the core mechanisms: producing record objects, attribute access, the pipeline, expressions, and mixing with native commands.
+The first steps delivered **four cmdlets**: `ls`, `where`, `map` and `env`; the mini-iterations added `collect` (FR-36d), `grep` (FR-64), `cat` (FR-65), `sort` (FR-67), `first`, `last` and `range` (FR-68), `select` (FR-69), `count` and `measure` (FR-70), `group` (FR-71), `join` (FR-78), and the file operations `mkdir`, `touch`, `cp`, `mv`, `rm` (FR-72), the conversions `to-json`, `from-json`, `to-csv`, `from-csv` (FR-73), and the processes `ps`, `kill` (FR-74), `perf` (FR-76), `sink` (FR-84), and `grid` (FR-77) in the optional module `powerj-fx`. The first two alone cover the core mechanisms: producing record objects, attribute access, the pipeline, expressions, and mixing with native commands.
 
 **A `String` received from the pipeline** is read by what the cmdlet works on (audit v2, U-10). A cmdlet that works on files (`cat`, FR-65;
 `cp`, `mv`, `rm`, `mkdir`, `touch`, FR-72) takes it as a **file name**: `"a.txt" | cat` reads `a.txt`. A cmdlet that works on text (`grep`,
@@ -1294,6 +1294,43 @@ CA:
 - `… | join --right { … } -k id -o` also keeps the left objects without a match, with empty right columns;
 - a right column with the name of a left column is called `right_<name>`;
 - `ls | join -k name` is a blocking error (`right side expected`).
+
+#### FR-84 — `sink`: swallow the pipeline objects
+
+```text
+sink
+```
+
+Status: done (#273). `sink` **reads every object it receives and emits nothing**, as `> /dev/null` does for the text of
+a native command. It is the way to throw away what a stage emits when only its side effect is wanted:
+
+```text
+$files = $(touch notes.txt | sink; ls)    # the entries of ls only, not the FileEntry of touch
+mkdir -p build/out | sink
+```
+
+- It reads its input **to the end** and never stops it (it does not call `stopInput`, FR-68b): the stages before it run
+  to the end and all their side effects happen. `first 0` is not the same: it may stop them early.
+- It emits nothing, in `process` or in `end`, and keeps nothing: memory stays constant. Any object is accepted,
+  `null` included.
+- It hides only the objects. The **errors** of the stages before it, blocking or not, are reported as usual, as
+  `> /dev/null` does not hide the error output.
+- `sink` itself never fails, so a line succeeds or fails as it would without it (FR-04c): `touch a.txt | sink && "ok"`
+  prints `ok`; a blocking error of an earlier stage still makes the line fail (`ls --nope | sink || "failed"` prints
+  `failed`), a non-blocking one is reported and the line succeeds (`ls missing | sink`).
+- Alone (`sink`), it ends at once and emits nothing.
+- No options. The names `null` and `void` were left aside: they are Java keywords, and would read as Java in an
+  expression.
+
+`sink` has no side effect of its own (allowed in preview mode, FR-66): the preview of a line that ends with it shows
+nothing.
+
+CA:
+- `touch a.txt b.txt | sink` displays nothing and creates both files;
+- `$(touch c.txt | sink; ls --filter c.txt | map { $_.name })` gives `c.txt` alone;
+- `ls missing | sink` still reports the error of `ls`, and `ls --nope | sink || "failed"` prints `failed`;
+- `touch d.txt | sink && "ok"` prints `ok`;
+- `List.of(1, 2, 3) | sink` and `sink` alone display nothing.
 
 ### 3.10 Native commands
 
@@ -2107,6 +2144,7 @@ The backlog cmdlets (§12.3) are added **one per mini-iteration**, each with a s
 | 32 | Local variables in a block: `{ p -> var s = …; s.toUpperCase() }` | FR-81 | `docs/acceptance/local-variables.md` |
 | 33 | Handlers of the shell's events: `on-event exit { … } --name …`, `--remove <names>`, `POWERJ_ON_EVENT_WARN_REPLACE`, `POWERJ_EXIT_TIMEOUT_MS`, `on-event int { … }`, `on-event err --type … { … }`, `on-event cd { … }`, `on-event line-start { … }`, `on-event line-end { … }`, `on-event job-end { … }` (#265) | FR-82 | `docs/acceptance/on-event.md` |
 | 34 | Subshell: `$(cd sub && $pwd)`, statements on several lines, its value, `exit` inside, its own `on-event` handlers (#269) | FR-83 | `docs/acceptance/subshell.md` |
+| 35 | `sink`: swallow the pipeline objects, keep the side effects and the errors (#273) | FR-84 | `docs/acceptance/sink.md` |
 
 Version 2 will introduce scripting (`if`, `foreach`, functions, `.pj` files).
 
@@ -2204,6 +2242,7 @@ done or cancelled.
 | ~~`join`~~ | Join of two sources by key — **done** (FR-78) | `Row` |
 | ~~`count`, `measure`~~ | Aggregates (count, sum, average, min, max) — **done** (FR-70) | `Long`, `Row` |
 | ~~`uniq`~~ | Deduplication — **cancelled** (`group` covers it) | unchanged |
+| ~~`sink`~~ | Swallow the pipeline objects, as `/dev/null` — **done** (FR-84) | nothing |
 | `tee` | Copy into a variable | unchanged |
 | `table`, `tree` | Display formats | — |
 | ~~`from-json`, `to-json`, `from-csv`, `to-csv`~~ | Conversions — **done** (FR-73) | `Row` / `String` |
