@@ -1858,6 +1858,17 @@ this section only says where things stood when 0.2.0 was prepared. Phases 1 to 5
 - Tests: `SubshellParserTest` (14), `SubshellTest` (33), and new cases in `SessionTest`, `HighlightsTest`, `PreviewTest`,
   `CompletionsContextTest` and `LexerTest`; the smoke test `ci/smoke/subshell.sh` and its counterpart `subshell.ps1` run the packaged launcher.
 
+### Added (`sink`, [#273](https://github.com/yp44/powerj/issues/273))
+- **`sink` reads every object it receives and emits nothing** (new requirement FR-84), as `> /dev/null` does for text:
+  `$files = $(touch notes.txt | sink; ls)` holds the entries of `ls` only, not the `FileEntry` that `touch` emitted.
+  It reads its input to the end and never stops it, so the stages before it run to the end and all their side effects
+  happen (`first 0` may stop them early). It hides only objects: the errors of the earlier stages are reported, and the
+  line succeeds or fails as it would without it. No options; allowed in preview. The names `null` and `void` were left
+  aside because they are Java keywords.
+- Tests: `SinkTest` (4) and two cases in `BuiltinCmdletsTest` (a subshell, `&&` and `||`, errors kept, the lines of a
+  native command); each was checked to fail with a `sink` that stops its input. Specification FR-84, acceptance sheet
+  [sink.md](docs/acceptance/sink.md), README.
+
 ## [0.1.0] — never released (baseline)
 
 The functional baseline that 0.2.0 starts from; it was only ever built as `0.1.0-SNAPSHOT`.

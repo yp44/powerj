@@ -14,6 +14,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.powerj.core.command.CmdletRegistry;
@@ -331,6 +333,47 @@ class BuiltinCmdletsTest {
         assertThat(run("(ls --files | measure size).sum")).isEqualTo("2055\n");
         assertThat(run("List.of(1, 2, 3) | measure | map { $_.average }")).isEqualTo("2.0\n");
         assertThat(errors).isEmpty();
+    }
+
+    /** FR-84: {@code sink} lets the stages before it run to the end and emits nothing; their errors stay visible. */
+    @Test
+    void sinkSwallowsTheObjectsButNotTheSideEffectsNorTheErrors() throws Exception {
+        assertThat(run("touch a.txt b.txt | sink")).isEmpty();
+        assertThat(tmp.resolve("a.txt")).exists();
+        assertThat(tmp.resolve("b.txt")).exists();
+        assertThat(run("List.of(1, 2, 3) | sink")).isEmpty();
+        // the stage before it runs to the end: more objects than the queues between stages hold, unlike first 0
+        run("$seen = new java.util.concurrent.atomic.AtomicInteger()");
+        assertThat(run("java.util.stream.IntStream.range(0, 100000).boxed() | map { $seen.incrementAndGet() } | sink"))
+                .isEmpty();
+        assertThat(run("$seen.get()")).isEqualTo("100000\n");
+        run("$seen.set(0); java.util.stream.IntStream.range(0, 100000).boxed() | map { $seen.incrementAndGet() } | first 0");
+        assertThat(Integer.parseInt(run("$seen.get()").strip())).isLessThan(100000);
+        assertThat(run("sink")).isEmpty();
+        // in a subshell, only what the other statements emit is the value; without sink, the FileEntry of touch is in it
+        assertThat(run("$(touch c.txt | sink; ls --filter c.txt | map { $_.name })")).isEqualTo("c.txt\n");
+        assertThat(run("$(touch c.txt; ls --filter c.txt | map { $_.name }).size()")).isEqualTo("2\n");
+        assertThat(run("touch d.txt | sink && \"ok\"")).isEqualTo("ok\n");
+        assertThat(errors).isEmpty();
+
+        // a non-blocking error of an earlier stage is reported, and the line succeeds
+        assertThat(run("ls missing | sink || \"failed\"")).isEmpty();
+        assertThat(errors).containsExactly("ls: not found: missing");
+        // a blocking one is reported, and the line fails
+        assertThat(run("ls --nope | sink || \"failed\"")).isEqualTo("failed\n");
+        assertThat(errors).containsExactly("ls: unknown option --nope");
+
+        assertThat(run("help sink")).contains("sink", "Reads every pipeline object and emits nothing");
+    }
+
+    /** FR-84: the lines of a native command are swallowed too. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // runs sh
+    void sinkSwallowsTheLinesOfANativeCommand() throws Exception {
+        assertThat(run("sh -c \"echo out\" | sink && \"ok\"")).isEqualTo("ok\n");
+        // a native stage that fails before a cmdlet does not make the line fail: sink does as count does
+        assertThat(run("sh -c \"echo out; exit 3\" | sink || \"failed\"")).isEmpty();
+        assertThat(run("sh -c \"echo out; exit 3\" | count || \"failed\"")).isEqualTo("1\n");
     }
 
     @Test
