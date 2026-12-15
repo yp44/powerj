@@ -4,6 +4,9 @@
 > [revue d'architecture](../docs/REVUE-ARCHITECTURE.md) (le reste du dépôt est en anglais, voir l'ADR 0008 et
 > `CONTRIBUTING.md`).
 
+> **La v2 ne garde pas la compatibilité avec la v1** (décision D-07) : une commande, une variable, un réglage ou un
+> fichier de la v1 peut changer ou disparaître, sans avertissement ni mécanisme de migration.
+
 Ce répertoire contient la spécification de la **v2 de PowerJ**. Elle est construite **feature par feature**, à partir de
 la v1 telle qu'elle est construite : [`docs/SPECIFICATION.md`](../docs/SPECIFICATION.md) version 0.11
 (`0.2.0-SNAPSHOT`), au commit `92b04f6` de `main`.
@@ -199,4 +202,5 @@ features existantes.
 | D-03 | Le point de départ est la v1 au commit `92b04f6` de `main` (spécification v1 version 0.11). | 2026-12-15 |
 | D-04 | La spécification v2 est développée sur la branche `powerj_v2`. | 2026-12-15 |
 | D-05 | Pas de langage de script en v2 (`if`, `foreach`, fonctions) : la piste 69, annoncée par la spécification v1, est annulée. | 2026-12-15 |
-| D-06 | PowerJ est un shell objet : la configuration du shell est regroupée dans un objet, la variable `$powerj` (`$powerj.prompt`…), et non dans des variables éparses. Son contenu exact est décidé feature par feature (première application : feature 01). | 2026-12-15 |
+| D-06 | PowerJ est un shell objet : la configuration du shell est regroupée dans un objet, la variable `$powerj` (`$powerj.prompt`…), et non dans des variables éparses. Elle contient la configuration (dont les réglages `POWERJ_*` de session et `$powerj.debug`) et des informations en lecture seule (`$powerj.version`, `$powerj.profile`) ; l'état d'exécution reste en variables automatiques (`$_`, `$?`, `$last`, `$exit`, `$errors`, `$pwd`, `$args`). `POWERJ_HOME`, `POWERJ_LANG` et `NO_COLOR` restent des variables d'environnement. Le détail est décidé feature par feature (première application : feature 01). | 2026-12-15 |
+| D-07 | La v2 ne garde pas la compatibilité avec la v1 : pas d'avertissement ni de migration pour ce qui change ou disparaît. | 2026-12-15 |
