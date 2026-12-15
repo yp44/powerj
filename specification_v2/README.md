@@ -33,6 +33,7 @@ backlog.
 | 🔄 Évolue | La feature est reprise et modifiée (la fiche dit en quoi). |
 | ➕ Nouvelle | La feature n'existe pas en v1. |
 | ❌ Supprimée | La feature n'existe plus en v2 (la fiche dit pourquoi et par quoi la remplacer). |
+| 🚫 Annulée | Piste pour la v2 écartée : elle n'existe pas en v1 et ne sera pas faite. Aucune fiche n'est écrite. |
 
 ### Gabarit d'une fiche
 
@@ -182,7 +183,7 @@ features existantes.
 
 | # | Feature | Origine dans la spécification v1 | Statut |
 |---|---|---|---|
-| 69 | [Langage de script : `if`, `foreach`, fonctions](69-langage-de-script.md) | Annoncé pour la v2 (§1.2, §11) | ⏳ À discuter |
+| 69 | Langage de script : `if`, `foreach`, fonctions | Annoncé pour la v2 (§1.2, §11) | 🚫 Annulée (D-05) |
 | 70 | [Alias utilisateur](70-alias.md) | Prévus dans l'ordre de résolution (FR-13) et la complétion (FR-21), jamais construits | ⏳ À discuter |
 | 71 | [Cmdlets restées au backlog](71-cmdlets-du-backlog.md) | `tee`, `table`, `tree`, `http`, `ping`, `open` (§12.3) | ⏳ À discuter |
 | 72 | [Questions ouvertes de la v1](72-questions-ouvertes-v1.md) | Thème de couleurs, signature du code, littéraux de dictionnaire, licence de l'API, désactivation de l'interop (§12.5) | ⏳ À discuter |
@@ -197,3 +198,4 @@ features existantes.
 | D-02 | Les issues GitHub ne sont pas prises en compte : la v2 part du code et de la spécification v1. | 2026-12-15 |
 | D-03 | Le point de départ est la v1 au commit `92b04f6` de `main` (spécification v1 version 0.11). | 2026-12-15 |
 | D-04 | La spécification v2 est développée sur la branche `powerj_v2`. | 2026-12-15 |
+| D-05 | Pas de langage de script en v2 (`if`, `foreach`, fonctions) : la piste 69, annoncée par la spécification v1, est annulée. | 2026-12-15 |
