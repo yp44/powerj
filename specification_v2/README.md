@@ -94,7 +94,7 @@ backlog.
 |---|---|---|---|---|
 | 18 | [Nommage et résolution des commandes](18-nommage-et-resolution.md) | Noms courts, ordre de résolution, préfixe `^`, `which`, collisions `module:nom`, « did you mean » | FR-12 à FR-17 | ⏳ À discuter |
 | 19 | [Sensibilité à la casse](19-sensibilite-a-la-casse.md) | Le shell compare tout à l'identique, sauf ce que décide le système ou ce que demande l'utilisateur | FR-12, ADR 0012 | ⏳ À discuter |
-| 20 | [Syntaxe des options et liaison des paramètres](20-options-et-parametres.md) | Options Unix, `--`, littéraux d'unités, conversion vers le type déclaré, validation | FR-18 à FR-20 | ⏳ À discuter |
+| 20 | [Syntaxe des options et liaison des paramètres](20-options-et-parametres.md) | Options Unix, `--`, littéraux d'unités, conversion vers le type déclaré, validation | FR-18 à FR-20 | ⏳ À discuter (voir D-08) |
 | 21 | [Conventions communes des cmdlets](21-conventions-des-cmdlets.md) | Lettres d'options réservées, `String` reçue du pipeline (fichier ou texte), `--property`, `--on-error` | FR-18b, FR-42, §3.9 | ⏳ À discuter |
 
 ### D. Modèle objet et langage
@@ -105,8 +105,8 @@ backlog.
 | 23 | [Affichage par défaut et formatage](23-affichage-et-formatage.md) | Table ou liste selon le type, `@Display`, `Row`, `Map`, scalaires, tailles, dates et durées | FR-30 | ⏳ À discuter |
 | 24 | [Déroulage des collections](24-deroulage-des-collections.md) | `Iterable`, tableaux, `Stream`, `Iterator`, `Optional` émis élément par élément ; conservés dans une affectation | FR-30b | ⏳ À discuter |
 | 25 | [Variables et variables automatiques](25-variables.md) | `$x = …`, `$_`, `$last`, `$exit`, `$?`, `$errors`, `$debug`, `$profile`, `$args`, `$pwd` | FR-31 | ⏳ À discuter |
-| 26 | [Littéraux, chaînes et mots](26-litteraux-chaines-et-mots.md) | Chaînes à échappements Java, interpolation, blocs de texte, caractères, nombres, listes, arguments sans guillemets, mots composés | FR-32, FR-32b, FR-32c | ⏳ À discuter |
-| 27 | [Opérateurs et expressions](27-operateurs-et-expressions.md) | Syntaxe Java dans `{ }`, comparaisons, arithmétique sur les unités, `now` | FR-33 | ⏳ À discuter |
+| 26 | [Littéraux, chaînes et mots](26-litteraux-chaines-et-mots.md) | Chaînes à échappements Java, interpolation, blocs de texte, caractères, nombres, listes, arguments sans guillemets, mots composés | FR-32, FR-32b, FR-32c | ⏳ À discuter (voir D-08) |
+| 27 | [Opérateurs et expressions](27-operateurs-et-expressions.md) | Syntaxe Java dans `{ }`, comparaisons, arithmétique sur les unités, `now` | FR-33 | ⏳ À discuter (voir D-08) |
 | 28 | [Blocs, lambdas, appel de bloc et variables locales](28-blocs-et-lambdas.md) | `{ … }` et `x -> …`, `$_`, `$f(a, b)`, `var`, `return`, réaffectation à la Java | FR-33b, FR-80, FR-81 | ⏳ À discuter |
 | 29 | [Redirections](29-redirections.md) | `>`, `>>`, `2>`, `2>&1` hors des blocs | FR-34 | ⏳ À discuter |
 
@@ -204,3 +204,4 @@ features existantes.
 | D-05 | Pas de langage de script en v2 (`if`, `foreach`, fonctions) : la piste 69, annoncée par la spécification v1, est annulée. | 2026-12-15 |
 | D-06 | PowerJ est un shell objet : la configuration du shell est regroupée dans un objet, la variable `$powerj` (`$powerj.prompt`…), et non dans des variables éparses. Elle contient la configuration (dont les réglages `POWERJ_*` de session et `$powerj.debug`) et des informations en lecture seule (`$powerj.version`, `$powerj.profile`) ; l'état d'exécution reste en variables automatiques (`$_`, `$?`, `$last`, `$exit`, `$errors`, `$pwd`, `$args`). `POWERJ_HOME`, `POWERJ_LANG` et `NO_COLOR` restent des variables d'environnement. Le détail est décidé feature par feature (première application : feature 01). | 2026-12-15 |
 | D-07 | La v2 ne garde pas la compatibilité avec la v1 : pas d'avertissement ni de migration pour ce qui change ou disparaît. | 2026-12-15 |
+| D-08 | Pas de littéraux d'unités en v2 : ni durées (`250ms`, `30s`, `5m`, `2h`, `7d`) ni tailles (`512b`, `2kb`, `1mb`, `1gb`, `1tb`). On écrit `Duration.ofSeconds(2)` et `1024 * 1024`. Ils compliquent le langage au début pour peu d'apport. Concerne surtout les features 20, 26 et 27. | 2026-12-15 |
