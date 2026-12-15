@@ -82,29 +82,86 @@ L'invite de continuation `>> ` relève de la feature 02.
 
 ## 2. Décision et justification
 
-*À décider.*
+Décisions prises le 2026-12-15 :
+
+| # | Décision | Justification |
+|---|---|---|
+| 01-D1 | **Plus de bannière au démarrage.** `powerj --version` est conservé. | Comme bash : un shell qui démarre affiche son invite, rien d'autre. |
+| 01-D2 | La commande interne **`help`** (sans argument) dit qu'il s'agit de PowerJ, donne sa version, les commandes internes et un résumé des cmdlets intégrées. | Ce que disait la bannière se trouve là où on le cherche. |
+| 01-D3 | **Invite par défaut : `<chemin absolu complet>> `**, sans préfixe `PJ` ; le dossier personnel est abrégé en `~` quand le répertoire courant s'y trouve. | Invite sobre, à la manière de bash ; l'abréviation raccourcit les chemins les plus fréquents. |
+| 01-D4 | **`$prompt` devient `$powerj.prompt`.** `$powerj` est un objet qui regroupe les variables de configuration du shell (décision transverse D-06). | PowerJ est un shell objet : sa configuration est un objet, pas une collection de variables éparses. |
+| 01-D5 | **Le mode courant de l'éditeur de ligne passe dans `$powerj`** (nom à confirmer, question 2). | Même raison que 01-D4. |
+| 01-D6 | **`$ansi` est remplacé** par un mécanisme moins « perdu » dans le shell, **disponible aussi dans les scripts et avec `-c`** (forme à choisir, question 5). | Les couleurs servent aussi aux sorties des scripts. |
+| 01-D7 | La séquence de démarrage est conservée, sans la bannière : avertissements des modules, `profile.pj`, gestionnaires `cd`, première invite. | Chacune de ces étapes n'affiche rien quand tout va bien. |
 
 ## 3. Spécification v2
 
-*À écrire une fois la décision prise.*
+*Projet : les points marqués « question n » attendent une réponse (section 6).*
+
+### 3.1 Démarrage
+
+- Le shell interactif n'affiche **pas de bannière**. Avant la première invite, dans l'ordre :
+  1. les avertissements des modules tiers, s'il y en a (feature 64) ;
+  2. ce qu'affichent les commandes de `profile.pj` et ses erreurs, s'il y en a (feature 07) ;
+  3. ce qu'affichent les gestionnaires `cd` de `on-event` lancés pour le répertoire de départ, s'il y en a (feature 10).
+
+  Sans module en erreur, avec un profil qui n'affiche rien, un démarrage n'affiche que l'invite.
+- `powerj --version` affiche `PowerJ <version> (Java <version majeure>)` et sort, comme en v1.
+- `help` sans argument commence par `PowerJ <version> (Java <version majeure>)`, puis liste les commandes internes et
+  résume les cmdlets intégrées (feature 60, question 9).
+
+### 3.2 Invite par défaut
+
+- `<répertoire courant>> ` : `/opt/data> `, `C:\dev> `.
+- Quand le répertoire courant est le dossier personnel ou se trouve dessous, ce dossier est écrit `~` : `~> `,
+  `~/dev/powerj> ` (`~\dev\powerj> ` sous Windows). Un dossier dont le nom ne fait que commencer comme le dossier
+  personnel (`/home/yves2`) n'est pas abrégé. Le dossier personnel est celui de l'expansion de `~` (question 3).
+- Le mode de l'éditeur de ligne (aperçu, perf) est signalé dans l'invite (forme à choisir, question 1).
+
+### 3.3 Invite configurable : `$powerj.prompt`
+
+- `$powerj.prompt` remplace `$prompt` (forme de l'affectation, question 4 ; valeurs acceptées, question 6). Le reste
+  du fonctionnement v1 est conservé : évaluation avant chaque invite et à chaque changement de mode, hors de toute
+  ligne (`$?`, `$exit`, `$last`, `$errors` intacts), `%` affichés tels quels, invite qui ne bloque jamais (délai,
+  messages sous la ligne, Ctrl+C).
+- Le mode courant est une propriété de `$powerj` (nom, question 2), qui remplace `$POWERJ_MODE_CURRENT`.
+- Le délai d'évaluation (`POWERJ_PROMPT_TIMEOUT_MS` en v1) : question 7.
+- Les couleurs : question 5.
 
 ## 4. Critères d'acceptation
 
-*À écrire.*
+*À écrire une fois les questions tranchées.*
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
-*À écrire.*
+- **Feature 60 (aide)** : nouvel en-tête de `help` (01-D2).
+- **Features 22 et 25 (modèle objet, variables)** : la variable `$powerj` et, selon la question 4, une syntaxe
+  d'affectation de propriété qui n'existe pas en v1 (seul `$nom = …` existe).
+- **Feature 11 (sous-shell)** : `$powerj` est-il copié dans un `$( … )` (une modification y serait oubliée à la fin),
+  ou partagé comme les autres objets ? À trancher avec la feature 11.
+- **Features 16 et 17 (aperçu, perf)** : le marqueur de mode de l'invite change (question 1).
+- **Feature 06 (tilde)** : même dossier personnel pour l'abréviation de l'invite et pour l'expansion de `~`.
+- **Feature 07 (profil)** : un profil v1 qui définit `$prompt` ne change plus l'invite (question 10).
+- **Feature 65 (configuration)** : place des réglages `POWERJ_*` par rapport à `$powerj` (question 8).
 
 ## 6. Questions ouvertes
 
-1. **Bannière** : la garder telle quelle ? La rendre masquable (`--quiet`, réglage) ? Y ajouter une indication
-   (`help` pour commencer, langue, modules chargés) ?
-2. **Invite par défaut** : garder le chemin absolu complet, ou abréger le dossier personnel en `~` (`PJ ~/dev> `) ?
-   Garder les marqueurs `PJ`, `PJ?`, `PJ%` ?
-3. **`$prompt`** : garder le principe « PowerJ n'y met rien », ou fournir des briques prêtes à l'emploi (branche Git,
-   durée et statut de la dernière ligne, heure) ?
-4. **Nommage** : renommer `$POWERJ_MODE_CURRENT` (par exemple `$mode`) ?
-5. **`$ansi`** : le rendre disponible aussi dans les scripts et avec `-c` ?
-6. **Délai** : garder `POWERJ_PROMPT_TIMEOUT_MS` dans l'environnement de session, ou le passer dans `config.properties` ?
-7. **Nouveautés possibles** : invite à droite, invite transitoire, titre de la fenêtre du terminal ?
+1. **Marqueur de mode** dans l'invite par défaut, puisque `PJ?` et `PJ%` disparaissent avec `PJ`.
+2. **Nom du mode courant** : `$powerj.currentMode`, `$powerj.mode`, `$powerj.editorMode` ? Valeur textuelle
+   (`normal`, `preview`, `perf`) ou enum ?
+3. **Dossier personnel de l'abréviation `~`** : le même que l'expansion de `~` (`HOME`, puis `USERPROFILE`, puis
+   `user.home`), relu à chaque invite ?
+4. **Affectation d'une propriété** : `$powerj.prompt = { … }` pour tout objet (setter ou champ public), pour `$powerj`
+   seulement, ou pas de syntaxe (`$powerj.setPrompt({ … })`) ?
+5. **Remplaçant de `$ansi`** : classe `Ansi` importée par défaut (`Ansi.green($pwd)`), propriété `$powerj.ansi`, autre ?
+   Et l'activation des couleurs : propriété `$powerj.colors` détectée au démarrage, modifiable ?
+6. **Valeurs de `$powerj.prompt`** : un bloc seulement (comme en v1), ou aussi un texte fixe ?
+7. **Délai de l'invite** : propriété typée `$powerj.promptTimeout = 2s` à la place de `POWERJ_PROMPT_TIMEOUT_MS` ?
+8. **Contenu de `$powerj`** : y ranger aussi `$debug`, `$profile`, les réglages `POWERJ_*`, des informations en
+   lecture seule (version…) ; laisser hors de `$powerj` l'état d'exécution (`$_`, `$?`, `$last`, `$exit`, `$errors`,
+   `$pwd`, `$args`) ?
+9. **`help`** : les cmdlets des modules tiers apparaissent-elles dans le résumé, dans une section à part ?
+10. **Migration** : prévenir quand on affecte `$prompt` (« `$prompt` est devenu `$powerj.prompt` ») ?
+11. **Briques prêtes à l'emploi** dans l'invite (branche Git, durée de la dernière ligne…) : on garde « PowerJ n'y met
+    rien » ?
+12. **Nouveautés** : invite à droite, invite transitoire, titre de la fenêtre du terminal ?

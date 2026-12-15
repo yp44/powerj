@@ -199,3 +199,4 @@ features existantes.
 | D-03 | Le point de départ est la v1 au commit `92b04f6` de `main` (spécification v1 version 0.11). | 2026-12-15 |
 | D-04 | La spécification v2 est développée sur la branche `powerj_v2`. | 2026-12-15 |
 | D-05 | Pas de langage de script en v2 (`if`, `foreach`, fonctions) : la piste 69, annoncée par la spécification v1, est annulée. | 2026-12-15 |
+| D-06 | PowerJ est un shell objet : la configuration du shell est regroupée dans un objet, la variable `$powerj` (`$powerj.prompt`…), et non dans des variables éparses. Son contenu exact est décidé feature par feature (première application : feature 01). | 2026-12-15 |
