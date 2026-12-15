@@ -65,7 +65,7 @@ backlog.
 
 | # | Feature | Périmètre v1 | Réf. v1 | Statut |
 |---|---|---|---|---|
-| 01 | [Démarrage, bannière et invite](01-demarrage-et-invite.md) | Bannière, invite `PJ <dir>> `, invite configurable `$prompt`, `$ansi`, `$POWERJ_MODE_CURRENT`, délai `POWERJ_PROMPT_TIMEOUT_MS` | FR-01, FR-79 | 🗣️ En discussion |
+| 01 | [Démarrage, bannière et invite](01-demarrage-et-invite.md) | Bannière, invite `PJ <dir>> `, invite configurable `$prompt`, `$ansi`, `$POWERJ_MODE_CURRENT`, délai `POWERJ_PROMPT_TIMEOUT_MS` | FR-01, FR-79 | 🔄 Évolue |
 | 02 | [Saisie multi-ligne](02-saisie-multi-ligne.md) | Invite de continuation `>> ` après `\|`, `&&`, `\|\|`, ou un bloc, une parenthèse, une chaîne ouverts | FR-02 | ⏳ À discuter |
 | 03 | [Interruption et annulation (Ctrl+C)](03-interruption-et-annulation.md) | Annulation en trois niveaux : coopérative, interruption des fils et des processus, abandon au second Ctrl+C | FR-03, FR-57 | ⏳ À discuter |
 | 04 | [Sortie du shell](04-sortie-du-shell.md) | Ctrl+D, `exit [code]`, `System.exit` traité comme `exit`, commandes abandonnées terminées | FR-04, FR-58 | ⏳ À discuter |

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion |
+| **Statut** | 🔄 Évolue |
 | **Référence v1** | FR-01, FR-79 ; recette [`prompt.md`](../docs/acceptance/prompt.md) ; README, section *Configuration*, **Prompt** |
 | **Code v1** | `powerj-shell` : `Repl` (séquence de démarrage), `PromptRenderer` (invite), `InteractiveShell` (câblage, `$ansi`, couleurs) ; `powerj-core` : `BuildInfo` (bannière), `format.Ansi` ; tests `PromptRendererTest` (24 tests) |
 
@@ -96,22 +96,17 @@ Décisions prises le 2026-12-15 :
 | 01-D8 | L'invite par défaut commence toujours par le mode entre crochets, mode normal compris : `[normal] ~/dev> `, `[preview] ~/dev> `, `[perf] ~/dev> `. | Le mode est toujours visible, et toujours au même endroit. |
 | 01-D9 | L'abréviation `~` suit le même dossier personnel que l'expansion de `~` (feature 06), relu à chaque invite. | Une seule définition du dossier personnel. |
 | 01-D10 | **Affectation d'une propriété** : `$x.a` équivaut à `$x.getA()` ; `$x.a = v` équivaut à `$x.setA(v)` ; `$x.a.b = v` équivaut à `$x.getA().setB(v)`. `$powerj.prompt = { … }` est donc un sucre syntaxique pour `$powerj.setPrompt({ … })`. Les détails (champs publics, `Map`, records, affectation dans un bloc) sont arrêtés avec la feature 22. | La lecture et l'écriture d'une propriété suivent la convention JavaBean. |
-| 01-D11 | `$powerj.prompt` n'accepte qu'un **bloc** (ou `null`). Une invite fixe s'écrit `{ "λ " }`. | Une seule forme, qui couvre le cas fixe. |
-| 01-D12 | Le délai de l'invite est la propriété **`$powerj.promptTimeout`**, une `java.time.Duration` (`$powerj.promptTimeout = Duration.ofSeconds(2)`), à la place de `POWERJ_PROMPT_TIMEOUT_MS`. Il n'y a plus de littéral de durée (`2s`) en v2 (D-08). | Un réglage typé, dans l'objet de configuration ; `Duration.ofSeconds(2)` est simple à écrire avec la complétion. |
+| 01-D11 | `$powerj.prompt`, `$powerj.title` et `$powerj.transientPrompt` n'acceptent qu'un **bloc à un paramètre** (ou `null`) : `{ p -> … }`. Une invite fixe s'écrit `{ p -> "λ " }`. Un bloc sans paramètre déclaré est refusé. | Une seule forme ; réduire les cas d'exception. |
+| 01-D12 | Les délais sont des propriétés de type `java.time.Duration` : **`promptTimeout`** (500 ms), **`titleTimeout`** (2 s) et **`transientPromptTimeout`** (100 ms), chacune entre 1 ms et 10 s. `$powerj.promptTimeout = Duration.ofSeconds(2)` remplace `POWERJ_PROMPT_TIMEOUT_MS` ; il n'y a pas de littéral `2s` (D-08). | Des réglages typés, dans l'objet de configuration ; le titre ne bloque rien et peut attendre plus, l'invite transitoire retarde la commande et doit être brève. |
 | 01-D13 | **Contenu de `$powerj`** : la configuration (`$debug` devient `$powerj.debug`, les réglages `POWERJ_*` de session y entrent) et des informations en lecture seule (`$powerj.version`, `$powerj.profile` à la place de `$profile`). L'état d'exécution reste en variables automatiques (`$_`, `$?`, `$last`, `$exit`, `$errors`, `$pwd`, `$args`). `POWERJ_HOME`, `POWERJ_LANG` et `NO_COLOR` restent des variables d'environnement. | Configuration et état d'exécution sont deux choses différentes ; les trois variables d'environnement sont lues avant que le shell n'existe, ou sont une convention commune à tous les programmes. |
 | 01-D14 | **Pas de compatibilité avec la v1** (décision transverse D-07) : un profil qui affecte `$prompt` crée une variable ordinaire, sans avertissement. | La v2 repart proprement. |
 | 01-D15 | **PowerJ ne met rien d'autre dans l'invite** : par défaut, c'est l'invite définie ci-dessus ; tout le reste (branche Git, heure…) est l'affaire du bloc de l'utilisateur. | Le principe v1 est conservé. |
 | 01-D16 | **Une seule invite, à gauche** : pas d'invite à droite pour le moment. | Simplicité. |
-| 01-D17 | **Titre de la fenêtre du terminal** : propriété `$powerj.title`, un bloc. | Le titre de l'onglet dit où l'on est. |
-| 01-D18 | **Invite transitoire** : propriété `$powerj.transientPrompt`, un bloc, qui remplace l'invite d'une ligne une fois validée. Le nom reprend le terme établi (zsh, Starship, oh-my-posh). | Un écran compact qui garde les commandes passées lisibles. |
-| 01-D19 | Le **titre** est calculé **en arrière-plan** après l'affichage de chaque invite : il ne retarde ni l'invite ni la saisie. Caractères de contrôle et sauts de ligne retirés ; titre d'origine rétabli quand `$powerj.title` repasse à `null` (et à la sortie) ; rien en mode non interactif ni sans éditeur de ligne. | La réactivité du shell passe avant le titre. |
-| 01-D20 | Le titre et l'invite transitoire ont chacun leur **délai maximal**. | Un bloc lent ou bloqué ne doit rien geler. |
-| 01-D21 | **Invite transitoire** : évaluée quand la ligne est validée, sans influencer l'exécution de la commande ; si `$powerj.transientPrompt` est `null` ou si le bloc échoue, la ligne garde son invite d'origine. | — |
-| 01-D22 | Le bloc de `$powerj.transientPrompt` reçoit des paramètres : le répertoire courant et l'instant de la validation (forme exacte : question 3). | L'heure d'exécution d'une commande se lit sur l'écran. |
+| 01-D17 | **Titre de la fenêtre du terminal** : propriété `$powerj.title`, calculé **en arrière-plan** (fil virtuel) après l'affichage de chaque invite, sans retarder ni l'invite ni la saisie. Caractères de contrôle et sauts de ligne retirés ; titre d'origine rétabli quand `$powerj.title` repasse à `null` et à la sortie ; rien en mode non interactif ni sans éditeur de ligne. | Le titre de l'onglet dit où l'on est ; la réactivité du shell passe avant lui. |
+| 01-D18 | **Invite transitoire** : propriété `$powerj.transientPrompt`, qui remplace l'invite d'une ligne une fois validée. Évaluée à l'Entrée, avec un délai court que la commande attend au plus ; si elle vaut `null`, échoue ou dépasse son délai, la ligne garde son invite d'origine. Le nom reprend le terme établi (zsh, Starship, oh-my-posh). | Un écran compact ; elle ne peut pas être calculée pendant la commande, car un programme natif écrit directement dans le terminal et la ligne ne peut plus être réécrite au-dessus de sa sortie. |
+| 01-D19 | Les trois blocs reçoivent **un objet `PromptContext`** : le répertoire courant (`directory`) et l'instant de l'évaluation (`time`) — pour l'invite transitoire, celui de la validation de la ligne. | Un objet plutôt que des paramètres positionnels : on pourra lui ajouter des champs sans casser les blocs existants, comme les événements de `on-event`. |
 
 ## 3. Spécification v2
-
-*Projet : les points marqués « question n » attendent une réponse (section 6).*
 
 ### 3.1 Démarrage
 
@@ -128,15 +123,15 @@ Décisions prises le 2026-12-15 :
 
 ### 3.2 Invite par défaut
 
-- `<répertoire courant>> ` : `/opt/data> `, `C:\dev> `.
-- Quand le répertoire courant est le dossier personnel ou se trouve dessous, ce dossier est écrit `~` : `~> `,
-  `~/dev/powerj> ` (`~\dev\powerj> ` sous Windows). Un dossier dont le nom ne fait que commencer comme le dossier
-  personnel (`/home/yves2`) n'est pas abrégé. Le dossier personnel est celui de l'expansion de `~` (feature 06 :
+- `[<mode>] <répertoire courant>> ` : `[normal] /opt/data> `, `[normal] C:\dev> `.
+- Le mode est la valeur de `$powerj.mode`, entre crochets, suivi d'une espace : `[normal] ~/dev> `,
+  `[preview] ~/dev> ` (Alt+V), `[perf] ~/dev> ` (Alt+P). Quand `$powerj.colors` est vrai, `[preview]` est en cyan,
+  `[perf]` en jaune ; `[normal]` n'a pas de couleur.
+- Quand le répertoire courant est le dossier personnel ou se trouve dessous, ce dossier est écrit `~` : `[normal] ~> `,
+  `[normal] ~/dev/powerj> ` (`~\dev\powerj` sous Windows). Un dossier dont le nom ne fait que commencer comme le
+  dossier personnel (`/home/yves2`) n'est pas abrégé. Le dossier personnel est celui de l'expansion de `~` (feature 06 :
   `HOME`, puis `USERPROFILE`, puis `user.home`), relu à chaque invite : après `env --set HOME /opt`, `/opt/x` s'écrit
   `~/x`.
-- L'invite commence par le mode de l'éditeur de ligne entre crochets, la valeur de `$powerj.mode`, suivi d'une
-  espace : `[normal] ~/dev> `, `[preview] ~/dev> ` (Alt+V), `[perf] ~/dev> ` (Alt+P). Quand `$powerj.colors` est vrai,
-  le marqueur `[preview]` est en cyan, `[perf]` en jaune ; `[normal]` n'a pas de couleur.
 
 ### 3.3 L'objet `$powerj` (propriétés liées à l'invite)
 
@@ -146,31 +141,52 @@ propriété garde sa valeur.
 
 | Propriété | Type | Accès | Défaut | Rôle |
 |---|---|---|---|---|
-| `prompt` | bloc | lecture, écriture | `null` | Invite configurable (3.4). `null` : invite par défaut. Une valeur qui n'est pas un bloc est refusée à l'affectation : `$powerj.prompt takes a block, such as { "PJ> " }` ; de même pour `title` et `transientPrompt`. |
-| `promptTimeout` | `Duration` | lecture, écriture | 500 ms | Durée maximale d'une évaluation de `prompt`. Une durée nulle ou négative, ou supérieure à 10 secondes, est refusée à l'affectation, avec un message qui donne les bornes. |
+| `prompt` | bloc à un paramètre | lecture, écriture | `null` | Invite configurable (3.5). `null` : invite par défaut. |
+| `promptTimeout` | `Duration` | lecture, écriture | 500 ms | Durée maximale d'une évaluation de `prompt`. |
+| `title` | bloc à un paramètre | lecture, écriture | `null` | Titre de la fenêtre du terminal (3.7). `null` : PowerJ ne touche pas au titre. |
+| `titleTimeout` | `Duration` | lecture, écriture | 2 s | Durée maximale d'une évaluation de `title`. |
+| `transientPrompt` | bloc à un paramètre | lecture, écriture | `null` | Invite transitoire (3.8). `null` : désactivée. |
+| `transientPromptTimeout` | `Duration` | lecture, écriture | 100 ms | Durée maximale d'une évaluation de `transientPrompt`. |
 | `mode` | texte | lecture seule | `normal` | Mode de l'éditeur de ligne : `normal`, `preview` (Alt+V) ou `perf` (Alt+P). Toujours `normal` en mode non interactif. |
 | `colors` | `boolean` | lecture, écriture | détecté | Le shell écrit-il des couleurs ? Détecté au démarrage : vrai si la sortie est un terminal qui affiche au moins 8 couleurs et si `NO_COLOR` est absente ou vide. Modifiable : `$powerj.colors = false`. |
-| `title` | bloc | lecture, écriture | `null` | Titre de la fenêtre du terminal (3.6). `null` : PowerJ ne touche pas au titre. |
-| `titleTimeout` | `Duration` | lecture, écriture | 2 s (question 2) | Durée maximale d'une évaluation de `title`, mêmes bornes que `promptTimeout`. |
-| `transientPrompt` | bloc | lecture, écriture | `null` | Invite transitoire (3.7). `null` : désactivée. |
-| `transientPromptTimeout` | `Duration` | lecture, écriture | 100 ms (question 2) | Durée maximale d'une évaluation de `transientPrompt`, mêmes bornes que `promptTimeout`. |
+
+- **Blocs** : `prompt`, `title` et `transientPrompt` n'acceptent qu'un bloc qui déclare exactement un paramètre, ou
+  `null`. Tout le reste est refusé à l'affectation, avec un message qui montre la forme attendue :
+  `$powerj.prompt takes a block with one parameter, such as { p -> "PJ> " }` (de même pour `title` et
+  `transientPrompt`) : un texte, un bloc sans paramètre déclaré (`{ "PJ> " }`), un bloc à deux paramètres.
+- **Délais** : une durée inférieure à 1 ms ou supérieure à 10 s est refusée à l'affectation, avec un message qui donne
+  les bornes.
 
 Les autres propriétés de `$powerj` (`debug`, `version`, `profile`, réglages des autres features) sont décrites dans les
 fiches des features concernées.
 
-### 3.4 Invite configurable : `$powerj.prompt`
+### 3.4 Le paramètre des blocs : `PromptContext`
+
+Les blocs de `prompt`, `title` et `transientPrompt` reçoivent un objet `PromptContext` :
+
+| Composant | Type | Valeur |
+|---|---|---|
+| `directory` | `Path` | Le répertoire courant au moment de l'évaluation. |
+| `time` | `Instant` | L'instant de l'évaluation : l'affichage de l'invite pour `prompt` et `title`, la validation de la ligne pour `transientPrompt`. |
+
+D'autres composants pourront lui être ajoutés sans casser les blocs existants.
+
+### 3.5 Invite configurable : `$powerj.prompt`
 
 - Quand `$powerj.prompt` contient un bloc, le shell l'évalue avant chaque invite et à chaque changement de mode
-  (Alt+V, Alt+P) ; l'invite est `String.valueOf` de ce qu'il renvoie. Une invite fixe s'écrit `{ "λ " }`.
-- Le reste du fonctionnement v1 est conservé :
-  - évaluation **hors de toute ligne** : `$?`, `$exit`, `$last` et `$errors` ne changent pas ;
+  (Alt+V, Alt+P) ; l'invite est `String.valueOf` de ce qu'il renvoie. Exemple :
+  `$powerj.prompt = { p -> "λ " + p.directory.fileName + " $ " }` ; une invite fixe : `{ p -> "λ " }`.
+- Fonctionnement repris de la v1 :
+  - évaluation **hors de toute ligne** : `$?`, `$exit`, `$last` et `$errors` ne changent pas, et le bloc peut afficher
+    le statut de la ligne précédente ;
   - les `%` sont affichés tels quels ;
   - **invite qui ne bloque jamais** : si le bloc lève une exception, renvoie `null`, dépasse `$powerj.promptTimeout`
     ou est interrompu par Ctrl+C, l'invite par défaut est affichée pour cette ligne et un message, sous la ligne en
-    cours de saisie, dit pourquoi (pile Java si `$powerj.debug`) ; une évaluation encore en cours n'est pas relancée.
+    cours de saisie, dit pourquoi (pile Java si `$powerj.debug`) ; il revient à chaque ligne tant que le bloc échoue.
+    Une évaluation encore en cours depuis la ligne précédente n'est pas relancée.
 - Le cas « `$prompt` n'est pas un bloc » de la v1 disparaît : le setter le refuse à l'affectation (3.3).
 
-### 3.5 Couleurs : la classe `Ansi`
+### 3.6 Couleurs : la classe `Ansi`
 
 - Une classe de PowerJ, **`Ansi`, importée par défaut** comme les paquets du JDK (feature 31), disponible dans le shell
   interactif, dans les scripts et avec `-c`, et pour les cmdlets des modules (elle appartient à `powerj-api`).
@@ -181,12 +197,12 @@ fiches des features concernées.
 - Quand `$powerj.colors` est faux, elles rendent le texte tel quel.
 - Dans l'invite, l'éditeur de ligne ne compte pas les séquences ANSI dans la largeur de l'invite.
 
-### 3.6 Titre de la fenêtre : `$powerj.title`
+### 3.7 Titre de la fenêtre : `$powerj.title`
 
 - Quand `$powerj.title` contient un bloc, le shell interactif l'évalue **en arrière-plan**, dans un fil virtuel, une
   fois l'invite affichée : l'invite apparaît et la saisie est possible sans attendre le bloc. Quand le bloc a fini, le
   shell écrit `String.valueOf` du résultat comme titre de la fenêtre du terminal (séquence OSC 0 ; titre de la console
-  sous Windows). Exemple : `$powerj.title = { "PowerJ — " + $pwd.fileName }`.
+  sous Windows). Exemple : `$powerj.title = { p -> "PowerJ — " + p.directory.fileName }`.
 - L'écriture du titre ne déplace pas le curseur et ne se voit pas dans la ligne en cours de saisie ; elle est
   synchronisée avec l'éditeur de ligne, pour que ses octets ne se mêlent pas à un réaffichage de la ligne.
 - Le bloc s'exécute hors de toute ligne, comme celui de `$powerj.prompt` : il ne change ni `$?`, ni `$exit`, ni
@@ -200,11 +216,12 @@ fiches des features concernées.
   sinon, le dernier titre écrit reste.
 - Rien n'est écrit en mode non interactif ni sur un terminal « dumb ».
 
-### 3.7 Invite transitoire : `$powerj.transientPrompt`
+### 3.8 Invite transitoire : `$powerj.transientPrompt`
 
 - Quand `$powerj.transientPrompt` contient un bloc, une ligne validée est réaffichée, avant de s'exécuter, avec le
   texte du bloc à la place de son invite. L'écran garde ainsi les lignes passées sous une forme courte, l'invite
-  complète ne figurant que sur la ligne en cours de saisie :
+  complète ne figurant que sur la ligne en cours de saisie. Avec
+  `$powerj.transientPrompt = { p -> LocalTime.ofInstant(p.time, ZoneId.systemDefault()).withNano(0) + " > " }` :
 
   ```text
   14:02:11 > cd dev
@@ -213,14 +230,12 @@ fiches des features concernées.
   [normal] ~/dev> █
   ```
 
-- Le bloc reçoit **le répertoire courant** (`Path`) et **l'instant de la validation** (`Instant`), forme exacte à
-  confirmer (question 3) : `$powerj.transientPrompt = { dir, at -> LocalTime.ofInstant(at, ZoneId.systemDefault()).withNano(0) + " > " }`.
-- Il est évalué quand la ligne est validée (Entrée), hors de toute ligne (il voit encore le `$?` de la ligne
-  précédente), avec le délai `$powerj.transientPromptTimeout`, et Ctrl+C l'interrompt. Il doit avoir fini avant que la
-  commande ne démarre : une fois qu'un programme natif a écrit dans le terminal, PowerJ ne peut plus réécrire la ligne
-  au-dessus de sa sortie (question 1).
-- Si `$powerj.transientPrompt` est `null`, si le bloc échoue, renvoie `null` ou dépasse son délai, la ligne garde son
-  invite d'origine ; en cas d'échec, un message sous la ligne suivante dit pourquoi.
+- Le bloc est évalué quand la ligne est validée (Entrée), hors de toute ligne (il voit encore le `$?` de la ligne
+  précédente), et Ctrl+C l'interrompt. La commande démarre quand il a fini, au plus `$powerj.transientPromptTimeout`
+  après l'Entrée : un programme natif écrit directement dans le terminal, et une ligne ne peut plus être réécrite
+  au-dessus de sa sortie.
+- Si `$powerj.transientPrompt` est `null`, ou si le bloc échoue, renvoie `null` ou dépasse son délai, la ligne garde
+  son invite d'origine ; en cas d'échec, un message sous la ligne suivante dit pourquoi.
 - Il s'applique aussi à une ligne vide et à une saisie abandonnée par Ctrl+C. Dans une saisie sur plusieurs lignes,
   seule la première ligne change d'invite ; les lignes de continuation gardent `>> ` (feature 02).
 - Uniquement dans le shell interactif, avec un éditeur de ligne (pas sur un terminal « dumb »).
@@ -237,32 +252,35 @@ fiches des features concernées.
   `env --set HOME /opt` puis `cd /opt/x` : `[normal] ~/x> `.
 - Alt+V affiche `[preview] ~/dev> ` ; Alt+V puis Alt+P affiche `[perf] ~/dev> ` ; Alt+P revient à
   `[normal] ~/dev> ` ; la ligne en cours de saisie est conservée.
-- `$powerj.prompt = { "λ " + $pwd.fileName + " $ " }` donne `λ dev $ `, comme `$powerj.setPrompt({ "λ " + $pwd.fileName + " $ " })`.
-- `$powerj.prompt = { "fix> " }` donne `fix> ` ; `$powerj.prompt = null` redonne l'invite par défaut.
-- `$powerj.prompt = "PJ> "` est refusé immédiatement, avec un message qui montre comment écrire le bloc ; l'invite ne
-  change pas.
-- `$powerj.prompt = { $powerj.mode + "> " }` donne `normal> `, puis `preview> ` après Alt+V, `perf> ` après Alt+P.
+- `$powerj.prompt = { p -> "λ " + p.directory.fileName + " $ " }` donne `λ dev $ ` et suit `cd`, comme
+  `$powerj.setPrompt({ p -> "λ " + p.directory.fileName + " $ " })`.
+- `$powerj.prompt = { p -> "fix> " }` donne `fix> ` ; `$powerj.prompt = null` redonne l'invite par défaut.
+- `$powerj.prompt = "PJ> "`, `$powerj.prompt = { "PJ> " }` et `$powerj.prompt = { (a, b) -> "PJ> " }` sont refusés
+  immédiatement, avec un message qui montre la forme `{ p -> … }` ; l'invite ne change pas.
+- `$powerj.prompt = { p -> $powerj.mode + "> " }` donne `normal> `, puis `preview> ` après Alt+V, `perf> ` après
+  Alt+P.
+- `$powerj.prompt = { p -> p.time.getClass().simpleName + "> " }` donne `Instant> `.
 - `$powerj.mode = "perf"` est refusé (propriété en lecture seule) ; `$powerj = 1` est refusé.
-- `$powerj.promptTimeout = Duration.ofMillis(50)` puis `$powerj.prompt = { Thread.sleep(2000) }` : l'invite par
+- `$powerj.promptTimeout = Duration.ofMillis(50)` puis `$powerj.prompt = { p -> Thread.sleep(2000) }` : l'invite par
   défaut, et sous la ligne `$powerj.prompt took longer than 50 ms…`. `$powerj.promptTimeout = Duration.ofSeconds(20)`
-  est refusé, avec les bornes.
-- Après `sh -c "exit 3"`, `$powerj.prompt = { "[" + $exit + "] > " }` donne `[3] > ` et `$exit` vaut toujours 3.
+  et `$powerj.promptTimeout = Duration.ZERO` sont refusés, avec les bornes.
+- Après `sh -c "exit 3"`, `$powerj.prompt = { p -> "[" + $exit + "] > " }` donne `[3] > ` et `$exit` vaut toujours 3.
+- `$powerj.promptTimeout = 2s` est refusé : `2s` n'est pas un littéral (D-08).
 - `powerj -c 'Ansi.green("ok")'` affiche `ok` en vert dans un terminal, et `ok` sans séquence ANSI quand la sortie est
   redirigée (`powerj -c 'Ansi.green("ok")' > f.txt`).
 - `NO_COLOR=1 powerj` : `$powerj.colors` vaut `false` et `Ansi.red("x")` donne `x` ; après `$powerj.colors = true`,
   `Ansi.red("x")` est rouge.
 - Un profil v1 qui contient `$prompt = { "x> " }` ne change pas l'invite (pas de compatibilité).
-- `$powerj.promptTimeout = 2s` est une erreur de syntaxe ou de commande : `2s` n'est pas un littéral (D-08).
-- `$powerj.title = { "PowerJ — " + $pwd.fileName }` : le titre de l'onglet devient `PowerJ — dev` et suit `cd` ;
-  `$powerj.title = null`, puis `exit`, rendent au terminal son titre d'origine (xterm, Windows Terminal).
-- `$powerj.transientPrompt = { "> " }`, puis `cd dev` et `pwd` : l'écran montre `> cd dev`, `> pwd` et sa sortie,
+- `$powerj.title = { p -> "PowerJ — " + p.directory.fileName }` : le titre de l'onglet devient `PowerJ — dev` et suit
+  `cd` ; `$powerj.title = null`, puis `exit`, rendent au terminal son titre d'origine (xterm, Windows Terminal).
+- `$powerj.title = { p -> Thread.sleep(1500); "lent" }` : l'invite apparaît aussitôt et l'on peut taper ; le titre
+  devient `lent` environ 1,5 s plus tard. Avec `$powerj.titleTimeout = Duration.ofMillis(200)`, le titre ne change pas
+  et un message sous la ligne dit que le délai est dépassé.
+- `$powerj.transientPrompt = { p -> "> " }`, puis `cd dev` et `pwd` : l'écran montre `> cd dev`, `> pwd` et sa sortie,
   puis `[normal] ~/dev> ` ; `$powerj.transientPrompt = null` remet l'invite complète sur les lignes suivantes.
-- `$powerj.title = { Thread.sleep(1500); "lent" }` : l'invite apparaît aussitôt et l'on peut taper ; le titre devient
-  `lent` environ 1,5 s plus tard. Avec `$powerj.titleTimeout = Duration.ofMillis(200)`, le titre ne change pas et un
-  message sous la ligne dit que le délai est dépassé.
-- `$powerj.transientPrompt = { Thread.sleep(5000); "> " }` : à l'Entrée, la commande démarre au plus
-  `$powerj.transientPromptTimeout` plus tard, et la ligne garde son invite d'origine.
-- `powerj -c '$powerj.title = { "x" }; 1'` affiche `1` et n'écrit aucune séquence de titre.
+- `$powerj.transientPrompt = { p -> Thread.sleep(5000); "> " }` : à l'Entrée, la commande démarre environ 100 ms plus
+  tard (`transientPromptTimeout`), et la ligne garde son invite d'origine.
+- `powerj -c '$powerj.title = { p -> "x" }; 1'` affiche `1` et n'écrit aucune séquence de titre.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
@@ -272,20 +290,26 @@ fiches des features concernées.
   affectation dans un bloc.
 - **Feature 25 (variables)** : la variable `$powerj`, qui ne peut pas être réaffectée ; `$debug` et `$profile`
   disparaissent au profit de `$powerj.debug` et `$powerj.profile`.
+- **Feature 28 (blocs)** : les blocs de l'invite doivent déclarer leur paramètre, sans `$_` implicite (01-D11). La
+  feature 28 dira si cette règle devient générale, pour réduire les cas d'exception.
+- **Feature 10 (`on-event`)** : ses gestionnaires reçoivent aussi un objet ; même question sur le paramètre obligatoire.
 - **Features 31 et 34 (imports, portée de l'interop)** : `Ansi`, une classe de PowerJ importée par défaut et appelable
-  depuis une expression, alors que l'interop v1 est limitée au JDK.
+  depuis une expression, alors que l'interop v1 est limitée au JDK ; `PromptContext`, un type de PowerJ que les blocs
+  reçoivent.
 - **Feature 11 (sous-shell)** : `$powerj` est-il copié dans un `$( … )` (une modification y serait oubliée à la fin),
   ou partagé comme les autres objets ? À trancher avec la feature 11.
 - **Features 16 et 17 (aperçu, perf)** : marqueur `[preview]`, `[perf]` ; leurs réglages `POWERJ_PREVIEW_*` deviennent
   des propriétés de `$powerj`.
 - **Feature 16 (aperçu)** : en v1, une commande interne arrête l'aperçu ; `now` (D-09) ne change rien et doit pouvoir
   s'exécuter en aperçu, sinon un filtre `where { $_.modified > (now).minus(…) }` ne se prévisualise plus.
+- **Feature 02 (saisie multi-ligne)** : l'invite transitoire ne remplace que l'invite de la première ligne.
 - **Feature 06 (tilde)** : même dossier personnel pour l'abréviation de l'invite et pour l'expansion de `~`.
 - **Feature 07 (profil)** : `$profile` devient `$powerj.profile`.
-- **Feature 10 (`on-event`)**, **40 (encodage)**, **41 (jokers)** : leurs réglages `POWERJ_*` de session deviennent des
+- **Features 10 (`on-event`), 40 (encodage), 41 (jokers)** : leurs réglages `POWERJ_*` de session deviennent des
   propriétés de `$powerj`.
 - **Feature 59 (erreurs)** : `$debug` devient `$powerj.debug`.
-- **Feature 60 (aide)** : nouvel en-tête et section des modules de `help` (01-D2).
+- **Feature 60 (aide)** : nouvel en-tête et section des modules de `help` (01-D2) ; `now` y figure parmi les commandes
+  internes (D-09).
 - **Features 20, 26 et 27 (paramètres, littéraux, opérateurs)** : plus de littéraux de durée ni de taille (D-08) ;
   une option de type `Duration` reçoit un appel Java (`kill --timeout Duration.ofSeconds(10)`), et `now` devient une
   commande interne (D-09) : `(now).minus(Duration.ofDays(7))`.
@@ -293,12 +317,4 @@ fiches des features concernées.
 
 ## 6. Questions ouvertes
 
-1. **Invite transitoire en arrière-plan** : impossible de la calculer pendant que la commande tourne (un programme natif
-   écrit directement dans le terminal, et la ligne ne peut plus être réécrite au-dessus de sa sortie). Proposition :
-   l'évaluer à l'Entrée, avec un délai court (`$powerj.transientPromptTimeout`, 100 ms par défaut) ; la commande
-   attend au plus ce délai.
-2. **Délais** : trois propriétés distinctes, `promptTimeout` (500 ms), `titleTimeout` (2 s, puisque le titre ne bloque
-   rien) et `transientPromptTimeout` (100 ms), chacune entre 1 ms et 10 s ?
-3. **Paramètres des blocs** : deux paramètres `{ dir, at -> … }`, ou un seul objet (`{ p -> p.directory … p.time }`),
-   extensible sans casser les blocs existants ? Les blocs de `prompt` et de `title` reçoivent-ils les mêmes ? Un bloc
-   sans paramètre reste-t-il accepté ?
+Aucune. Les points qui restent dépendent d'autres features (section 5).
