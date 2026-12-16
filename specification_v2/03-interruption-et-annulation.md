@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion |
+| **Statut** | 🔄 Évolue |
 | **Référence v1** | FR-03, FR-57 (et FR-39b pour les programmes interactifs, FR-82 pour l'événement `int`) ; recette [`step-1.md`](../docs/acceptance/step-1.md) |
 | **Code v1** | `powerj-core` : `Supervisor` (fil de la commande, premier et second Ctrl+C), `java.Cancellation` (interruption d'un appel Java bloquant), `NativeRunner.destroyTree` (arrêt des processus), `Pipe` et `PipelineExecutor` (arrêt en cascade des étages) ; `powerj-api` : `CmdletContext.cancelled()` ; `powerj-shell` : `Repl` (`^C`, commandes abandonnées), `JvmSignals` (Ctrl+C dans un script) |
 
@@ -74,14 +74,11 @@ Décisions prises le 2026-12-16 :
 | 03-D2 | Le délai de grâce avant l'arrêt forcé d'un processus natif devient la propriété **`$powerj.killGracePeriod`** (`Duration`, 2 secondes par défaut). | Un réglage typé dans l'objet de configuration (D-06). |
 | 03-D3 | **Les commandes abandonnées sont visibles dans `jobs`**, avec leur ligne et l'heure de leur début ; l'aide de `jobs` les documente. | Savoir ce qui occupe encore un fil, voire un cœur. |
 | 03-D4 | **Le second Ctrl+C n'abandonne la commande que s'il vient au moins 500 ms après le premier.** | Un double appui réflexe laisse à la commande le temps de s'arrêter proprement. |
-| 03-D5 | Les commandes abandonnées sont des **`Job`**, comme les programmes lancés avec `&`, avec la même numérotation, `pid` et `exitCode` vides, et un champ qui les distingue (nom : question 1). **`kill` les refuse** en expliquant pourquoi. **Leur fin est signalée avant l'invite** comme celle d'un job, et les gestionnaires `job-end` tournent. **Le compteur affiché avant chaque invite disparaît.** | Un seul endroit, `jobs`, pour tout ce qui tourne encore ; un même type à filtrer et à afficher. |
+| 03-D5 | Les commandes abandonnées sont des **`Job`**, comme les programmes lancés avec `&`, avec la même numérotation, `pid` et `exitCode` vides, et le booléen **`abandoned`** à vrai. **`kill` les refuse** en expliquant pourquoi. **Leur fin est signalée avant l'invite** comme celle d'un job, et les gestionnaires `job-end` tournent. **Le compteur affiché avant chaque invite disparaît.** | Un seul endroit, `jobs`, pour tout ce qui tourne encore ; un même type à filtrer (`jobs \| where { j -> j.abandoned }`) et à afficher. Un booléen plutôt qu'un champ à valeurs (`kind`, `origin`) : la question n'a que deux réponses, et il n'y a pas à choisir entre chaîne et enum. |
 | 03-D6 | Si la commande ne s'est pas arrêtée **une seconde après le premier Ctrl+C**, le shell affiche une fois `the command does not stop: press Ctrl+C again to abandon it`. Un Ctrl+C venu moins de 500 ms après le premier est ignoré sans message. | Faire découvrir le second niveau sans lire la documentation, sans bruit quand la commande s'arrête vite. |
 | 03-D7 | **`$powerj.killGracePeriod` est borné de 0 à 60 secondes** ; 0 arrête le processus de force aussitôt, sans demande d'arrêt. Le setter refuse une valeur hors bornes au moment de l'affectation. | Comme les délais de la feature 01 (01-D12) ; 60 s suffit à un programme qui enregistre son état avant de quitter. |
 
 ## 3. Spécification v2
-
-*Projet : le nom du champ qui distingue les commandes abandonnées attend une réponse (question 1, section 6) ; il est
-noté `<champ>` ci-dessous.*
 
 ### 3.1 Selon le moment
 
@@ -125,7 +122,8 @@ seconde n'affiche rien de plus que `^C`.
   - elle prend le numéro suivant, dans la même numérotation que les jobs (`[3]`) ;
   - `command` est sa ligne, `start` l'heure du début de la saisie, `running` vrai tant que son fil tourne ;
   - `pid` et `exitCode` sont vides : ce n'est pas un processus ;
-  - `<champ>` la distingue d'un programme lancé avec `&`, pour la filtrer ou l'afficher.
+  - **`abandoned`** est vrai (faux pour un programme lancé avec `&`) : `jobs | where { j -> j.abandoned }` ne garde
+    que les commandes abandonnées ; `jobs` affiche la colonne `abandoned`.
 - `jobs` liste donc les commandes abandonnées encore en cours, à côté des programmes lancés avec `&`.
 - **`kill` refuse une commande abandonnée** en expliquant que Java ne sait pas arrêter un fil ; `jobs | kill` arrête
   les programmes lancés avec `&` et explique le refus pour chaque commande abandonnée (feature 57).
@@ -169,12 +167,12 @@ tournent une seule fois par saisie (pas de nouveau au second Ctrl+C).
 - Une commande qui ne s'arrête pas au premier Ctrl+C affiche `the command does not stop: press Ctrl+C again to abandon
   it` une seconde plus tard, une seule fois ; `sleep 60` puis Ctrl+C n'affiche que `^C`.
 - Après un abandon, `jobs` montre la commande abandonnée, avec son numéro, sa ligne, son heure de début, `pid` et
-  `exitCode` vides ; `help jobs` explique ce qu'est une commande abandonnée.
+  `exitCode` vides et `abandoned` vrai ; `jobs | where { j -> j.abandoned }` ne garde qu'elle ; `help jobs` explique ce qu'est une commande abandonnée.
 - Aucun message ne compte les commandes abandonnées avant l'invite.
 - `kill` sur une commande abandonnée la refuse en expliquant pourquoi ; `jobs | kill` arrête les programmes lancés
   avec `&` et explique le refus pour les commandes abandonnées.
 - Quand une commande abandonnée finit d'elle-même, `[n] done <ligne> (abandoned)` s'affiche avant l'invite suivante et
-  les gestionnaires `job-end` tournent.
+  les gestionnaires `job-end` tournent, avec un `Job` dont `abandoned` est vrai.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
@@ -183,7 +181,7 @@ tournent une seule fois par saisie (pas de nouveau au second Ctrl+C).
 - **Feature 02** : une saisie de plusieurs instructions est annulée en entier.
 - **Features 07, 09, 10** : comportement de Ctrl+C dans le profil, les scripts et les gestionnaires.
 - **Feature 10 (événements)** : `job-end` est aussi déclenché par la fin d'une commande abandonnée.
-- **Feature 39 (arrière-plan et `jobs`)** : `Job` gagne le champ qui distingue les commandes abandonnées ; `pid` et
+- **Feature 39 (arrière-plan et `jobs`)** : `Job` gagne le booléen `abandoned` ; `pid` et
   `exitCode` peuvent être vides ; `jobs` liste aussi les commandes abandonnées et son aide les documente ; Ctrl+C
   n'atteint pas les programmes lancés avec `&`.
 - **Feature 57 (`kill`)** : refuse les commandes abandonnées, avec une explication.
@@ -191,5 +189,4 @@ tournent une seule fois par saisie (pas de nouveau au second Ctrl+C).
 
 ## 6. Questions ouvertes
 
-1. **Nom du champ de `Job` qui distingue une commande abandonnée d'un programme lancé avec `&`** (`kind` a été
-   proposé ; d'autres noms sont à l'étude).
+Aucune.
