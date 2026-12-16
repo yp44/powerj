@@ -59,30 +59,97 @@ Un fermant sans ouvrant correspondant est ignoré par cette règle (l'erreur vie
 
 ## 2. Décision et justification
 
-*À décider.*
+Décisions prises le 2026-12-16 :
+
+| # | Décision | Justification |
+|---|---|---|
+| 02-D1 | **Règles de continuation conservées** : `|`, `&&`, `||` en fin de ligne ; `{`, `(`, `[`, `"`, `"""` ouverts ; pas de `\` de continuation, apostrophe seule et `&` final sans effet. | Simples ; l'absence de `\` de continuation garde les chemins Windows (`cd C:\`). |
+| 02-D2 | **Invite de continuation fixe : `>> `**, non configurable. | Simplicité. |
+| 02-D3 | **Saut de ligne volontaire** : une touche insère un saut de ligne sans exécuter (touche exacte : question 2). | Écrire une longue commande ou un gros bloc sur plusieurs lignes. |
+| 02-D4 | **Commentaires `#` à la manière de bash** : `#` commence un commentaire quand il commence un mot (en début de ligne ou après un blanc), hors des chaînes, jusqu'à la fin de la ligne ; partout : prompt, `profile.pj`, scripts, `-c`, sous-shell, et au milieu d'une commande sur plusieurs lignes. | Une seule règle ; permet `ls -r   # tous les fichiers` et la première ligne `#!/usr/bin/env powerj` d'un script. |
 
 ## 3. Spécification v2
 
-*À écrire une fois la décision prise.*
+*Projet : les points marqués « question n » attendent une réponse (section 6).*
+
+### 3.1 Quand la saisie continue
+
+À l'Entrée, la saisie est incomplète, et le shell affiche l'invite de continuation **`>> `** (fixe) en attendant la
+suite, quand :
+
+- la ligne se termine par `|`, `&&` ou `||` (blancs et commentaire de fin de ligne ignorés : `ls |   # puis` continue) ;
+- une accolade `{`, une parenthèse `(` ou un crochet `[` reste ouvert ;
+- une chaîne `"…"` ou un bloc de texte `"""…"""` n'est pas refermé.
+
+Ne déclenchent pas de continuation : `\` en fin de ligne (`cd C:\` est complet), une apostrophe seule (`echo it's`),
+`&` en fin de ligne (arrière-plan, feature 39). Ctrl+C pendant la continuation abandonne toute la saisie.
+
+### 3.2 Saut de ligne volontaire
+
+Une touche (question 2) insère un saut de ligne à la place du curseur, sans exécuter, même si la saisie est complète.
+L'Entrée exécute ensuite toute la saisie, si elle est complète. Ce que vaut ce saut de ligne : question 1.
+
+### 3.3 Commentaires
+
+- `#` commence un **commentaire** quand il commence un mot : en début de ligne (après d'éventuels blancs) ou juste après
+  un blanc. Le commentaire va jusqu'à la fin de la ligne et compte comme un blanc.
+- Ne sont pas des commentaires : un `#` au milieu d'un mot (`a#b`, `http://exemple.org/#ancre`,
+  `--format=%h#%s`), et un `#` dans une chaîne, un bloc de texte ou un caractère (`"#"`, `'#'`).
+- La règle vaut partout : au prompt, dans `profile.pj`, les scripts `.pj` et `-c`, dans un sous-shell, et au milieu
+  d'une commande sur plusieurs lignes (une ligne de commentaire après `ls |` est ignorée, et la commande continue).
+- La première ligne d'un script peut donc être `#!/usr/bin/env powerj`.
+- Dans un bloc `{ … }` : question 3. Ligne faite seulement d'un commentaire, au prompt : question 4.
+
+### 3.4 Dans les fichiers
+
+`profile.pj`, les scripts `.pj` et `-c` regroupent leurs lignes avec la même règle (3.1) ; les lignes vides et les
+commentaires sont ignorés, entre deux commandes comme à l'intérieur d'une commande. Une commande encore incomplète à la
+fin du fichier est une erreur, signalée avec sa ligne.
 
 ## 4. Critères d'acceptation
 
-*À écrire.*
+- `ls |` puis Entrée affiche `>> ` ; `where { f -> f.dir` puis Entrée affiche `>> ` ; `}` puis Entrée exécute toute la
+  commande.
+- `cd C:\` puis Entrée exécute la commande, sans `>> ` ; `echo it's` aussi.
+- `"abc` puis Entrée affiche `>> ` ; `def"` puis Entrée affiche `abc`, un saut de ligne, `def`.
+- Ctrl+C à l'invite `>> ` abandonne toute la saisie et revient à l'invite principale.
+- `ls -r   # tous les fichiers` liste les fichiers ; `echo a#b` affiche `a#b` ; `echo "x # y"` affiche `x # y`.
+- `ls |   # puis le filtre` puis Entrée affiche `>> `.
+- Un script :
+
+  ```text
+  #!/usr/bin/env powerj
+  # liste les gros fichiers
+  ls -r |
+      # plus de 1 Mo
+      where { f -> f.size > 1024 * 1024 }
+  ```
+
+  s'exécute sans erreur et affiche les fichiers de plus de 1 Mo.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
 - **Feature 01** : l'invite transitoire ne remplace que l'invite de la première ligne ; les lignes de continuation
-  gardent la leur (01-D18).
-- **Feature 11 (sous-shell)** : ses sauts de ligne sont des `;`, avec la même exception pour `|`, `&&`, `||`.
-- **Feature 26 (chaînes)** : D-10 simplifie la fin d'une chaîne.
+  gardent `>> ` (01-D18).
+- **Feature 09 (mode non interactif)** : commentaires et première ligne `#!` dans les scripts.
+- **Feature 11 (sous-shell)** : ses sauts de ligne sont des `;`, avec la même exception pour `|`, `&&`, `||` ; ses
+  commentaires suivent 02-D4.
+- **Feature 13 (historique)** : une saisie sur plusieurs lignes reste une seule entrée.
+- **Feature 26 (chaînes, mots)** : D-10 simplifie la fin d'une chaîne ; `#` en début de mot n'est plus un caractère
+  ordinaire.
 
 ## 6. Questions ouvertes
 
-1. **Règles de continuation** : conserver `|`, `&&`, `||` en fin de ligne, `{`, `(`, `[`, `"`, `"""` ouverts, et pas
-   de `\` de continuation ?
-2. **Invite de continuation** : garder `>> ` fixe, ou une propriété `$powerj.continuationPrompt` (un bloc à un
-   paramètre, comme les autres invites) ?
-3. **Saut de ligne volontaire** : une touche (Alt+Entrée) qui insère un saut de ligne sans exécuter, pour écrire une
-   longue commande sur plusieurs lignes ?
-4. **Commentaires** : où `#` commence-t-il un commentaire ? Partout en début de ligne (prompt, fichiers, y compris au
-   milieu d'une commande sur plusieurs lignes) ? En fin de ligne, au début d'un mot (`ls # liste`, comme bash) ?
+1. **Saut de ligne au niveau du shell** : en v1, il vaut un blanc. Avec le saut de ligne volontaire, et quand on colle
+   plusieurs lignes (le texte collé arrive d'un bloc, puis l'Entrée l'exécute), `cd build` + saut de ligne +
+   `mvn package` deviendrait `cd build mvn package`. Proposition : un saut de ligne hors d'un bloc, d'un groupe, d'une
+   liste ou d'une chaîne **termine l'instruction**, comme `;`, sauf après `|`, `&&` ou `||` : la règle du sous-shell et
+   des scripts, partout.
+2. **Touche du saut de ligne volontaire** : Alt+Entrée est pris par Windows Terminal (plein écran). Proposition : lier
+   la séquence Échap puis Entrée, que produit Alt+Entrée là où le terminal la laisse passer, et que l'on peut taper
+   partout.
+3. **Commentaires dans un bloc** : `#` vaut-il aussi dans un bloc écrit sur plusieurs lignes ? Et les commentaires
+   Java (`//`, `/* */`) dans un bloc ?
+4. **Ligne qui n'est qu'un commentaire, au prompt** : traitée comme une ligne vide (rien ne s'exécute, pas de
+   gestionnaire `line-start`/`line-end`, `$?` inchangé), mais gardée dans l'historique (pour y noter quelque chose) ?
+5. **Indentation automatique** des lignes de continuation dans un bloc ouvert ?
