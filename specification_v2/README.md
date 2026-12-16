@@ -75,7 +75,7 @@ backlog.
 | 08 | [Enchaînement de commandes](08-enchainement-de-commandes.md) | `;`, `&&`, `\|\|`, `&` ; définition du succès d'une commande | FR-04c | ⏳ À discuter |
 | 09 | [Mode non interactif](09-mode-non-interactif.md) | `powerj -c`, scripts `.pj`, `$args`, entrée standard en pipeline, options `--cd`, `--debug`, `--no-profile`, `--version` | FR-04d | ⏳ À discuter |
 | 10 | [Gestionnaires d'événements `on-event`](10-gestionnaires-d-evenements.md) | Événements `exit`, `int`, `err`, `cd`, `line-start`, `line-end`, `job-end` ; nommage, remplacement, ordre d'exécution | FR-82 | ⏳ À discuter |
-| 11 | [Sous-shell `$( … )`](11-sous-shell.md) | Liste d'instructions exécutée sur une copie de l'état du shell, valeur, succès, gestionnaires propres | FR-83 | ⏳ À discuter |
+| 11 | [Sous-shell `$( … )`](11-sous-shell.md) | Liste d'instructions exécutée sur une copie de l'état du shell, valeur, succès, gestionnaires propres | FR-83 | ⏳ À discuter (voir D-10) |
 
 ### B. Édition de ligne et modes interactifs
 
@@ -105,7 +105,7 @@ backlog.
 | 23 | [Affichage par défaut et formatage](23-affichage-et-formatage.md) | Table ou liste selon le type, `@Display`, `Row`, `Map`, scalaires, tailles, dates et durées | FR-30 | ⏳ À discuter |
 | 24 | [Déroulage des collections](24-deroulage-des-collections.md) | `Iterable`, tableaux, `Stream`, `Iterator`, `Optional` émis élément par élément ; conservés dans une affectation | FR-30b | ⏳ À discuter |
 | 25 | [Variables et variables automatiques](25-variables.md) | `$x = …`, `$_`, `$last`, `$exit`, `$?`, `$errors`, `$debug`, `$profile`, `$args`, `$pwd` | FR-31 | ⏳ À discuter |
-| 26 | [Littéraux, chaînes et mots](26-litteraux-chaines-et-mots.md) | Chaînes à échappements Java, interpolation, blocs de texte, caractères, nombres, listes, arguments sans guillemets, mots composés | FR-32, FR-32b, FR-32c | ⏳ À discuter (voir D-08) |
+| 26 | [Littéraux, chaînes et mots](26-litteraux-chaines-et-mots.md) | Chaînes à échappements Java, interpolation, blocs de texte, caractères, nombres, listes, arguments sans guillemets, mots composés | FR-32, FR-32b, FR-32c | ⏳ À discuter (voir D-08, D-10) |
 | 27 | [Opérateurs et expressions](27-operateurs-et-expressions.md) | Syntaxe Java dans `{ }`, comparaisons, arithmétique sur les unités, `now` | FR-33 | ⏳ À discuter (voir D-08) |
 | 28 | [Blocs, lambdas, appel de bloc et variables locales](28-blocs-et-lambdas.md) | `{ … }` et `x -> …`, `$_`, `$f(a, b)`, `var`, `return`, réaffectation à la Java | FR-33b, FR-80, FR-81 | ⏳ À discuter |
 | 29 | [Redirections](29-redirections.md) | `>`, `>>`, `2>`, `2>&1` hors des blocs | FR-34 | ⏳ À discuter |
@@ -206,3 +206,4 @@ features existantes.
 | D-07 | La v2 ne garde pas la compatibilité avec la v1 : pas d'avertissement ni de migration pour ce qui change ou disparaît. | 2026-12-15 |
 | D-08 | Pas de littéraux d'unités en v2 : ni durées (`250ms`, `30s`, `5m`, `2h`, `7d`) ni tailles (`512b`, `2kb`, `1mb`, `1gb`, `1tb`). On écrit des appels Java : `Duration.ofSeconds(2)`, `1024 * 1024`, et une option de type `Duration` reçoit un tel appel (`kill --timeout Duration.ofSeconds(10)`). Ils compliquent le langage au début pour peu d'apport ; c'est cohérent avec un shell Java. Concerne surtout les features 20, 26 et 27. | 2026-12-15 |
 | D-09 | `now` n'est plus un mot-clé du langage mais une **commande interne**, listée par `help`, qui renvoie `Instant.now()`. Dans une expression, elle s'écrit entre parenthèses, comme toute commande : `(now).minus(Duration.ofDays(7))`. Concerne les features 18, 26, 27 et 60. | 2026-12-15 |
+| D-10 | **Pas d'interpolation dans les chaînes** en v2 : `"Hello $name"` est le texte `Hello $name`, et `$( … )` n'est pas évalué entre guillemets. On écrit `"Hello %s".formatted($name)` ou `String.format("Hello %s", $name)`, ou une concaténation. Concerne surtout les features 26 (chaînes, `\$`, blocs de texte) et 11 (sous-shell dans une chaîne) ; le sort des mots composés hors guillemets (`$dir/out.txt`) est décidé avec la feature 26. | 2026-12-16 |
