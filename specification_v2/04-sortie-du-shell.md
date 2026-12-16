@@ -78,6 +78,9 @@ Décisions prises le 2026-12-16 :
 | 04-D4 | **Ctrl+D sur une ligne vide quitte aussitôt**, comme en v1, sous réserve de l'avertissement de 04-D3. | L'avertissement couvre le seul cas où un Ctrl+D accidentel fait perdre quelque chose. |
 | 04-D5 | **`System.exit(n)`, `Runtime.getRuntime().exit(n)` et `Runtime.getRuntime().halt(n)` restent interceptés** et valent `exit n`, bornes de 04-D2 comprises. | Sans cela, une ligne Java fermerait la JVM sans handlers `exit` ni restauration du terminal. |
 | 04-D6 | Le timeout des handlers `exit` après un signal devient la propriété **`$powerj.exitTimeout`** (`Duration`, 3 secondes par défaut), au lieu de `POWERJ_EXIT_TIMEOUT_MS`. | Un réglage typé dans l'objet de configuration (D-06). Le reste du comportement des handlers est discuté à la feature 10. |
+| 04-D7 | **Les handlers `exit` tournent comme en v1**, une seule fois : dans le flux du shell pour une fin normale ; sinon (signal, `System.exit` non intercepté), depuis **l'unique shutdown hook de PowerJ**, qui les lance dans l'ordre puis restaure le terminal. Pas de shutdown hook Java par handler. | La JVM démarre ses hooks ensemble, sans ordre, en parallèle : on perdrait l'ordre des handlers, ils se gêneraient entre eux et avec la restauration du terminal ; dans un hook, `exit n` bloque, Ctrl+C n'arrête rien et un hook sans fin empêche la JVM de s'arrêter. Le hook unique garde la garantie (tout arrêt de la JVM sauf `SIGKILL`, crash, coupure de courant) sans ces défauts. |
+| 04-D8 | **`Runtime.getRuntime().addShutdownHook(…)` est intercepté et refusé**, avec un message qui renvoie vers `on-event exit` (feature 34). | Un hook ajouté depuis le shell tournerait en même temps que celui de PowerJ, avec les défauts de 04-D7. |
+| 04-D9 | Précisions de l'avertissement (04-D3) : le second `exit` ne quitte que sur la ligne qui suit l'avertissement ; l'`exit` qui avertit ne change ni `$?`, ni `$exit`, ni `$last` ; pas d'avertissement quand personne ne peut répondre (fin de stdin, terminal perdu, signal, `profile.pj`, handler, script, `-c`). | Comme zsh et bash ; le second `exit` rend le bon code. |
 
 ## 3. Spécification v2
 
@@ -159,6 +162,22 @@ v1, l'instruction en cours va jusqu'au bout, les suivantes ne s'exécutent pas, 
 3. Le terminal est restauré (feature 61). L'historique est déjà écrit, après chaque commande.
 4. Le processus se termine : les programmes lancés avec `&` continuent, les commandes abandonnées s'arrêtent avec la JVM.
 
+**Les handlers `exit` tournent une seule fois, quelle que soit la façon dont le shell se termine** (comme en v1) :
+
+- **Fin normale** (`exit` sous toutes ses formes, Ctrl+D, fin de stdin, terminal perdu, fin d'un script) : ils tournent
+  dans le flux du shell, avant que le processus se termine, dans l'ordre ci-dessus.
+- **Toute autre fin de la JVM** (signal, `System.exit` appelé par un module tiers ou un `MethodHandle`, que PowerJ
+  n'intercepte pas) : PowerJ a **un seul shutdown hook**. Il arrête la ligne en cours comme Ctrl+C, lance les handlers
+  qui n'ont pas encore tourné, du dernier déclaré au premier, dans un thread qu'il n'attend pas au-delà de
+  `$powerj.exitTimeout`, puis restaure le terminal. Le code de retour est déjà fixé : `exit n` ne le change pas.
+- Rien ne tourne après `SIGKILL`, un crash de la JVM ou une coupure de courant, comme en bash.
+
+PowerJ n'enregistre pas un shutdown hook Java par handler : la JVM les démarrerait ensemble, sans ordre, en même temps
+que la restauration du terminal, et un handler ne pourrait plus ni changer le code ni être arrêté (04-D7). Pour la même
+raison, **`Runtime.getRuntime().addShutdownHook(…)` tapé dans le shell est refusé**, avec un message qui renvoie vers
+`on-event exit` (feature 34) :
+`addShutdownHook is not allowed in PowerJ: use on-event exit { … } --name <name> to run code when the shell ends`.
+
 ### 3.8 Propriété de `$powerj`
 
 | Propriété | Type | Accès | Défaut | Rôle |
@@ -183,6 +202,10 @@ v1, l'instruction en cours va jusqu'au bout, les suivantes ne s'exécutent pas, 
 - `echo 'sleep 60 &' | powerj` ne demande rien et se termine.
 - `$powerj.exitTimeout = Duration.ofMillis(500)` : après `SIGTERM`, un handler `exit` qui dort 60 s retarde la fin
   d'environ une demi-seconde ; `$powerj.exitTimeout = Duration.ofSeconds(31)` est refusé.
+- `kill -TERM` au shell, avec `on-event exit { "bye" } --name bye` : `bye` s'affiche une fois, puis le terminal est
+  restauré ; le code est 143.
+- `Runtime.getRuntime().addShutdownHook(new Thread({ -> "x" }))` est refusé avec un message qui montre `on-event exit` ;
+  il l'est aussi par une référence de méthode ou par `Method.invoke`.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
@@ -193,7 +216,8 @@ v1, l'instruction en cours va jusqu'au bout, les suivantes ne s'exécutent pas, 
   `exit n` dans un script ; pas d'avertissement.
 - **Feature 10 (handlers)** : handlers `exit`, signaux ; `POWERJ_EXIT_TIMEOUT_MS` devient `$powerj.exitTimeout`.
 - **Feature 11 (sous-shell)** : l'effet d'`exit` dans `$( … )` reste à discuter.
-- **Feature 34 (appels interceptés)** : `System.exit`, `Runtime.exit`, `Runtime.halt` vérifient les bornes 0 à 255.
+- **Feature 34 (appels interceptés)** : `System.exit`, `Runtime.exit`, `Runtime.halt` vérifient les bornes 0 à 255 ;
+  `Runtime.addShutdownHook` est intercepté et refusé (04-D8).
 - **Feature 39 (jobs)** : l'avertissement à la sortie lit `jobs` ; les jobs survivent au shell.
 - **Feature 61 (robustesse)** : restauration du terminal à la sortie.
 - **Feature 63 (langue)** : le message d'avertissement existe en anglais et en français.
