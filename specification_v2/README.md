@@ -91,7 +91,7 @@ raccourci, sous-shell, crochet, accolade, superviseur, délai de grâce, arrièr
 | 01 | [Démarrage, bannière et prompt](01-demarrage-et-prompt.md) | Bannière, prompt `PJ <dir>> `, prompt configurable `$prompt`, `$ansi`, `$POWERJ_MODE_CURRENT`, timeout `POWERJ_PROMPT_TIMEOUT_MS` | FR-01, FR-79 | 🔄 Évolue |
 | 02 | [Saisie multi-ligne](02-saisie-multi-ligne.md) | Continuation prompt `>> ` après `\|`, `&&`, `\|\|`, ou un bloc, une parenthèse, une string ouverts | FR-02 | 🔄 Évolue |
 | 03 | [Interruption et annulation (Ctrl+C)](03-interruption-et-annulation.md) | Annulation en trois niveaux : coopérative, interruption des threads et des processus, abandon au second Ctrl+C | FR-03, FR-57 | 🔄 Évolue |
-| 04 | [Sortie du shell](04-sortie-du-shell.md) | Ctrl+D, `exit [code]`, `System.exit` traité comme `exit`, commandes abandonnées terminées | FR-04, FR-58 | 🗣️ En discussion |
+| 04 | [Sortie du shell](04-sortie-du-shell.md) | Ctrl+D, `exit [code]`, `System.exit` traité comme `exit`, commandes abandonnées terminées | FR-04, FR-58 | 🔄 Évolue |
 | 05 | [Répertoire courant : `cd`, `pwd`, `$pwd`](05-repertoire-courant.md) | Commandes intégrées `cd`, `cd -`, `pwd` ; répertoire courant propre au shell | FR-04b | ⏳ À discuter |
 | 06 | [Tilde `~`](06-tilde.md) | Expansion de `~` dans les mots sans guillemets, d'après `HOME`, `USERPROFILE`, `user.home` | FR-62 | ⏳ À discuter |
 | 07 | [Profil de démarrage `profile.pj`](07-profil-de-demarrage.md) | Fichier exécuté au démarrage du shell interactif, `--no-profile`, `$profile` | FR-63 | ⏳ À discuter |
