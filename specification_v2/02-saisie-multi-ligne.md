@@ -69,7 +69,7 @@ Décisions prises le 2026-12-16 :
 | 02-D4 | **Commentaires `#` à la manière de bash** : `#` commence un commentaire quand il commence un mot (en début de ligne ou après un blanc), hors des chaînes, jusqu'à la fin de la ligne ; partout : prompt, `profile.pj`, scripts, `-c`, sous-shell, au milieu d'une commande sur plusieurs lignes, et dans les blocs. | Une seule règle ; permet `ls -r   # tous les fichiers` et la première ligne `#!/usr/bin/env powerj` d'un script. |
 | 02-D5 | **Un saut de ligne termine l'instruction**, comme `;`, hors d'un bloc, d'un groupe, d'une liste ou d'une chaîne, sauf après `\|`, `&&` ou `\|\|` : la même règle au prompt, dans les fichiers et dans le sous-shell. | En v1, un saut de ligne vaut un blanc au niveau du shell : plusieurs lignes collées, ou écrites avec le saut de ligne volontaire, formeraient une seule commande (`cd build mvn package`). |
 | 02-D6 | **Pas de commentaires Java** (`//`, `/* */`), même dans un bloc : `#` est la seule forme. | Une seule syntaxe, moins d'exceptions. |
-| 02-D7 | **Une ligne faite seulement d'un commentaire ne fait rien** : comme une ligne vide (pas d'exécution, pas de gestionnaire `line-start` ni `line-end`, `$?` inchangé), mais elle est gardée dans l'historique. | Comme bash ; on peut noter quelque chose dans l'historique. |
+| 02-D7 | **Une ligne faite seulement d'un commentaire ne fait rien et ne va pas dans l'historique** : comme une ligne vide (pas d'exécution, pas de gestionnaire `line-start` ni `line-end`, `$?` inchangé). | Un commentaire ne fait rien. |
 | 02-D8 | **Pas d'indentation automatique** des lignes de continuation. | Un confort qui gênerait le collage. |
 
 ## 3. Spécification v2
@@ -120,9 +120,10 @@ Ne déclenchent pas de continuation : `\` en fin de ligne (`cd C:\` est complet)
   un bloc `{ … }`.
 - `//` et `/* */` ne sont pas des commentaires, même dans un bloc.
 - La première ligne d'un script peut donc être `#!/usr/bin/env powerj`.
-- Au prompt, une ligne faite seulement d'un commentaire (ou de blancs et d'un commentaire) ne fait rien, comme une ligne
-  vide : rien ne s'exécute, aucun gestionnaire `line-start` ni `line-end` ne tourne, `$?` ne change pas. Elle est
-  gardée dans l'historique, comme toute ligne qui ne commence pas par un blanc (feature 13).
+- Au prompt, une saisie faite seulement de commentaires et de blancs ne fait rien, comme une ligne vide : rien ne
+  s'exécute, aucun gestionnaire `line-start` ni `line-end` ne tourne, `$?` ne change pas, et elle **ne va pas dans
+  l'historique** (feature 13). Une commande suivie d'un commentaire (`ls   # liste`) y va en entier, commentaire
+  compris.
 
 ### 3.5 Dans les fichiers
 
@@ -148,8 +149,8 @@ Pas d'indentation automatique : une ligne de continuation commence là où l'uti
 - `ls |`, Entrée, une ligne vide, Entrée, `where { f -> f.dir }`, Entrée : la commande s'exécute.
 - `ls -r   # tous les fichiers` liste les fichiers ; `echo a#b` affiche `a#b` ; `echo "x # y"` affiche `x # y`.
 - `ls |   # puis le filtre` puis Entrée affiche `>> `.
-- Au prompt, `# note` ne fait rien : `$?` ne change pas, aucun gestionnaire `line-start` ne tourne, et ↑ rappelle
-  `# note`.
+- Au prompt, `# note` ne fait rien : `$?` ne change pas, aucun gestionnaire `line-start` ne tourne, et ↑ ne rappelle
+  pas `# note` mais la commande d'avant. `ls   # liste`, lui, est rappelé en entier par ↑.
 - Dans un bloc :
 
   ```text
@@ -183,8 +184,8 @@ Pas d'indentation automatique : une ligne de continuation commence là où l'uti
 - **Feature 11 (sous-shell)** : même règle de saut de ligne et de commentaires ; le cas particulier du sous-shell
   disparaît.
 - **Feature 12 (édition de ligne)** : la séquence Échap puis Entrée.
-- **Feature 13 (historique)** : une saisie sur plusieurs lignes reste une seule entrée ; une ligne de commentaire y est
-  gardée.
+- **Feature 13 (historique)** : une saisie sur plusieurs lignes reste une seule entrée ; une saisie faite seulement de
+  commentaires n'y va pas.
 - **Feature 16 (aperçu)** : avec plusieurs instructions dans une saisie, l'aperçu doit dire laquelle il montre
   (celle du curseur).
 - **Feature 26 (chaînes, mots)** : D-10 simplifie la fin d'une chaîne ; `#` en début de mot n'est plus un caractère
