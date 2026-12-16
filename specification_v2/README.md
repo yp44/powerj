@@ -3,6 +3,10 @@
 > Document rédigé en français, à la demande du commanditaire, comme l'[audit v2](../docs/AUDIT-v2-2026-11-14.md) et la
 > [revue d'architecture](../docs/REVUE-ARCHITECTURE.md) (le reste du dépôt est en anglais, voir l'ADR 0008 et
 > `CONTRIBUTING.md`).
+>
+> **Les termes techniques s'écrivent en anglais**, comme les emploient les développeurs en France (décision D-11) :
+> **thread** et non « fil », **virtual thread**, **stack** et **stack trace** et non « pile ». Le reste du texte est en
+> français.
 
 > **La v2 ne garde pas la compatibilité avec la v1** (décision D-07) : une commande, une variable, un réglage ou un
 > fichier de la v1 peut changer ou disparaître, sans avertissement ni mécanisme de migration.
@@ -67,7 +71,7 @@ backlog.
 |---|---|---|---|---|
 | 01 | [Démarrage, bannière et invite](01-demarrage-et-invite.md) | Bannière, invite `PJ <dir>> `, invite configurable `$prompt`, `$ansi`, `$POWERJ_MODE_CURRENT`, délai `POWERJ_PROMPT_TIMEOUT_MS` | FR-01, FR-79 | 🔄 Évolue |
 | 02 | [Saisie multi-ligne](02-saisie-multi-ligne.md) | Invite de continuation `>> ` après `\|`, `&&`, `\|\|`, ou un bloc, une parenthèse, une chaîne ouverts | FR-02 | 🔄 Évolue |
-| 03 | [Interruption et annulation (Ctrl+C)](03-interruption-et-annulation.md) | Annulation en trois niveaux : coopérative, interruption des fils et des processus, abandon au second Ctrl+C | FR-03, FR-57 | 🔄 Évolue |
+| 03 | [Interruption et annulation (Ctrl+C)](03-interruption-et-annulation.md) | Annulation en trois niveaux : coopérative, interruption des threads et des processus, abandon au second Ctrl+C | FR-03, FR-57 | 🔄 Évolue |
 | 04 | [Sortie du shell](04-sortie-du-shell.md) | Ctrl+D, `exit [code]`, `System.exit` traité comme `exit`, commandes abandonnées terminées | FR-04, FR-58 | ⏳ À discuter |
 | 05 | [Répertoire courant : `cd`, `pwd`, `$pwd`](05-repertoire-courant.md) | Commandes intégrées `cd`, `cd -`, `pwd` ; répertoire courant propre au shell | FR-04b | ⏳ À discuter |
 | 06 | [Tilde `~`](06-tilde.md) | Expansion de `~` dans les mots sans guillemets, d'après `HOME`, `USERPROFILE`, `user.home` | FR-62 | ⏳ À discuter |
@@ -176,7 +180,7 @@ backlog.
 |---|---|---|---|---|
 | 65 | [Configuration](65-configuration.md) | Dossier `~/.powerj` (`POWERJ_HOME`), `config.properties`, `protected-paths`, variables `POWERJ_*` | §8 | ⏳ À discuter |
 | 66 | [Plateformes, build et distribution](66-plateformes-build-et-distribution.md) | Windows, Linux, macOS ; jlink, jpackage, `powerj.exe` et installeur ; CI | §7, NFR-03 | ⏳ À discuter |
-| 67 | [Architecture technique](67-architecture-technique.md) | Modules Maven et JPMS, couches du cœur, chaîne de traitement d'une ligne, pipeline en fils virtuels, Java moderne, ADR | §5, §6, ADR 0001 à 0012 | ⏳ À discuter |
+| 67 | [Architecture technique](67-architecture-technique.md) | Modules Maven et JPMS, couches du cœur, chaîne de traitement d'une ligne, pipeline en virtual threads, Java moderne, ADR | §5, §6, ADR 0001 à 0012 | ⏳ À discuter |
 | 68 | [Exigences non fonctionnelles et stratégie de test](68-exigences-non-fonctionnelles-et-tests.md) | Démarrage, latence, mémoire, couverture ≥ 80 %, traçabilité FR-nn, recette manuelle | §9, §10 | ⏳ À discuter |
 
 ### K. Pistes pour la v2 (absentes de la v1)
@@ -207,3 +211,4 @@ features existantes.
 | D-08 | Pas de littéraux d'unités en v2 : ni durées (`250ms`, `30s`, `5m`, `2h`, `7d`) ni tailles (`512b`, `2kb`, `1mb`, `1gb`, `1tb`). On écrit des appels Java : `Duration.ofSeconds(2)`, `1024 * 1024`, et une option de type `Duration` reçoit un tel appel (`kill --timeout Duration.ofSeconds(10)`). Ils compliquent le langage au début pour peu d'apport ; c'est cohérent avec un shell Java. Concerne surtout les features 20, 26 et 27. | 2026-12-15 |
 | D-09 | `now` n'est plus un mot-clé du langage mais une **commande interne**, listée par `help`, qui renvoie `Instant.now()`. Dans une expression, elle s'écrit entre parenthèses, comme toute commande : `(now).minus(Duration.ofDays(7))`. Concerne les features 18, 26, 27 et 60. | 2026-12-15 |
 | D-10 | **Pas d'interpolation dans les chaînes** en v2 : `"Hello $name"` est le texte `Hello $name`, et `$( … )` n'est pas évalué entre guillemets. On écrit `"Hello %s".formatted($name)` ou `String.format("Hello %s", $name)`, ou une concaténation. Concerne surtout les features 26 (chaînes, `\$`, blocs de texte) et 11 (sous-shell dans une chaîne) ; le sort des mots composés hors guillemets (`$dir/out.txt`) est décidé avec la feature 26. | 2026-12-16 |
+| D-11 | **Les termes techniques s'écrivent en anglais**, comme on les emploie en France : *thread* (jamais « fil »), *virtual thread*, *platform thread*, *stack*, *stack trace* (jamais « pile »). | 2026-12-16 |

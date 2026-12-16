@@ -4,7 +4,7 @@
 |---|---|
 | **Statut** | 🔄 Évolue |
 | **Référence v1** | FR-03, FR-57 (et FR-39b pour les programmes interactifs, FR-82 pour l'événement `int`) ; recette [`step-1.md`](../docs/acceptance/step-1.md) |
-| **Code v1** | `powerj-core` : `Supervisor` (fil de la commande, premier et second Ctrl+C), `java.Cancellation` (interruption d'un appel Java bloquant), `NativeRunner.destroyTree` (arrêt des processus), `Pipe` et `PipelineExecutor` (arrêt en cascade des étages) ; `powerj-api` : `CmdletContext.cancelled()` ; `powerj-shell` : `Repl` (`^C`, commandes abandonnées), `JvmSignals` (Ctrl+C dans un script) |
+| **Code v1** | `powerj-core` : `Supervisor` (thread de la commande, premier et second Ctrl+C), `java.Cancellation` (interruption d'un appel Java bloquant), `NativeRunner.destroyTree` (arrêt des processus), `Pipe` et `PipelineExecutor` (arrêt en cascade des étages) ; `powerj-api` : `CmdletContext.cancelled()` ; `powerj-shell` : `Repl` (`^C`, commandes abandonnées), `JvmSignals` (Ctrl+C dans un script) |
 
 ## 1. Fonctionnement en v1
 
@@ -23,9 +23,9 @@ Principe : **Ctrl+C arrête la commande en cours et rend la main, sans jamais qu
 
 ### 1.2 Annulation d'une ligne, en trois niveaux
 
-Chaque ligne s'exécute dans un fil dédié (fil plateforme, pile de 16 Mo), sous un **superviseur**.
+Chaque ligne s'exécute dans un thread dédié (platform thread, stack de 16 Mo), sous un **superviseur**.
 
-1. **Coopératif (immédiat)** : le premier Ctrl+C interrompt le fil de la ligne. L'interpréteur vérifie l'interruption à
+1. **Coopératif (immédiat)** : le premier Ctrl+C interrompt le thread de la ligne. L'interpréteur vérifie l'interruption à
    chaque nœud évalué et à chaque appel de bloc `{ }`, le pipeline entre deux objets, et les cmdlets avec
    `ctx.cancelled()`. Cela arrête les boucles du shell et les appels Java qui rappellent un bloc
    (`Stream.iterate(0, { $_ + 1 }).forEach(…)`).
@@ -37,7 +37,7 @@ Chaque ligne s'exécute dans un fil dédié (fil plateforme, pile de 16 Mo), sou
 3. **Abandon** : si la ligne ne s'arrête toujours pas (code du JDK qui ne vérifie pas l'interruption : expression
    régulière catastrophique, tri géant…), un **second Ctrl+C** l'abandonne : le shell rend la main avec
    `command abandoned, it keeps running in the background: <ligne>`, sa sortie est ignorée. Java ne permet pas de tuer un
-   fil : le fil abandonné continue jusqu'à ce qu'il finisse de lui-même ou que le shell se termine. Avant chaque invite,
+   thread : le thread abandonné continue jusqu'à ce qu'il finisse de lui-même ou que le shell se termine. Avant chaque invite,
    un message compte les commandes abandonnées encore en cours (`2 abandoned command(s) still running in the background
    (each holds a thread and, if it spins, a processor core)`).
 
@@ -72,7 +72,7 @@ Décisions prises le 2026-12-16 :
 |---|---|---|
 | 03-D1 | **Les trois niveaux sont conservés** : coopératif, interruption (avec arrêt des processus natifs), abandon au second Ctrl+C. | Mécanisme solide : rien de ce qu'exécute une ligne ne bloque le shell. |
 | 03-D2 | Le délai de grâce avant l'arrêt forcé d'un processus natif devient la propriété **`$powerj.killGracePeriod`** (`Duration`, 2 secondes par défaut). | Un réglage typé dans l'objet de configuration (D-06). |
-| 03-D3 | **Les commandes abandonnées sont visibles dans `jobs`**, avec leur ligne et l'heure de leur début ; l'aide de `jobs` les documente. | Savoir ce qui occupe encore un fil, voire un cœur. |
+| 03-D3 | **Les commandes abandonnées sont visibles dans `jobs`**, avec leur ligne et l'heure de leur début ; l'aide de `jobs` les documente. | Savoir ce qui occupe encore un thread, voire un cœur. |
 | 03-D4 | **Le second Ctrl+C n'abandonne la commande que s'il vient au moins 500 ms après le premier.** | Un double appui réflexe laisse à la commande le temps de s'arrêter proprement. |
 | 03-D5 | Les commandes abandonnées sont des **`Job`**, comme les programmes lancés avec `&`, avec la même numérotation, `pid` et `exitCode` vides, et le booléen **`abandoned`** à vrai. **`kill` les refuse** en expliquant pourquoi. **Leur fin est signalée avant l'invite** comme celle d'un job, et les gestionnaires `job-end` tournent. **Le compteur affiché avant chaque invite disparaît.** | Un seul endroit, `jobs`, pour tout ce qui tourne encore ; un même type à filtrer (`jobs \| where { j -> j.abandoned }`) et à afficher. Un booléen plutôt qu'un champ à valeurs (`kind`, `origin`) : la question n'a que deux réponses, et il n'y a pas à choisir entre chaîne et enum. |
 | 03-D6 | Si la commande ne s'est pas arrêtée **une seconde après le premier Ctrl+C**, le shell affiche une fois `the command does not stop: press Ctrl+C again to abandon it`. Un Ctrl+C venu moins de 500 ms après le premier est ignoré sans message. | Faire découvrir le second niveau sans lire la documentation, sans bruit quand la commande s'arrête vite. |
@@ -93,9 +93,9 @@ Décisions prises le 2026-12-16 :
 
 ### 3.2 Annulation d'une saisie, en trois niveaux
 
-Chaque saisie s'exécute dans un fil dédié, sous un superviseur.
+Chaque saisie s'exécute dans un thread dédié, sous un superviseur.
 
-1. **Coopératif (immédiat)** : le premier Ctrl+C interrompt le fil de la saisie. L'interpréteur vérifie l'interruption
+1. **Coopératif (immédiat)** : le premier Ctrl+C interrompt le thread de la saisie. L'interpréteur vérifie l'interruption
    à chaque nœud évalué et à chaque appel de bloc, le pipeline entre deux objets, et les cmdlets avec
    `ctx.cancelled()`.
 2. **Interruption** : l'interruption débloque les entrées-sorties, `sleep`, `HttpClient` et les files d'attente ; un
@@ -109,8 +109,8 @@ Chaque saisie s'exécute dans un fil dédié, sous un superviseur.
 3. **Abandon** : si la saisie ne s'arrête toujours pas, un **second Ctrl+C**, venu **au moins 500 ms après le
    premier**, l'abandonne : le shell rend la main avec `command abandoned, it keeps running in the background: <ligne>`,
    et la sortie de la commande est ignorée. Un Ctrl+C qui vient moins de 500 ms après le premier est ignoré, sans
-   message. Le fil abandonné continue jusqu'à ce qu'il finisse de lui-même ou que le shell se termine (Java ne permet
-   pas de tuer un fil).
+   message. Le thread abandonné continue jusqu'à ce qu'il finisse de lui-même ou que le shell se termine (Java ne permet
+   pas de tuer un thread).
 
 **Indication** : si la saisie tourne encore une seconde après le premier Ctrl+C, le shell affiche une fois, sur la
 sortie d'erreur, `the command does not stop: press Ctrl+C again to abandon it`. Une saisie qui s'arrête dans la
@@ -120,20 +120,20 @@ seconde n'affiche rien de plus que `^C`.
 
 - Une commande abandonnée devient un **`Job`**, comme un programme lancé en arrière-plan avec `&` (feature 39) :
   - elle prend le numéro suivant, dans la même numérotation que les jobs (`[3]`) ;
-  - `command` est sa ligne, `start` l'heure du début de la saisie, `running` vrai tant que son fil tourne ;
+  - `command` est sa ligne, `start` l'heure du début de la saisie, `running` vrai tant que son thread tourne ;
   - `pid` et `exitCode` sont vides : ce n'est pas un processus ;
   - **`abandoned`** est vrai (faux pour un programme lancé avec `&`) : `jobs | where { j -> j.abandoned }` ne garde
     que les commandes abandonnées ; `jobs` affiche la colonne `abandoned`.
 - `jobs` liste donc les commandes abandonnées encore en cours, à côté des programmes lancés avec `&`.
-- **`kill` refuse une commande abandonnée** en expliquant que Java ne sait pas arrêter un fil ; `jobs | kill` arrête
+- **`kill` refuse une commande abandonnée** en expliquant que Java ne sait pas arrêter un thread ; `jobs | kill` arrête
   les programmes lancés avec `&` et explique le refus pour chaque commande abandonnée (feature 57).
 - **Quand une commande abandonnée finit d'elle-même**, sa fin est signalée avant l'invite suivante, comme celle d'un
   job : `[3] done <ligne> (abandoned)`. Les gestionnaires `job-end` tournent, avec ce `Job` (feature 10).
 - Le message de la v1 qui comptait les commandes abandonnées avant chaque invite disparaît.
 - L'aide de `jobs` (`help jobs`, `jobs --help`) explique ce qu'est une commande abandonnée : une ligne qui ne s'est
-  pas arrêtée au premier Ctrl+C et qu'un second Ctrl+C a laissée tourner ; son fil continue jusqu'à ce qu'elle finisse
-  d'elle-même ou que le shell se termine ; elle ne peut pas être arrêtée, car Java ne sait pas tuer un fil ; elle
-  occupe un fil, et un cœur si elle boucle.
+  pas arrêtée au premier Ctrl+C et qu'un second Ctrl+C a laissée tourner ; son thread continue jusqu'à ce qu'elle finisse
+  d'elle-même ou que le shell se termine ; elle ne peut pas être arrêtée, car Java ne sait pas tuer un thread ; elle
+  occupe un thread, et un cœur si elle boucle.
 
 ### 3.4 Programmes natifs au premier plan
 

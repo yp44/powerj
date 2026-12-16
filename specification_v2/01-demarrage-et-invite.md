@@ -58,17 +58,17 @@ L'invite de continuation `>> ` relève de la feature 02.
 
 ### 1.4 Une invite qui ne bloque jamais
 
-- Le bloc s'exécute sur un fil dédié (fil plateforme, pile de 16 Mo), avec un délai maximal :
+- Le bloc s'exécute sur un thread dédié (platform thread, stack de 16 Mo), avec un délai maximal :
   **`POWERJ_PROMPT_TIMEOUT_MS`**, variable de l'environnement de session, relue à chaque invite (défaut `500` ms,
   plafonné à `10000` ; une valeur invalide vaut `500`).
 - Si le bloc lève une exception, renvoie `null`, n'est pas un bloc, dépasse le délai ou est interrompu par Ctrl+C,
   l'invite par défaut est affichée pour cette ligne et un message, en rouge **sous la ligne en cours de saisie**, dit
   pourquoi (`$prompt failed: …`, `$prompt returned null`, `$prompt must be a block such as …`,
-  `$prompt took longer than 500 ms…`, `$prompt interrupted (Ctrl+C)`), avec la pile Java si `$debug = true`. Le message
+  `$prompt took longer than 500 ms…`, `$prompt interrupted (Ctrl+C)`), avec la stack trace Java si `$debug = true`. Le message
   revient à chaque ligne tant que `$prompt` n'est pas corrigé. Sans éditeur de ligne (terminal « dumb »), le message
   est imprimé avant l'invite.
 - Une évaluation encore en cours depuis la ligne précédente n'est pas relancée (`$prompt has not ended since the
-  previous line`) : un bloc qui ne finit jamais ne crée pas un fil de plus à chaque ligne.
+  previous line`) : un bloc qui ne finit jamais ne crée pas un thread de plus à chaque ligne.
 
 ### 1.5 Écarts et limites relevés pendant la revue
 
@@ -102,7 +102,7 @@ Décisions prises le 2026-12-15 :
 | 01-D14 | **Pas de compatibilité avec la v1** (décision transverse D-07) : un profil qui affecte `$prompt` crée une variable ordinaire, sans avertissement. | La v2 repart proprement. |
 | 01-D15 | **PowerJ ne met rien d'autre dans l'invite** : par défaut, c'est l'invite définie ci-dessus ; tout le reste (branche Git, heure…) est l'affaire du bloc de l'utilisateur. | Le principe v1 est conservé. |
 | 01-D16 | **Une seule invite, à gauche** : pas d'invite à droite pour le moment. | Simplicité. |
-| 01-D17 | **Titre de la fenêtre du terminal** : propriété `$powerj.title`, calculé **en arrière-plan** (fil virtuel) après l'affichage de chaque invite, sans retarder ni l'invite ni la saisie. Caractères de contrôle et sauts de ligne retirés ; titre d'origine rétabli quand `$powerj.title` repasse à `null` et à la sortie ; rien en mode non interactif ni sans éditeur de ligne. | Le titre de l'onglet dit où l'on est ; la réactivité du shell passe avant lui. |
+| 01-D17 | **Titre de la fenêtre du terminal** : propriété `$powerj.title`, calculé **en arrière-plan** (virtual thread) après l'affichage de chaque invite, sans retarder ni l'invite ni la saisie. Caractères de contrôle et sauts de ligne retirés ; titre d'origine rétabli quand `$powerj.title` repasse à `null` et à la sortie ; rien en mode non interactif ni sans éditeur de ligne. | Le titre de l'onglet dit où l'on est ; la réactivité du shell passe avant lui. |
 | 01-D18 | **Invite transitoire** : propriété `$powerj.transientPrompt`, qui remplace l'invite d'une ligne une fois validée. Évaluée à l'Entrée, avec un délai court que la commande attend au plus ; si elle vaut `null`, échoue ou dépasse son délai, la ligne garde son invite d'origine. Le nom reprend le terme établi (zsh, Starship, oh-my-posh). | Un écran compact ; elle ne peut pas être calculée pendant la commande, car un programme natif écrit directement dans le terminal et la ligne ne peut plus être réécrite au-dessus de sa sortie. |
 | 01-D19 | Les trois blocs reçoivent **un objet `PromptContext`** : le répertoire courant (`directory`) et l'instant de l'évaluation (`time`) — pour l'invite transitoire, celui de la validation de la ligne. | Un objet plutôt que des paramètres positionnels : on pourra lui ajouter des champs sans casser les blocs existants, comme les événements de `on-event`. |
 
@@ -182,7 +182,7 @@ D'autres composants pourront lui être ajoutés sans casser les blocs existants.
   - les `%` sont affichés tels quels ;
   - **invite qui ne bloque jamais** : si le bloc lève une exception, renvoie `null`, dépasse `$powerj.promptTimeout`
     ou est interrompu par Ctrl+C, l'invite par défaut est affichée pour cette ligne et un message, sous la ligne en
-    cours de saisie, dit pourquoi (pile Java si `$powerj.debug`) ; il revient à chaque ligne tant que le bloc échoue.
+    cours de saisie, dit pourquoi (stack trace Java si `$powerj.debug`) ; il revient à chaque ligne tant que le bloc échoue.
     Une évaluation encore en cours depuis la ligne précédente n'est pas relancée.
 - Le cas « `$prompt` n'est pas un bloc » de la v1 disparaît : le setter le refuse à l'affectation (3.3).
 
@@ -199,7 +199,7 @@ D'autres composants pourront lui être ajoutés sans casser les blocs existants.
 
 ### 3.7 Titre de la fenêtre : `$powerj.title`
 
-- Quand `$powerj.title` contient un bloc, le shell interactif l'évalue **en arrière-plan**, dans un fil virtuel, une
+- Quand `$powerj.title` contient un bloc, le shell interactif l'évalue **en arrière-plan**, dans un virtual thread, une
   fois l'invite affichée : l'invite apparaît et la saisie est possible sans attendre le bloc. Quand le bloc a fini, le
   shell écrit `String.valueOf` du résultat comme titre de la fenêtre du terminal (séquence OSC 0 ; titre de la console
   sous Windows). Exemple : `$powerj.title = { p -> "PowerJ — " + p.directory.fileName }`.
@@ -212,7 +212,7 @@ D'autres composants pourront lui être ajoutés sans casser les blocs existants.
   pourquoi (`$powerj.title failed: …`).
 - Les caractères de contrôle du texte (saut de ligne, échappement) sont retirés : ils casseraient la séquence.
 - Le titre que le terminal avait avant que PowerJ ne le change est rétabli quand `$powerj.title` repasse à `null` et
-  quand le shell se termine, si le terminal le permet (pile de titres de xterm, titre de la console sous Windows) ;
+  quand le shell se termine, si le terminal le permet (stack de titres de xterm, titre de la console sous Windows) ;
   sinon, le dernier titre écrit reste.
 - Rien n'est écrit en mode non interactif ni sur un terminal « dumb ».
 
