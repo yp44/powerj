@@ -66,31 +66,109 @@ gestionnaires `int` une seule fois (pas de nouveau au second Ctrl+C).
 
 ## 2. Décision et justification
 
-*À décider.*
+Décisions prises le 2026-12-16 :
+
+| # | Décision | Justification |
+|---|---|---|
+| 03-D1 | **Les trois niveaux sont conservés** : coopératif, interruption (avec arrêt des processus natifs), abandon au second Ctrl+C. | Mécanisme solide : rien de ce qu'exécute une ligne ne bloque le shell. |
+| 03-D2 | Le délai de grâce avant l'arrêt forcé d'un processus natif devient la propriété **`$powerj.killGracePeriod`** (`Duration`, 2 secondes par défaut). | Un réglage typé dans l'objet de configuration (D-06). |
+| 03-D3 | **Les commandes abandonnées sont visibles dans `jobs`**, avec leur ligne et l'heure de leur début ; l'aide de `jobs` les documente. | Savoir ce qui occupe encore un fil, voire un cœur. |
+| 03-D4 | **Le second Ctrl+C n'abandonne la commande que s'il vient au moins 500 ms après le premier.** | Un double appui réflexe laisse à la commande le temps de s'arrêter proprement. |
 
 ## 3. Spécification v2
 
-*À écrire une fois la décision prise.*
+*Projet : les points marqués « question n » attendent une réponse (section 6).*
+
+### 3.1 Selon le moment
+
+| Moment | Effet de Ctrl+C |
+|---|---|
+| Pendant la saisie (invite ou `>> `) | La saisie est abandonnée, sans être exécutée ; une nouvelle invite s'affiche (avec l'invite transitoire sur la saisie abandonnée, feature 01). |
+| Pendant l'exécution d'une saisie | La saisie est annulée (3.2), **toutes ses instructions** : celles qui restent ne s'exécutent pas, qu'elles soient séparées par `;`, `&&`, `\|\|` ou un saut de ligne (feature 02). `^C` est affiché, puis les gestionnaires `int` tournent (feature 10), puis l'invite revient. |
+| Pendant l'évaluation de `$powerj.prompt` ou `$powerj.transientPrompt` | L'évaluation s'arrête ; l'invite par défaut, ou l'invite d'origine, est affichée (feature 01). |
+| Pendant `profile.pj` | La commande en cours est annulée et le reste du profil n'est pas exécuté (feature 07). |
+| Pendant un gestionnaire de `on-event` | Le gestionnaire en cours s'arrête, les suivants tournent (feature 10). |
+| Dans un script (`.pj`, `-c`) | La ligne en cours est annulée de la même façon ; sans gestionnaire `int`, le script s'arrête avec le code 130 (feature 09). |
+
+### 3.2 Annulation d'une saisie, en trois niveaux
+
+Chaque saisie s'exécute dans un fil dédié, sous un superviseur.
+
+1. **Coopératif (immédiat)** : le premier Ctrl+C interrompt le fil de la saisie. L'interpréteur vérifie l'interruption
+   à chaque nœud évalué et à chaque appel de bloc, le pipeline entre deux objets, et les cmdlets avec
+   `ctx.cancelled()`.
+2. **Interruption** : l'interruption débloque les entrées-sorties, `sleep`, `HttpClient` et les files d'attente ; un
+   appel Java bloquant interrompu arrête toute la saisie ; les étages du pipeline s'arrêtent en cascade. Les
+   **processus natifs** de la saisie et tous leurs descendants reçoivent une demande d'arrêt, puis sont tués de force
+   s'ils tournent encore au bout de **`$powerj.killGracePeriod`** (2 secondes par défaut ; bornes : question 3).
+   Sous Linux et macOS, la demande d'arrêt est `SIGTERM` et l'arrêt forcé `SIGKILL`. Sous Windows, Java ne sait
+   qu'arrêter un processus de force : il n'y a pas de délai de grâce (les programmes en console ont déjà reçu le
+   Ctrl+C de la console).
+3. **Abandon** : si la saisie ne s'arrête toujours pas, un **second Ctrl+C**, venu **au moins 500 ms après le
+   premier**, l'abandonne : le shell rend la main avec `command abandoned, it keeps running in the background: <ligne>`,
+   et la sortie de la commande est ignorée. Un Ctrl+C qui vient moins de 500 ms après le premier est sans effet
+   (question 2). Le fil abandonné continue jusqu'à ce qu'il finisse de lui-même ou que le shell se termine (Java ne
+   permet pas de tuer un fil).
+
+### 3.3 Commandes abandonnées dans `jobs`
+
+- `jobs` liste les commandes abandonnées encore en cours, à côté des programmes lancés en arrière-plan avec `&`
+  (feature 39), avec leur ligne et l'heure de leur début (forme exacte : question 1).
+- L'aide de `jobs` (`help jobs`, `jobs --help`) explique ce qu'est une commande abandonnée : une ligne qui ne s'est
+  pas arrêtée au premier Ctrl+C et qu'un second Ctrl+C a laissée tourner ; son fil continue jusqu'à ce qu'elle finisse
+  d'elle-même ou que le shell se termine ; elle ne peut pas être arrêtée, car Java ne sait pas tuer un fil ; elle
+  occupe un fil, et un cœur si elle boucle.
+
+### 3.4 Programmes natifs au premier plan
+
+Comme en v1 : le Ctrl+C du terminal atteint aussi le programme au premier plan (`ping` s'arrête de lui-même) ; un
+programme interactif qui gère Ctrl+C (vim) n'est pas arrêté ; un programme lancé avec `&` n'est pas atteint.
+
+### 3.5 Ce que la saisie devient
+
+Une saisie annulée a pour résultat `Cancelled` (`$?` faux) ; une saisie abandonnée, `Abandoned`. Les gestionnaires `int`
+tournent une seule fois par saisie (pas de nouveau au second Ctrl+C).
+
+### 3.6 Propriété de `$powerj`
+
+| Propriété | Type | Accès | Défaut | Rôle |
+|---|---|---|---|---|
+| `killGracePeriod` | `Duration` | lecture, écriture | 2 s | Délai entre la demande d'arrêt d'un processus natif annulé et son arrêt forcé (Linux, macOS). Bornes : question 3. |
 
 ## 4. Critères d'acceptation
 
-*À écrire.*
+*À compléter une fois les questions tranchées.*
+
+- `ls -r /` puis Ctrl+C rend l'invite ; `Stream.iterate(0, { x -> x + 1 }).forEach({ x -> x })` puis Ctrl+C rend
+  l'invite ; `ping localhost` puis Ctrl+C arrête `ping`.
+- `sleep 60; "après"` (deux instructions), puis Ctrl+C pendant `sleep` : `après` n'est pas affiché.
+- `sh -c 'trap "" TERM; sleep 60'` puis Ctrl+C : le processus est tué de force environ 2 secondes plus tard ; avec
+  `$powerj.killGracePeriod = Duration.ofSeconds(5)`, environ 5 secondes plus tard (Linux, macOS).
+- `"a".repeat(30) + "!"` soumis à une expression régulière catastrophique, puis Ctrl+C : la commande continue ; un
+  second Ctrl+C plus de 500 ms après le premier rend la main avec `command abandoned…` ; deux Ctrl+C à moins de 500 ms
+  d'intervalle ne l'abandonnent pas.
+- Après un abandon, `jobs` montre la commande abandonnée, avec sa ligne et son heure de début ; `help jobs` explique
+  ce qu'est une commande abandonnée.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
 - **Feature 01** : Ctrl+C pendant l'évaluation de `$powerj.prompt`, `title` ou `transientPrompt` ; une saisie abandonnée
   par Ctrl+C reçoit l'invite transitoire (01-D18).
+- **Feature 02** : une saisie de plusieurs instructions est annulée en entier.
 - **Features 07, 09, 10** : comportement de Ctrl+C dans le profil, les scripts et les gestionnaires.
-- **Feature 39 (arrière-plan)** : Ctrl+C n'atteint pas les programmes lancés avec `&`.
+- **Feature 39 (arrière-plan et `jobs`)** : `jobs` liste aussi les commandes abandonnées ; son aide les documente ;
+  Ctrl+C n'atteint pas les programmes lancés avec `&`.
+- **Feature 57 (`kill`)** : que fait `jobs | kill` d'une commande abandonnée (question 1) ?
 - **Feature 64 (API)** : `CmdletContext.cancelled()`, que les cmdlets tierces doivent vérifier.
 
 ## 6. Questions ouvertes
 
-1. **Trois niveaux** : conserver le mécanisme (coopératif, interruption et arrêt des processus, abandon au second
-   Ctrl+C) ?
-2. **Délai de grâce** des processus natifs : garder 2 secondes fixes, ou une propriété `$powerj.killGracePeriod`
-   (`Duration`) ?
-3. **Commandes abandonnées** : garder seulement le compteur avant l'invite, ou les rendre visibles (dans `jobs`, ou une
-   commande dédiée), avec la ligne et depuis quand elles tournent ?
-4. **Second Ctrl+C** : abandon immédiat, ou seulement après un court délai depuis le premier (par exemple 500 ms), pour
-   qu'un double appui réflexe laisse à la commande le temps de s'arrêter proprement ?
+1. **Forme des commandes abandonnées dans `jobs`** : le même type que les jobs (`Job`), avec un champ `kind`
+   (`background` ou `abandoned`), `pid` et `exitCode` vides, et la même numérotation ? `kill` les refuse-t-il avec une
+   explication (`jobs | kill` arrête les jobs et explique pour les abandonnées) ? Leur fin est-elle signalée avant
+   l'invite comme celle d'un job (`[3] done (abandoned) <ligne>`), avec les gestionnaires `job-end` ? Le compteur
+   affiché avant chaque invite disparaît-il, puisque `jobs` les montre ?
+2. **Indication après le premier Ctrl+C** : si la commande ne s'est pas arrêtée au bout d'une seconde, afficher
+   `the command does not stop: press Ctrl+C again to abandon it` ? Un Ctrl+C venu avant 500 ms est-il ignoré en
+   silence ?
+3. **Bornes de `$powerj.killGracePeriod`** : de 0 (arrêt forcé immédiat) à 60 secondes ?
