@@ -5,8 +5,8 @@
 > `CONTRIBUTING.md`).
 >
 > **Les termes techniques s'écrivent en anglais**, comme les emploient les développeurs en France (décision D-11) :
-> **thread** et non « fil », **virtual thread**, **stack** et **stack trace** et non « pile ». Le reste du texte est en
-> français.
+> **thread** et non « fil », **prompt** et non « invite », **handler** et non « gestionnaire »… La liste est dans la
+> section [Vocabulaire](#vocabulaire). Le reste du texte est en français.
 
 > **La v2 ne garde pas la compatibilité avec la v1** (décision D-07) : une commande, une variable, un réglage ou un
 > fichier de la v1 peut changer ou disparaître, sans avertissement ni mécanisme de migration.
@@ -42,6 +42,25 @@ backlog.
 | ❌ Supprimée | La feature n'existe plus en v2 (la fiche dit pourquoi et par quoi la remplacer). |
 | 🚫 Annulée | Piste pour la v2 écartée : elle n'existe pas en v1 et ne sera pas faite. Aucune fiche n'est écrite. |
 
+### Vocabulaire
+
+Les termes techniques s'écrivent en anglais, comme les emploient les développeurs en France (décision D-11).
+
+| Terme employé | Au lieu de |
+|---|---|
+| thread, virtual thread, platform thread | fil, fil virtuel, fil plateforme |
+| stack, stack trace | pile, pile d'appels |
+| prompt, transient prompt, continuation prompt | invite, invite transitoire, invite de continuation |
+| handler | gestionnaire (d'événement) |
+| timeout | délai (maximal) |
+| string | chaîne (de caractères) |
+| logs | journal |
+| queue | file d'attente |
+| I/O, stdin, stdout, stderr | entrées-sorties, entrée standard, sortie standard, sortie d'erreur |
+
+Restent en français les mots que les développeurs emploient couramment en français : saisie, historique, complétion,
+raccourci, sous-shell, crochet, accolade, superviseur, délai de grâce, arrière-plan, premier plan.
+
 ### Gabarit d'une fiche
 
 ```markdown
@@ -69,17 +88,17 @@ backlog.
 
 | # | Feature | Périmètre v1 | Réf. v1 | Statut |
 |---|---|---|---|---|
-| 01 | [Démarrage, bannière et invite](01-demarrage-et-invite.md) | Bannière, invite `PJ <dir>> `, invite configurable `$prompt`, `$ansi`, `$POWERJ_MODE_CURRENT`, délai `POWERJ_PROMPT_TIMEOUT_MS` | FR-01, FR-79 | 🔄 Évolue |
-| 02 | [Saisie multi-ligne](02-saisie-multi-ligne.md) | Invite de continuation `>> ` après `\|`, `&&`, `\|\|`, ou un bloc, une parenthèse, une chaîne ouverts | FR-02 | 🔄 Évolue |
+| 01 | [Démarrage, bannière et prompt](01-demarrage-et-prompt.md) | Bannière, prompt `PJ <dir>> `, prompt configurable `$prompt`, `$ansi`, `$POWERJ_MODE_CURRENT`, timeout `POWERJ_PROMPT_TIMEOUT_MS` | FR-01, FR-79 | 🔄 Évolue |
+| 02 | [Saisie multi-ligne](02-saisie-multi-ligne.md) | Continuation prompt `>> ` après `\|`, `&&`, `\|\|`, ou un bloc, une parenthèse, une string ouverts | FR-02 | 🔄 Évolue |
 | 03 | [Interruption et annulation (Ctrl+C)](03-interruption-et-annulation.md) | Annulation en trois niveaux : coopérative, interruption des threads et des processus, abandon au second Ctrl+C | FR-03, FR-57 | 🔄 Évolue |
 | 04 | [Sortie du shell](04-sortie-du-shell.md) | Ctrl+D, `exit [code]`, `System.exit` traité comme `exit`, commandes abandonnées terminées | FR-04, FR-58 | ⏳ À discuter |
 | 05 | [Répertoire courant : `cd`, `pwd`, `$pwd`](05-repertoire-courant.md) | Commandes intégrées `cd`, `cd -`, `pwd` ; répertoire courant propre au shell | FR-04b | ⏳ À discuter |
 | 06 | [Tilde `~`](06-tilde.md) | Expansion de `~` dans les mots sans guillemets, d'après `HOME`, `USERPROFILE`, `user.home` | FR-62 | ⏳ À discuter |
 | 07 | [Profil de démarrage `profile.pj`](07-profil-de-demarrage.md) | Fichier exécuté au démarrage du shell interactif, `--no-profile`, `$profile` | FR-63 | ⏳ À discuter |
 | 08 | [Enchaînement de commandes](08-enchainement-de-commandes.md) | `;`, `&&`, `\|\|`, `&` ; définition du succès d'une commande | FR-04c | ⏳ À discuter |
-| 09 | [Mode non interactif](09-mode-non-interactif.md) | `powerj -c`, scripts `.pj`, `$args`, entrée standard en pipeline, options `--cd`, `--debug`, `--no-profile`, `--version` | FR-04d | ⏳ À discuter |
-| 10 | [Gestionnaires d'événements `on-event`](10-gestionnaires-d-evenements.md) | Événements `exit`, `int`, `err`, `cd`, `line-start`, `line-end`, `job-end` ; nommage, remplacement, ordre d'exécution | FR-82 | ⏳ À discuter |
-| 11 | [Sous-shell `$( … )`](11-sous-shell.md) | Liste d'instructions exécutée sur une copie de l'état du shell, valeur, succès, gestionnaires propres | FR-83 | ⏳ À discuter (voir D-10) |
+| 09 | [Mode non interactif](09-mode-non-interactif.md) | `powerj -c`, scripts `.pj`, `$args`, stdin en pipeline, options `--cd`, `--debug`, `--no-profile`, `--version` | FR-04d | ⏳ À discuter |
+| 10 | [Handlers d'événements `on-event`](10-handlers-d-evenements.md) | Événements `exit`, `int`, `err`, `cd`, `line-start`, `line-end`, `job-end` ; nommage, remplacement, ordre d'exécution | FR-82 | ⏳ À discuter |
+| 11 | [Sous-shell `$( … )`](11-sous-shell.md) | Liste d'instructions exécutée sur une copie de l'état du shell, valeur, succès, handlers propres | FR-83 | ⏳ À discuter (voir D-10) |
 
 ### B. Édition de ligne et modes interactifs
 
@@ -87,9 +106,9 @@ backlog.
 |---|---|---|---|---|
 | 12 | [Édition de ligne](12-edition-de-ligne.md) | Raccourcis Emacs (JLine) | FR-05 | ⏳ À discuter |
 | 13 | [Historique](13-historique.md) | Navigation par préfixe, Ctrl+R, persistance, taille, doublons, ligne commençant par un espace, `history`, `!!`, `!n`, `!texte` | FR-06, FR-07, FR-09 à FR-11 | ⏳ À discuter |
-| 14 | [Coloration syntaxique](14-coloration-syntaxique.md) | Couleurs des cmdlets, commandes natives, commandes inconnues, options, chaînes, variables | FR-08 | ⏳ À discuter |
+| 14 | [Coloration syntaxique](14-coloration-syntaxique.md) | Couleurs des cmdlets, commandes natives, commandes inconnues, options, strings, variables | FR-08 | ⏳ À discuter |
 | 15 | [Complétion (Tab)](15-completion.md) | Commandes, options, valeurs, chemins, propriétés, variables, Java (paquets, classes, membres) | FR-21 à FR-26, FR-24b | ⏳ À discuter |
-| 16 | [Mode aperçu (Alt+V)](16-mode-apercu.md) | Évaluation en arrière-plan pendant la frappe, ensemble d'appels autorisés, limites par étage et délai | FR-66 | ⏳ À discuter |
+| 16 | [Mode aperçu (Alt+V)](16-mode-apercu.md) | Évaluation en arrière-plan pendant la frappe, ensemble d'appels autorisés, limites par étage et timeout | FR-66 | ⏳ À discuter |
 | 17 | [Mode perf (Alt+P) et `perf`](17-mode-perf.md) | Où un pipeline passe son temps : mesure par étage, profilage JFR | FR-76 | ⏳ À discuter |
 
 ### C. Commandes et paramètres
@@ -109,7 +128,7 @@ backlog.
 | 23 | [Affichage par défaut et formatage](23-affichage-et-formatage.md) | Table ou liste selon le type, `@Display`, `Row`, `Map`, scalaires, tailles, dates et durées | FR-30 | ⏳ À discuter |
 | 24 | [Déroulage des collections](24-deroulage-des-collections.md) | `Iterable`, tableaux, `Stream`, `Iterator`, `Optional` émis élément par élément ; conservés dans une affectation | FR-30b | ⏳ À discuter |
 | 25 | [Variables et variables automatiques](25-variables.md) | `$x = …`, `$_`, `$last`, `$exit`, `$?`, `$errors`, `$debug`, `$profile`, `$args`, `$pwd` | FR-31 | ⏳ À discuter |
-| 26 | [Littéraux, chaînes et mots](26-litteraux-chaines-et-mots.md) | Chaînes à échappements Java, interpolation, blocs de texte, caractères, nombres, listes, arguments sans guillemets, mots composés | FR-32, FR-32b, FR-32c | ⏳ À discuter (voir D-08, D-10) |
+| 26 | [Littéraux, strings et mots](26-litteraux-strings-et-mots.md) | Strings à échappements Java, interpolation, blocs de texte, caractères, nombres, listes, arguments sans guillemets, mots composés | FR-32, FR-32b, FR-32c | ⏳ À discuter (voir D-08, D-10) |
 | 27 | [Opérateurs et expressions](27-operateurs-et-expressions.md) | Syntaxe Java dans `{ }`, comparaisons, arithmétique sur les unités, `now` | FR-33 | ⏳ À discuter (voir D-08) |
 | 28 | [Blocs, lambdas, appel de bloc et variables locales](28-blocs-et-lambdas.md) | `{ … }` et `x -> …`, `$_`, `$f(a, b)`, `var`, `return`, réaffectation à la Java | FR-33b, FR-80, FR-81 | ⏳ À discuter |
 | 29 | [Redirections](29-redirections.md) | `>`, `>>`, `2>`, `2>&1` hors des blocs | FR-34 | ⏳ À discuter |
@@ -165,7 +184,7 @@ backlog.
 | 59 | [Erreurs](59-erreurs.md) | Erreurs bloquantes et non bloquantes, `$errors`, exceptions Java en forme courte, mode debug | FR-41, FR-43, FR-53 | ⏳ À discuter |
 | 60 | [Aide](60-aide.md) | `help`, `help <cmdlet>`, `<cmdlet> --help`, générés depuis les métadonnées | FR-45 | ⏳ À discuter |
 | 61 | [Robustesse](61-robustesse.md) | Superviseur et `Outcome`, `OutOfMemoryError` avec réserve, `StackOverflowError`, terminal et historique toujours restaurés | FR-56, FR-59 | ⏳ À discuter |
-| 62 | [Journal de diagnostic](62-journal-de-diagnostic.md) | `~/.powerj/logs/powerj.<n>.log`, rotation, toujours en anglais | FR-60 | ⏳ À discuter |
+| 62 | [Logs de diagnostic](62-logs-de-diagnostic.md) | `~/.powerj/logs/powerj.<n>.log`, rotation, toujours en anglais | FR-60 | ⏳ À discuter |
 | 63 | [Internationalisation](63-internationalisation.md) | Messages en anglais et en français, résolution de la langue, fichiers de messages | FR-44, FR-61 | ⏳ À discuter |
 
 ### I. Extensibilité
@@ -210,5 +229,5 @@ features existantes.
 | D-07 | La v2 ne garde pas la compatibilité avec la v1 : pas d'avertissement ni de migration pour ce qui change ou disparaît. | 2026-12-15 |
 | D-08 | Pas de littéraux d'unités en v2 : ni durées (`250ms`, `30s`, `5m`, `2h`, `7d`) ni tailles (`512b`, `2kb`, `1mb`, `1gb`, `1tb`). On écrit des appels Java : `Duration.ofSeconds(2)`, `1024 * 1024`, et une option de type `Duration` reçoit un tel appel (`kill --timeout Duration.ofSeconds(10)`). Ils compliquent le langage au début pour peu d'apport ; c'est cohérent avec un shell Java. Concerne surtout les features 20, 26 et 27. | 2026-12-15 |
 | D-09 | `now` n'est plus un mot-clé du langage mais une **commande interne**, listée par `help`, qui renvoie `Instant.now()`. Dans une expression, elle s'écrit entre parenthèses, comme toute commande : `(now).minus(Duration.ofDays(7))`. Concerne les features 18, 26, 27 et 60. | 2026-12-15 |
-| D-10 | **Pas d'interpolation dans les chaînes** en v2 : `"Hello $name"` est le texte `Hello $name`, et `$( … )` n'est pas évalué entre guillemets. On écrit `"Hello %s".formatted($name)` ou `String.format("Hello %s", $name)`, ou une concaténation. Concerne surtout les features 26 (chaînes, `\$`, blocs de texte) et 11 (sous-shell dans une chaîne) ; le sort des mots composés hors guillemets (`$dir/out.txt`) est décidé avec la feature 26. | 2026-12-16 |
-| D-11 | **Les termes techniques s'écrivent en anglais**, comme on les emploie en France : *thread* (jamais « fil »), *virtual thread*, *platform thread*, *stack*, *stack trace* (jamais « pile »). | 2026-12-16 |
+| D-10 | **Pas d'interpolation dans les strings** en v2 : `"Hello $name"` est le texte `Hello $name`, et `$( … )` n'est pas évalué entre guillemets. On écrit `"Hello %s".formatted($name)` ou `String.format("Hello %s", $name)`, ou une concaténation. Concerne surtout les features 26 (strings, `\$`, blocs de texte) et 11 (sous-shell dans une string) ; le sort des mots composés hors guillemets (`$dir/out.txt`) est décidé avec la feature 26. | 2026-12-16 |
+| D-11 | **Les termes techniques s'écrivent en anglais**, comme les emploient les développeurs en France : *thread* et non « fil », *prompt* et non « invite », *handler*, *timeout*, *string*, *logs*, *queue*, *I/O*… La liste est dans la section [Vocabulaire](#vocabulaire). | 2026-12-16 |
