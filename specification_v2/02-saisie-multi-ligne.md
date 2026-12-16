@@ -63,7 +63,7 @@ Décisions prises le 2026-12-16 :
 
 | # | Décision | Justification |
 |---|---|---|
-| 02-D1 | **Règles de continuation conservées** : `|`, `&&`, `||` en fin de ligne ; `{`, `(`, `[`, `"`, `"""` ouverts ; pas de `\` de continuation, apostrophe seule et `&` final sans effet. | Simples ; l'absence de `\` de continuation garde les chemins Windows (`cd C:\`). |
+| 02-D1 | **Règles de continuation conservées** : `\|`, `&&`, `\|\|` en fin de ligne ; `{`, `(`, `[`, `"`, `"""` ouverts ; pas de `\` de continuation, apostrophe seule et `&` final sans effet. | Simples ; l'absence de `\` de continuation garde les chemins Windows (`cd C:\`). |
 | 02-D2 | **Invite de continuation fixe : `>> `**, non configurable. | Simplicité. |
 | 02-D3 | **Saut de ligne volontaire** : une touche insère un saut de ligne sans exécuter (touche exacte : question 2). | Écrire une longue commande ou un gros bloc sur plusieurs lignes. |
 | 02-D4 | **Commentaires `#` à la manière de bash** : `#` commence un commentaire quand il commence un mot (en début de ligne ou après un blanc), hors des chaînes, jusqu'à la fin de la ligne ; partout : prompt, `profile.pj`, scripts, `-c`, sous-shell, et au milieu d'une commande sur plusieurs lignes. | Une seule règle ; permet `ls -r   # tous les fichiers` et la première ligne `#!/usr/bin/env powerj` d'un script. |
