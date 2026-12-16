@@ -67,7 +67,7 @@ backlog.
 |---|---|---|---|---|
 | 01 | [Démarrage, bannière et invite](01-demarrage-et-invite.md) | Bannière, invite `PJ <dir>> `, invite configurable `$prompt`, `$ansi`, `$POWERJ_MODE_CURRENT`, délai `POWERJ_PROMPT_TIMEOUT_MS` | FR-01, FR-79 | 🔄 Évolue |
 | 02 | [Saisie multi-ligne](02-saisie-multi-ligne.md) | Invite de continuation `>> ` après `\|`, `&&`, `\|\|`, ou un bloc, une parenthèse, une chaîne ouverts | FR-02 | 🔄 Évolue |
-| 03 | [Interruption et annulation (Ctrl+C)](03-interruption-et-annulation.md) | Annulation en trois niveaux : coopérative, interruption des fils et des processus, abandon au second Ctrl+C | FR-03, FR-57 | ⏳ À discuter |
+| 03 | [Interruption et annulation (Ctrl+C)](03-interruption-et-annulation.md) | Annulation en trois niveaux : coopérative, interruption des fils et des processus, abandon au second Ctrl+C | FR-03, FR-57 | 🗣️ En discussion |
 | 04 | [Sortie du shell](04-sortie-du-shell.md) | Ctrl+D, `exit [code]`, `System.exit` traité comme `exit`, commandes abandonnées terminées | FR-04, FR-58 | ⏳ À discuter |
 | 05 | [Répertoire courant : `cd`, `pwd`, `$pwd`](05-repertoire-courant.md) | Commandes intégrées `cd`, `cd -`, `pwd` ; répertoire courant propre au shell | FR-04b | ⏳ À discuter |
 | 06 | [Tilde `~`](06-tilde.md) | Expansion de `~` dans les mots sans guillemets, d'après `HOME`, `USERPROFILE`, `user.home` | FR-62 | ⏳ À discuter |
