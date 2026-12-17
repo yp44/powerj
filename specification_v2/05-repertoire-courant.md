@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion |
+| **Statut** | 🔄 Évolue |
 | **Référence v1** | FR-04b (et FR-62 pour `~`, FR-82 pour les handlers `cd`, FR-83 pour le sous-shell) |
 | **Code v1** | `powerj-core` : `Builtins.cd`, `Builtins.pwd`, `Session.changeDirectory` (handlers `cd`), `SessionState.changeDirectory` (résolution, vérifications), `AutomaticVariable.PWD`, `java.JavaInvoker` (conversion d'une string en `Path` ou `File`) |
 
@@ -91,12 +91,14 @@ Décisions prises le 2026-12-17 :
 | 05-D3 | **Pas de pile de répertoires** (`pushd`, `popd`, `dirs`) en v2. | `cd -` couvre l'aller-retour ; une variable suffit pour le reste (`$retour = $cwd`, puis `cd $retour`). |
 | 05-D4 | **Les variables d'environnement `PWD` et `OLDPWD` coïncident toujours avec le répertoire courant** (Linux, macOS) : une commande native reçoit `PWD` égal au répertoire où PowerJ la démarre, et `OLDPWD` égal au répertoire précédent ; `env` les montre à jour. Ni l'un ni l'autre ne peut être modifié : `env --set` et `env --unset` les refusent. | Le répertoire de travail donné au processus et `PWD` doivent dire la même chose ; un programme qui lit `PWD` (un `Makefile` qui écrit `$(PWD)`) ne doit pas travailler ailleurs. |
 | 05-D5 | **`$pwd` est renommé `$cwd`** (*current working directory*) et il est **en lecture seule** : `$cwd = "hello"` est refusé avec un message ; seul `cd` change le répertoire courant. | Le nom de `getcwd` (POSIX), `os.getcwd()` (Python), `process.cwd()` (Node) ; il ne se confond plus avec `PWD`, la variable d'environnement. En v1, l'affectation était ignorée sans le dire. |
-| 05-D6 | **Les appels Java suivent `cd`** : dans PowerJ, un chemin relatif de `java.nio.file` part de `$cwd` pour toutes les opérations sur les fichiers, sans que `Path.of("x")` change. **À une condition** : un banc d'essai de `ls -r` sur 100 000 fichiers (3.5) ne montre pas d'écart de plus de 5 % ; sinon, on revient au comportement v1, documenté. | Le piège de la v1 (1.2) toucherait tout utilisateur d'un shell Java ; la solution passe par toutes les opérations sur les fichiers, d'où la mesure. |
+| 05-D6 | **Les appels Java suivent `cd`** : dans PowerJ, un chemin relatif de `java.nio.file` part de `$cwd` pour toutes les opérations sur les fichiers, sans que `Path.of("x")` change. **À une condition** : un banc d'essai de `ls -r` sur 100 000 fichiers (3.6) ne montre pas d'écart de plus de 5 % ; sinon, on revient au comportement v1, documenté. | Le piège de la v1 (1.2) toucherait tout utilisateur d'un shell Java ; la solution passe par toutes les opérations sur les fichiers, d'où la mesure. |
 | 05-D7 | **La commande `pwd` garde son nom**, seule la variable devient `$cwd`. | L'habitude de bash. |
+| 05-D8 | **L'ancienne API `java.io` n'est pas traitée** : `new File("x").exists()`, `new FileInputStream("x")` restent sur le répertoire de démarrage ; la documentation le dit et conseille `Path` et `Files`. | Simplicité ; `java.nio.file` est l'API moderne. |
+| 05-D9 | **`cd` vers un dossier où l'on ne peut pas entrer est refusé, comme bash** : `cd: permission denied: x`. | Sinon les commandes natives ne peuvent pas démarrer dans le nouveau répertoire. |
+| 05-D10 | **Répertoire courant supprimé : comme bash**, sans avertissement ; `cd ..` marche si le parent existe encore. | Le comportement attendu par un habitué de bash. |
+| 05-D11 | **`cd D:` va à la racine du lecteur**, comme en v1. | Simple et prévisible ; pas de répertoire courant par lecteur. |
 
 ## 3. Spécification v2
-
-*Projet : les questions de la section 6 restent à trancher.*
 
 ### 3.1 Les commandes
 
@@ -140,14 +142,26 @@ objet `Path`. Les deux disent le même répertoire.
   une méthode qui attend un `Path`) donne aussi un `Path` relatif, qui suit `$cwd`.
 - Cela vaut pour tout le code qui tourne dans le shell, y compris celui des modules et des jars appelés : une
   bibliothèque qui lit `Path.of("config.yml")` le lit dans `$cwd`.
-- Restent sur le répertoire où `powerj` a démarré : `System.getProperty("user.dir")`, et l'ancienne API `java.io`
-  (question 1).
+- Restent sur le répertoire où `powerj` a démarré : `System.getProperty("user.dir")` et l'ancienne API `java.io`
+  (`new File("x").exists()`, `new FileInputStream("x")`, une string que PowerJ convertit en `File`). La documentation le
+  dit et conseille `Path` et `Files` (05-D8).
 - Piste technique : un `FileSystemProvider` par défaut qui enveloppe celui de la plateforme (propriété
   `java.nio.file.spi.DefaultFileSystemProvider`, documentée par le JDK, fixée par le lanceur de PowerJ). Il doit garder
   les optimisations du JDK, en particulier, sous Windows, le cache des attributs lus pendant le parcours d'un dossier
   (feature 67).
 
-### 3.5 Banc d'essai, condition de 05-D6
+### 3.5 Cas particuliers de `cd`, comme bash
+
+- **Permission** : `cd` refuse un dossier où le système ne permet pas d'entrer (sous Linux et macOS, sans droit
+  d'exécution), avec `cd: permission denied: x`, et le répertoire ne change pas. Un dossier qu'on peut traverser sans
+  pouvoir le lire est accepté : on y entre, mais `ls` y échoue.
+- **Répertoire courant supprimé** (par un autre programme) : rien n'est affiché ; le prompt, `pwd` et `$cwd` gardent
+  le chemin. Ce qui s'y fait échoue avec sa propre erreur : une cmdlet ne trouve pas le fichier, une commande native ne
+  peut pas démarrer (`cannot start make: the current directory no longer exists: /home/yves/tmp/x`). `cd ..` marche
+  si le parent existe encore, car il se calcule sur le chemin, comme un chemin absolu.
+- **`cd D:`** (Windows) va à la racine `D:\`.
+
+### 3.6 Banc d'essai, condition de 05-D6
 
 Avant l'implémentation, un prototype mesure le coût de 3.4 :
 
@@ -174,7 +188,13 @@ Avant l'implémentation, un prototype mesure le coût de 3.4 :
 - `$cwd = "hello"` est refusé avec un message, et `$cwd` est inchangé ; `$pwd` donne `unknown variable: $pwd`.
 - `$? = true` et `$exit = 0` sont refusés (D-12).
 - `pwd` renvoie le même `Path` que `$cwd`.
-- Si le banc d'essai (3.5) est concluant : `powerj` démarré dans `~`, `cd dev/projet`, puis
+- Sous Linux, `mkdir x; chmod 000 x; cd x` affiche `cd: permission denied: x` et le répertoire ne change pas ;
+  `chmod 100 x; cd x` est accepté.
+- Dans `/tmp/a/b`, après `rm -r /tmp/a/b` lancé par un autre terminal, rien n'est affiché au prompt suivant ; `ls`
+  échoue, `make` affiche `cannot start make: the current directory no longer exists: /tmp/a/b` ; `cd ..` va dans
+  `/tmp/a`.
+- Sous Windows, `cd D:` donne `D:\`.
+- Si le banc d'essai (3.6) est concluant : `powerj` démarré dans `~`, `cd dev/projet`, puis
   `Files.readString(Path.of("notes.txt"))` lit `~/dev/projet/notes.txt` ; `Path.of("notes.txt").toString()` donne
   `notes.txt` ; `Path.of("/opt").resolve(Path.of("x"))` donne `/opt/x`.
 - `$(cd sub && sh -c 'echo $PWD')` affiche le chemin de `sub`.
@@ -190,20 +210,8 @@ Avant l'implémentation, un prototype mesure le coût de 3.4 :
 - **Feature 48 (`env`)** : `PWD` et `OLDPWD` gérés par PowerJ, refusés par `env --set` et `env --unset`.
 - **Feature 11 (sous-shell)** : un `cd` dans `$( … )` ne change pas le répertoire du shell.
 - **Feature 30 et suivantes (interop Java)** : les chemins relatifs des appels Java suivent `$cwd` (3.4).
-- **Feature 67 (architecture)** : le `FileSystemProvider` par défaut et son banc d'essai (3.4, 3.5).
+- **Feature 67 (architecture)** : le `FileSystemProvider` par défaut et son banc d'essai (3.4, 3.6).
 
 ## 6. Questions ouvertes
 
-1. **L'ancienne API `java.io`** (`new File("x").exists()`, `new FileInputStream("x")`, `new FileReader("x")`) reste sur
-   le répertoire de démarrage. (a) Le documenter seulement, en conseillant `Path` et `Files` ; (b) afficher un
-   avertissement quand une ligne passe un chemin relatif à `java.io` alors que `$cwd` n'est plus le répertoire de
-   démarrage ; (c) intercepter les constructeurs et les méthodes de `java.io` pour qu'ils suivent `$cwd`. Proposition :
-   (b), un avertissement par ligne au plus ; et une string que PowerJ convertit en `File` donne un `File` absolu, sous
-   `$cwd`.
-2. **`cd` vers un dossier sans permission** : la v1 n'y vérifie que l'existence ; on y entre, puis les commandes
-   natives ne peuvent pas y démarrer. Proposition : `cd` refuse, avec `cd: permission denied: x`.
-3. **Répertoire courant supprimé** par un autre programme : proposition, un avertissement avant le prompt
-   (`the current directory no longer exists: …`), une erreur claire au lancement d'une commande native, et `cd ..`
-   qui marche toujours (le parent se calcule sur le chemin).
-4. **`cd D:` sous Windows** : garder la racine du lecteur (v1), ou revenir au dernier répertoire visité sur ce lecteur,
-   comme `cmd.exe` ? Proposition : la racine.
+Aucune ; 05-D6 attend le résultat du banc d'essai (3.6).
