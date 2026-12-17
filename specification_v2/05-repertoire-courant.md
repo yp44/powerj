@@ -59,9 +59,13 @@ chemin relatif, résolu ensuite par la JVM.
 ### 1.3 Ce que les commandes natives voient
 
 Le répertoire de travail du processus lancé est le bon. Mais PowerJ ne met pas à jour les variables d'environnement
-`PWD` et `OLDPWD` : un programme lancé reçoit le `PWD` hérité du shell qui a lancé `powerj`, qui ne correspond plus au
-répertoire courant après un `cd`. Les shells (`sh`, `bash`) le corrigent d'eux-mêmes ; un programme qui lit `PWD` sans
-vérifier voit l'ancien répertoire.
+`PWD` et `OLDPWD`. Sous Linux et macOS, le shell qui a lancé `powerj` (bash, zsh) lui a transmis `PWD`, le répertoire
+où il se trouvait à ce moment ; PowerJ transmet cette valeur, figée, à tous les programmes qu'il lance. Après
+`cd dev/projet`, `make` démarre bien dans `~/dev/projet`, mais avec `PWD=/home/yves`. Les shells (`sh`, `bash`)
+corrigent `PWD` d'eux-mêmes en démarrant ; un programme qui lit la variable sans vérifier voit l'ancien répertoire. Le
+cas le plus courant : `make` reçoit les variables d'environnement comme variables, et un `Makefile` qui écrit
+`$(PWD)` (idiome fréquent, par exemple `make -C /lib/modules/… M=$(PWD) modules`) travaille dans le mauvais
+répertoire.
 
 ### 1.4 Écarts et limites relevés pendant la revue
 
@@ -74,15 +78,40 @@ vérifier voit l'ancien répertoire.
 
 ## 2. Décision et justification
 
-*À rédiger après la discussion.*
+Décisions prises le 2026-12-17 :
+
+| # | Décision | Justification |
+|---|---|---|
+| 05-D1 | **`cd -` n'affiche rien**, comme en v1. | Le prompt montre déjà le répertoire complet (feature 01). |
+| 05-D2 | **Les noms de dossiers prennent leur casse réelle** sur les systèmes de fichiers insensibles à la casse (Windows, macOS) : `cd c:\users` donne `C:\Users` dans `$pwd`, `pwd` et le prompt. | PowerJ est sensible à la casse : `$pwd` doit être le vrai chemin, pour l'affichage comme pour les comparaisons (`$pwd == Path.of("C:\\Users")`, `startsWith`). |
+| 05-D3 | **Pas de pile de répertoires** (`pushd`, `popd`, `dirs`) en v2. | `cd -` couvre l'aller-retour ; une variable suffit pour le reste (`$retour = $pwd`, puis `cd $retour`). |
 
 ## 3. Spécification v2
 
-*À rédiger après la discussion.*
+*Projet : les questions 1 et 2 (section 6) restent à trancher.*
+
+### 3.1 Les commandes
+
+Comme en v1 (1.1) : `cd <chemin>`, `cd` (dossier personnel), `cd -` (répertoire précédent, sans rien afficher),
+`pwd` et `$pwd` (le répertoire courant, un `Path` absolu). Les liens symboliques ne sont pas résolus (chemin logique,
+comme bash).
+
+### 3.2 Casse réelle
+
+Sur un système de fichiers insensible à la casse, `cd` garde le **nom réel de chaque dossier** du chemin, pas celui qui
+a été tapé : `cd c:\users\yves` donne `C:\Users\yves` (si le dossier s'appelle ainsi), sous macOS `cd ~/documents`
+donne `~/Documents`. Les liens symboliques ne sont pas résolus pour autant : seule la casse de leur nom est corrigée.
+Sur un système sensible à la casse (Linux), `cd documents` échoue s'il n'existe que `Documents`, comme en v1.
 
 ## 4. Critères d'acceptation
 
-*À rédiger après la discussion.*
+*À compléter une fois les questions 1 et 2 tranchées.*
+
+- `cd -` n'affiche rien ; le prompt montre le répertoire précédent.
+- Sous Windows, `cd c:\users` puis `$pwd` donne `C:\Users`, et le prompt montre `C:\Users` ; sous macOS,
+  `cd ~/documents` puis `pwd` donne `/Users/<nom>/Documents`.
+- Sous macOS, après `ln -s Documents docs`, `cd ~/DOCS` donne `~/docs`, pas `~/Documents`.
+- `pushd` est une commande inconnue.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
@@ -105,8 +134,10 @@ vérifier voit l'ancien répertoire.
      `java.nio.file.spi.DefaultFileSystemProvider`, documentée par le JDK, que le lanceur de PowerJ fixe). Limites :
      l'ancienne API `java.io` (`new File("x").exists()`, `new FileInputStream("x")`) et
      `System.getProperty("user.dir")` restent sur le répertoire de démarrage.
-2. **`PWD` et `OLDPWD`** : les donner, à jour, aux commandes natives lancées, comme bash ?
-3. **`cd -`** : afficher le répertoire où l'on arrive, comme bash, ou rien, comme la v1 (le prompt le montre déjà) ?
-4. **Casse réelle** : sous Windows et macOS, montrer les noms de dossiers avec leur casse réelle (`cd c:\users` donne
-   `C:\Users`) ?
-5. **Pile de répertoires** (`pushd`, `popd`, `dirs`) : en v2, ou pas ?
+   - **Performances de (b)** : chaque opération sur un fichier passe par une indirection de plus (un appel de méthode,
+     parfois un petit objet), à côté d'un appel système bien plus coûteux. Le risque est dans les parcours de
+     grandes arborescences : sous Windows, le JDK garde en cache les attributs lus pendant le parcours d'un dossier, et
+     une enveloppe mal faite perdrait ce cache (un `stat` de plus par fichier). À mesurer par le prototype sur
+     `ls -r` de 100 000 fichiers (NFR-04), avec un seuil d'acceptation.
+2. **`PWD` et `OLDPWD`** : les mettre à jour à chaque `cd` dans l'environnement de la session, et donc des commandes
+   natives, comme bash (Linux et macOS ; Windows n'utilise pas `PWD`) ?
