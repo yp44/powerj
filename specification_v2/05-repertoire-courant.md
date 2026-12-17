@@ -1,4 +1,4 @@
-# 05 — Répertoire courant : `cd`, `pwd`, `$pwd`
+# 05 — Répertoire courant : `cd`, `pwd`, `$cwd`
 
 | | |
 |---|---|
@@ -32,6 +32,8 @@ travail de son processus : PowerJ garde le sien dans la session et le donne à c
   `cd: no previous directory` (pour `cd -` au démarrage), `cd: invalid path: x`, `cd: only one argument expected` ;
   `pwd: no arguments expected`.
 - `cd` vers le répertoire courant ne déclenche pas les handlers `cd`, mais le répertoire précédent devient le courant.
+- `$pwd = "hello"` ne donne pas d'erreur : l'affectation crée une variable de l'utilisateur, que la variable automatique
+  cache ; `$pwd` vaut toujours le répertoire courant. L'affectation est ignorée sans le dire.
 
 ### 1.2 Qui suit le répertoire courant
 
@@ -75,6 +77,8 @@ répertoire.
   montrer `~/documents` pour `~/Documents`.
 - Pas de pile de répertoires (`pushd`, `popd`, `dirs`), pas de `CDPATH`, pas d'« auto-cd » (taper un nom de dossier
   pour y aller).
+- `$pwd = "hello"` est ignoré sans message (1.1).
+- `$pwd`, objet `Path` de PowerJ, et `PWD`, variable d'environnement des programmes, ont presque le même nom.
 
 ## 2. Décision et justification
 
@@ -83,9 +87,10 @@ Décisions prises le 2026-12-17 :
 | # | Décision | Justification |
 |---|---|---|
 | 05-D1 | **`cd -` n'affiche rien**, comme en v1. | Le prompt montre déjà le répertoire complet (feature 01). |
-| 05-D2 | **Les noms de dossiers prennent leur casse réelle** sur les systèmes de fichiers insensibles à la casse (Windows, macOS) : `cd c:\users` donne `C:\Users` dans `$pwd`, `pwd` et le prompt. | PowerJ est sensible à la casse : `$pwd` doit être le vrai chemin, pour l'affichage comme pour les comparaisons (`$pwd == Path.of("C:\\Users")`, `startsWith`). |
-| 05-D3 | **Pas de pile de répertoires** (`pushd`, `popd`, `dirs`) en v2. | `cd -` couvre l'aller-retour ; une variable suffit pour le reste (`$retour = $pwd`, puis `cd $retour`). |
-| 05-D4 | **Les variables d'environnement `PWD` et `OLDPWD` coïncident toujours avec le répertoire courant** (Linux, macOS) : une commande native reçoit `PWD` égal au répertoire où PowerJ la démarre, et `OLDPWD` égal au répertoire précédent ; `env` les montre à jour. PowerJ les gère seul : `env --set PWD …` est refusé. | Le répertoire de travail donné au processus et `PWD` doivent dire la même chose ; un programme qui lit `PWD` (un `Makefile` qui écrit `$(PWD)`) ne doit pas travailler ailleurs. |
+| 05-D2 | **Les noms de dossiers prennent leur casse réelle** sur les systèmes de fichiers insensibles à la casse (Windows, macOS) : `cd c:\users` donne `C:\Users` dans `$cwd`, `pwd` et le prompt. | PowerJ est sensible à la casse : `$cwd` doit être le vrai chemin, pour l'affichage comme pour les comparaisons (`$cwd == Path.of("C:\\Users")`, `startsWith`). |
+| 05-D3 | **Pas de pile de répertoires** (`pushd`, `popd`, `dirs`) en v2. | `cd -` couvre l'aller-retour ; une variable suffit pour le reste (`$retour = $cwd`, puis `cd $retour`). |
+| 05-D4 | **Les variables d'environnement `PWD` et `OLDPWD` coïncident toujours avec le répertoire courant** (Linux, macOS) : une commande native reçoit `PWD` égal au répertoire où PowerJ la démarre, et `OLDPWD` égal au répertoire précédent ; `env` les montre à jour. Ni l'un ni l'autre ne peut être modifié : `env --set` et `env --unset` les refusent. | Le répertoire de travail donné au processus et `PWD` doivent dire la même chose ; un programme qui lit `PWD` (un `Makefile` qui écrit `$(PWD)`) ne doit pas travailler ailleurs. |
+| 05-D5 | **`$pwd` est renommé `$cwd`** (*current working directory*) et il est **en lecture seule** : `$cwd = "hello"` est refusé avec un message ; seul `cd` change le répertoire courant. | Le nom de `getcwd` (POSIX), `os.getcwd()` (Python), `process.cwd()` (Node) ; il ne se confond plus avec `PWD`, la variable d'environnement. En v1, l'affectation était ignorée sans le dire. |
 
 ## 3. Spécification v2
 
@@ -93,9 +98,14 @@ Décisions prises le 2026-12-17 :
 
 ### 3.1 Les commandes
 
-Comme en v1 (1.1) : `cd <chemin>`, `cd` (dossier personnel), `cd -` (répertoire précédent, sans rien afficher),
-`pwd` et `$pwd` (le répertoire courant, un `Path` absolu). Les liens symboliques ne sont pas résolus (chemin logique,
-comme bash).
+Comme en v1 (1.1) : `cd <chemin>`, `cd` (dossier personnel), `cd -` (répertoire précédent, sans rien afficher) et
+`pwd` (le répertoire courant, un `Path` absolu). Les liens symboliques ne sont pas résolus (chemin logique, comme
+bash).
+
+**`$cwd`** remplace `$pwd` : c'est le même `Path` que `pwd`. Il est **en lecture seule** : `$cwd = "hello"`,
+`$cwd = Path.of("/tmp")` sont refusés avec `$cwd is read-only: use cd to change the current directory` ; la ligne
+échoue et le répertoire ne change pas. `$pwd` n'a plus de sens particulier (pas de compatibilité, D-07) : c'est une
+variable ordinaire, inconnue tant qu'on ne l'a pas affectée.
 
 ### 3.2 Casse réelle
 
@@ -107,7 +117,7 @@ Sur un système sensible à la casse (Linux), `cd documents` échoue s'il n'exis
 ### 3.3 `PWD` et `OLDPWD` pour les commandes natives
 
 - Sous Linux et macOS, quand PowerJ démarre une commande native, il met dans son environnement **`PWD`**, le répertoire
-  où il la démarre, écrit comme `$pwd` (chemin logique, casse réelle), et **`OLDPWD`**, le répertoire précédent
+  où il la démarre, écrit comme `$cwd` (chemin logique, casse réelle), et **`OLDPWD`**, le répertoire précédent
   (absent tant qu'il n'y en a pas, comme pour `cd -`). C'est vrai partout où une commande native démarre : au prompt,
   dans un script, un handler, un sous-shell (avec le répertoire du sous-shell, feature 11), un job lancé avec `&`.
 - `env` montre `PWD` et `OLDPWD` à jour après chaque `cd`.
@@ -115,7 +125,7 @@ Sur un système sensible à la casse (Linux), `cd documents` échoue s'il n'exis
   (`env: PWD is managed by PowerJ, use cd`) ; `env --unset` aussi.
 - Sous Windows, aucun programme ne s'en sert : PowerJ ne les ajoute pas, et ne touche pas à celles qu'il a héritées.
 
-`PWD` est la variable d'environnement que voient les programmes ; `$pwd`, en minuscules, est la variable de PowerJ, un
+`PWD` est la variable d'environnement que voient les programmes ; `$cwd`, en minuscules, est la variable de PowerJ, un
 objet `Path`. Les deux disent le même répertoire.
 
 ## 4. Critères d'acceptation
@@ -123,18 +133,21 @@ objet `Path`. Les deux disent le même répertoire.
 *À compléter une fois la question 1 tranchée.*
 
 - `cd -` n'affiche rien ; le prompt montre le répertoire précédent.
-- Sous Windows, `cd c:\users` puis `$pwd` donne `C:\Users`, et le prompt montre `C:\Users` ; sous macOS,
+- Sous Windows, `cd c:\users` puis `$cwd` donne `C:\Users`, et le prompt montre `C:\Users` ; sous macOS,
   `cd ~/documents` puis `pwd` donne `/Users/<nom>/Documents`.
 - Sous macOS, après `ln -s Documents docs`, `cd ~/DOCS` donne `~/docs`, pas `~/Documents`.
 - `pushd` est une commande inconnue.
 - Sous Linux, `cd /tmp` puis `sh -c 'echo $PWD $OLDPWD'` affiche `/tmp` et le répertoire d'avant ; avec un `Makefile`
   qui contient `all: ; @echo $(PWD)`, `cd projet` puis `make` affiche le chemin de `projet`.
-- `env` montre `PWD` égal à `$pwd` ; `env --set PWD /x` est refusé.
+- `env` montre `PWD` égal à `$cwd` ; `env --set PWD /x`, `env --set OLDPWD /x` et `env --unset PWD` sont refusés.
+- `$cwd = "hello"` est refusé avec un message, et `$cwd` est inchangé ; `$pwd` donne `unknown variable: $pwd`.
 - `$(cd sub && sh -c 'echo $PWD')` affiche le chemin de `sub`.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
-- **Feature 01 (prompt)** : le chemin du prompt est celui de `$pwd`.
+- **Feature 01 (prompt)** : le chemin du prompt est celui de `$cwd`.
+- **Feature 25 (variables)** : `$pwd` devient `$cwd`, en lecture seule ; faut-il étendre la lecture seule à toutes les
+  variables automatiques ?
 - **Feature 06 (tilde)** : `cd ~`, `cd` sans argument.
 - **Feature 09 (mode non interactif)** : l'option `--cd` fixe le répertoire courant de départ.
 - **Feature 10 (handlers)** : les handlers `cd`.
@@ -147,8 +160,8 @@ objet `Path`. Les deux disent le même répertoire.
 ## 6. Questions ouvertes
 
 1. **Les appels Java doivent-ils suivre `cd` ?**
-   - (a) Non, comme en v1 : on documente le piège et `$pwd.resolve("x")`.
-   - (b) Oui : dans une ligne, un chemin Java relatif part de `$pwd` pour toutes les opérations de `java.nio.file`
+   - (a) Non, comme en v1 : on documente le piège et `$cwd.resolve("x")`.
+   - (b) Oui : dans une ligne, un chemin Java relatif part de `$cwd` pour toutes les opérations de `java.nio.file`
      (`Files.*`, `toAbsolutePath()`…), sans que `Path.of("x")` change (il s'affiche toujours `x`, et
      `$dir.resolve(Path.of("x"))` reste sous `$dir`). Piste technique, à valider par un prototype : un
      `FileSystemProvider` par défaut qui enveloppe celui de la plateforme (propriété
