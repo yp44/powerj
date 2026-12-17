@@ -85,10 +85,11 @@ Décisions prises le 2026-12-17 :
 | 05-D1 | **`cd -` n'affiche rien**, comme en v1. | Le prompt montre déjà le répertoire complet (feature 01). |
 | 05-D2 | **Les noms de dossiers prennent leur casse réelle** sur les systèmes de fichiers insensibles à la casse (Windows, macOS) : `cd c:\users` donne `C:\Users` dans `$pwd`, `pwd` et le prompt. | PowerJ est sensible à la casse : `$pwd` doit être le vrai chemin, pour l'affichage comme pour les comparaisons (`$pwd == Path.of("C:\\Users")`, `startsWith`). |
 | 05-D3 | **Pas de pile de répertoires** (`pushd`, `popd`, `dirs`) en v2. | `cd -` couvre l'aller-retour ; une variable suffit pour le reste (`$retour = $pwd`, puis `cd $retour`). |
+| 05-D4 | **Les variables d'environnement `PWD` et `OLDPWD` coïncident toujours avec le répertoire courant** (Linux, macOS) : une commande native reçoit `PWD` égal au répertoire où PowerJ la démarre, et `OLDPWD` égal au répertoire précédent ; `env` les montre à jour. PowerJ les gère seul : `env --set PWD …` est refusé. | Le répertoire de travail donné au processus et `PWD` doivent dire la même chose ; un programme qui lit `PWD` (un `Makefile` qui écrit `$(PWD)`) ne doit pas travailler ailleurs. |
 
 ## 3. Spécification v2
 
-*Projet : les questions 1 et 2 (section 6) restent à trancher.*
+*Projet : la question 1 (section 6) reste à trancher.*
 
 ### 3.1 Les commandes
 
@@ -103,15 +104,33 @@ a été tapé : `cd c:\users\yves` donne `C:\Users\yves` (si le dossier s'appell
 donne `~/Documents`. Les liens symboliques ne sont pas résolus pour autant : seule la casse de leur nom est corrigée.
 Sur un système sensible à la casse (Linux), `cd documents` échoue s'il n'existe que `Documents`, comme en v1.
 
+### 3.3 `PWD` et `OLDPWD` pour les commandes natives
+
+- Sous Linux et macOS, quand PowerJ démarre une commande native, il met dans son environnement **`PWD`**, le répertoire
+  où il la démarre, écrit comme `$pwd` (chemin logique, casse réelle), et **`OLDPWD`**, le répertoire précédent
+  (absent tant qu'il n'y en a pas, comme pour `cd -`). C'est vrai partout où une commande native démarre : au prompt,
+  dans un script, un handler, un sous-shell (avec le répertoire du sous-shell, feature 11), un job lancé avec `&`.
+- `env` montre `PWD` et `OLDPWD` à jour après chaque `cd`.
+- PowerJ les gère seul : `env --set PWD …` et `env --set OLDPWD …` sont refusés avec un message
+  (`env: PWD is managed by PowerJ, use cd`) ; `env --unset` aussi.
+- Sous Windows, aucun programme ne s'en sert : PowerJ ne les ajoute pas, et ne touche pas à celles qu'il a héritées.
+
+`PWD` est la variable d'environnement que voient les programmes ; `$pwd`, en minuscules, est la variable de PowerJ, un
+objet `Path`. Les deux disent le même répertoire.
+
 ## 4. Critères d'acceptation
 
-*À compléter une fois les questions 1 et 2 tranchées.*
+*À compléter une fois la question 1 tranchée.*
 
 - `cd -` n'affiche rien ; le prompt montre le répertoire précédent.
 - Sous Windows, `cd c:\users` puis `$pwd` donne `C:\Users`, et le prompt montre `C:\Users` ; sous macOS,
   `cd ~/documents` puis `pwd` donne `/Users/<nom>/Documents`.
 - Sous macOS, après `ln -s Documents docs`, `cd ~/DOCS` donne `~/docs`, pas `~/Documents`.
 - `pushd` est une commande inconnue.
+- Sous Linux, `cd /tmp` puis `sh -c 'echo $PWD $OLDPWD'` affiche `/tmp` et le répertoire d'avant ; avec un `Makefile`
+  qui contient `all: ; @echo $(PWD)`, `cd projet` puis `make` affiche le chemin de `projet`.
+- `env` montre `PWD` égal à `$pwd` ; `env --set PWD /x` est refusé.
+- `$(cd sub && sh -c 'echo $PWD')` affiche le chemin de `sub`.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
@@ -119,6 +138,8 @@ Sur un système sensible à la casse (Linux), `cd documents` échoue s'il n'exis
 - **Feature 06 (tilde)** : `cd ~`, `cd` sans argument.
 - **Feature 09 (mode non interactif)** : l'option `--cd` fixe le répertoire courant de départ.
 - **Feature 10 (handlers)** : les handlers `cd`.
+- **Feature 36 et suivantes (commandes natives)** : `PWD` et `OLDPWD` dans l'environnement de chaque commande lancée.
+- **Feature 48 (`env`)** : `PWD` et `OLDPWD` gérés par PowerJ, refusés par `env --set` et `env --unset`.
 - **Feature 11 (sous-shell)** : un `cd` dans `$( … )` ne change pas le répertoire du shell.
 - **Feature 30 et suivantes (interop Java)** : chemins relatifs des appels Java (question 1).
 - **Feature 67 (architecture)** : la solution technique de la question 1.
@@ -139,5 +160,3 @@ Sur un système sensible à la casse (Linux), `cd documents` échoue s'il n'exis
      grandes arborescences : sous Windows, le JDK garde en cache les attributs lus pendant le parcours d'un dossier, et
      une enveloppe mal faite perdrait ce cache (un `stat` de plus par fichier). À mesurer par le prototype sur
      `ls -r` de 100 000 fichiers (NFR-04), avec un seuil d'acceptation.
-2. **`PWD` et `OLDPWD`** : les mettre à jour à chaque `cd` dans l'environnement de la session, et donc des commandes
-   natives, comme bash (Linux et macOS ; Windows n'utilise pas `PWD`) ?
