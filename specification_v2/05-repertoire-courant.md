@@ -168,10 +168,39 @@ Avant l'implémentation, un prototype mesure le coût de 3.4 :
 - **Données** : une arborescence de 100 000 fichiers (1 000 dossiers de 100 fichiers de 1 Ko), sur un disque local.
 - **Mesures** : `ls -r` sur cette arborescence, sortie non affichée (`$x = ls -r arbre`), et
   `Files.walk(Path.of("arbre")).count()` ; avec et sans l'enveloppe, sur la même version de PowerJ.
-- **Méthode** : 2 exécutions de chauffe, puis 10 mesurées ; on compare les médianes.
+- **Méthode** : dans chaque lancement de la JVM, 5 exécutions de chauffe puis 30 mesurées, dont on garde la médiane ;
+  des dizaines de lancements, sans et avec l'enveloppe en alternance ; on compare les moyennes, avec leur intervalle de
+  confiance à 95 %. (Prévu au départ : 2 exécutions de chauffe et 10 mesurées ; d'un lancement de la JVM à l'autre,
+  l'écart dépasse le seuil, d'où les lancements répétés.)
 - **Systèmes** : Linux, Windows (NTFS) et macOS.
 - **Seuil** : l'enveloppe est adoptée si l'écart est d'au plus 5 % sur chaque système ; sinon, PowerJ garde le
   comportement de la v1, et la documentation explique le piège et `$cwd.resolve("x")`.
+
+Le prototype et les scripts sont dans [`bench/cwd-filesystem`](bench/cwd-filesystem/README.md).
+
+**Résultats sous Linux** (2026-12-17 ; VM partagée à 4 vCPU, Linux 6.18, OpenJDK 25.0.5, PowerJ v1 en 92b04f6) :
+
+| Mesure | Sans | Avec | Écart (intervalle à 95 %) |
+| --- | --- | --- | --- |
+| `$x = ls -r arbre` (101 000 entrées), temps écoulé, 30 lancements | 226 ms | 246 ms | **+9 %** (+5 à +13 %) |
+| idem, CPU du processus | 251 ms | 269 ms | +7 % (+3 à +12 %) |
+| `Files.walk`, puis parcours qui lit les attributes, `arbre` relatif, CPU du thread, 5 lancements | 318 ms | 329 ms | +3 % (bruit) |
+| idem, chemin absolu | 345 ms | 313 ms | −9 % (bruit) |
+| mémoire allouée par ce parcours, relatif / absolu | 59 / 69 Mo | 77 / 77 Mo | +31 % / +12 % |
+
+- Le coût vient de l'enveloppe de chaque `Path` : `getFileName()`, `resolve()`… créent un objet de plus, et chaque
+  opération sur un fichier passe par une indirection. Une première version, qui résolvait le chemin relatif à chaque
+  opération, coûtait +15 à +35 % sur le parcours Java ; garder le chemin résolu dans le `Path` a donné les chiffres
+  ci-dessus.
+- `ls` trie les entrées par nom et demande `getFileName()` à chaque comparaison. Si l'enveloppe garde ce nom dans le
+  `Path`, `ls -r` devient plus rapide avec elle (−3 %, de −6 à −1 %, 40 lancements) et alloue moitié moins (77 Mo au
+  lieu de 144), mais le CPU du processus augmente de 13 % (+8 à +18 %) : les 101 000 `Path` gardés dans `$x` sont plus
+  lourds, et le GC travaille plus (pauses de 14 à 20 ms par `ls -r`). Ce gain du tri ne compte pas : PowerJ peut
+  l'obtenir sans enveloppe, en calculant une seule fois la clé de tri de chaque entrée.
+- **Bilan sous Linux** : à comparaison équitable, l'enveloppe coûte environ 9 % du temps de `ls -r`, 20 ms pour
+  100 000 fichiers, au-dessus du seuil de 5 %.
+- Non mesurés : Windows, où l'enveloppe perd sans doute le cache des attributes lus pendant le parcours d'un dossier,
+  ce qui ne peut qu'augmenter l'écart, et macOS.
 
 ## 4. Critères d'acceptation
 
@@ -214,4 +243,5 @@ Avant l'implémentation, un prototype mesure le coût de 3.4 :
 
 ## 6. Questions ouvertes
 
-Aucune ; 05-D6 attend le résultat du banc d'essai (3.6).
+- **05-D6** : sous Linux, le banc d'essai dépasse le seuil (+9 %, 3.6). Selon la règle, PowerJ garde le comportement
+  v1, documenté ; à confirmer.
