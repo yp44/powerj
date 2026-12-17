@@ -91,10 +91,12 @@ Décisions prises le 2026-12-17 :
 | 05-D3 | **Pas de pile de répertoires** (`pushd`, `popd`, `dirs`) en v2. | `cd -` couvre l'aller-retour ; une variable suffit pour le reste (`$retour = $cwd`, puis `cd $retour`). |
 | 05-D4 | **Les variables d'environnement `PWD` et `OLDPWD` coïncident toujours avec le répertoire courant** (Linux, macOS) : une commande native reçoit `PWD` égal au répertoire où PowerJ la démarre, et `OLDPWD` égal au répertoire précédent ; `env` les montre à jour. Ni l'un ni l'autre ne peut être modifié : `env --set` et `env --unset` les refusent. | Le répertoire de travail donné au processus et `PWD` doivent dire la même chose ; un programme qui lit `PWD` (un `Makefile` qui écrit `$(PWD)`) ne doit pas travailler ailleurs. |
 | 05-D5 | **`$pwd` est renommé `$cwd`** (*current working directory*) et il est **en lecture seule** : `$cwd = "hello"` est refusé avec un message ; seul `cd` change le répertoire courant. | Le nom de `getcwd` (POSIX), `os.getcwd()` (Python), `process.cwd()` (Node) ; il ne se confond plus avec `PWD`, la variable d'environnement. En v1, l'affectation était ignorée sans le dire. |
+| 05-D6 | **Les appels Java suivent `cd`** : dans PowerJ, un chemin relatif de `java.nio.file` part de `$cwd` pour toutes les opérations sur les fichiers, sans que `Path.of("x")` change. **À une condition** : un banc d'essai de `ls -r` sur 100 000 fichiers (3.5) ne montre pas d'écart de plus de 5 % ; sinon, on revient au comportement v1, documenté. | Le piège de la v1 (1.2) toucherait tout utilisateur d'un shell Java ; la solution passe par toutes les opérations sur les fichiers, d'où la mesure. |
+| 05-D7 | **La commande `pwd` garde son nom**, seule la variable devient `$cwd`. | L'habitude de bash. |
 
 ## 3. Spécification v2
 
-*Projet : la question 1 (section 6) reste à trancher.*
+*Projet : les questions de la section 6 restent à trancher.*
 
 ### 3.1 Les commandes
 
@@ -128,6 +130,35 @@ Sur un système sensible à la casse (Linux), `cd documents` échoue s'il n'exis
 `PWD` est la variable d'environnement que voient les programmes ; `$cwd`, en minuscules, est la variable de PowerJ, un
 objet `Path`. Les deux disent le même répertoire.
 
+### 3.4 Appels Java et répertoire courant
+
+- Dans PowerJ (prompt, scripts, handlers, blocs), **un chemin relatif de `java.nio.file` part de `$cwd`** pour toute
+  opération sur les fichiers : après `cd ~/dev/projet`, `Files.readString(Path.of("notes.txt"))` lit
+  `~/dev/projet/notes.txt`, et `Path.of("notes.txt").toAbsolutePath()` donne `~/dev/projet/notes.txt`.
+- **`Path.of("x")` ne change pas** : il s'affiche `x`, `isAbsolute()` est faux, `$dir.resolve(Path.of("x"))` reste
+  sous `$dir`, `relativize` donne les mêmes résultats qu'en Java. Une string que PowerJ convertit en `Path` (passée à
+  une méthode qui attend un `Path`) donne aussi un `Path` relatif, qui suit `$cwd`.
+- Cela vaut pour tout le code qui tourne dans le shell, y compris celui des modules et des jars appelés : une
+  bibliothèque qui lit `Path.of("config.yml")` le lit dans `$cwd`.
+- Restent sur le répertoire où `powerj` a démarré : `System.getProperty("user.dir")`, et l'ancienne API `java.io`
+  (question 1).
+- Piste technique : un `FileSystemProvider` par défaut qui enveloppe celui de la plateforme (propriété
+  `java.nio.file.spi.DefaultFileSystemProvider`, documentée par le JDK, fixée par le lanceur de PowerJ). Il doit garder
+  les optimisations du JDK, en particulier, sous Windows, le cache des attributs lus pendant le parcours d'un dossier
+  (feature 67).
+
+### 3.5 Banc d'essai, condition de 05-D6
+
+Avant l'implémentation, un prototype mesure le coût de 3.4 :
+
+- **Données** : une arborescence de 100 000 fichiers (1 000 dossiers de 100 fichiers de 1 Ko), sur un disque local.
+- **Mesures** : `ls -r` sur cette arborescence, sortie non affichée (`$x = ls -r arbre`), et
+  `Files.walk(Path.of("arbre")).count()` ; avec et sans l'enveloppe, sur la même version de PowerJ.
+- **Méthode** : 2 exécutions de chauffe, puis 10 mesurées ; on compare les médianes.
+- **Systèmes** : Linux, Windows (NTFS) et macOS.
+- **Seuil** : l'enveloppe est adoptée si l'écart est d'au plus 5 % sur chaque système ; sinon, PowerJ garde le
+  comportement de la v1, et la documentation explique le piège et `$cwd.resolve("x")`.
+
 ## 4. Critères d'acceptation
 
 *À compléter une fois la question 1 tranchée.*
@@ -141,35 +172,38 @@ objet `Path`. Les deux disent le même répertoire.
   qui contient `all: ; @echo $(PWD)`, `cd projet` puis `make` affiche le chemin de `projet`.
 - `env` montre `PWD` égal à `$cwd` ; `env --set PWD /x`, `env --set OLDPWD /x` et `env --unset PWD` sont refusés.
 - `$cwd = "hello"` est refusé avec un message, et `$cwd` est inchangé ; `$pwd` donne `unknown variable: $pwd`.
+- `$? = true` et `$exit = 0` sont refusés (D-12).
+- `pwd` renvoie le même `Path` que `$cwd`.
+- Si le banc d'essai (3.5) est concluant : `powerj` démarré dans `~`, `cd dev/projet`, puis
+  `Files.readString(Path.of("notes.txt"))` lit `~/dev/projet/notes.txt` ; `Path.of("notes.txt").toString()` donne
+  `notes.txt` ; `Path.of("/opt").resolve(Path.of("x"))` donne `/opt/x`.
 - `$(cd sub && sh -c 'echo $PWD')` affiche le chemin de `sub`.
 
 ## 5. Impacts (autres features, compatibilité, migration)
 
 - **Feature 01 (prompt)** : le chemin du prompt est celui de `$cwd`.
-- **Feature 25 (variables)** : `$pwd` devient `$cwd`, en lecture seule ; faut-il étendre la lecture seule à toutes les
-  variables automatiques ?
+- **Feature 25 (variables)** : `$pwd` devient `$cwd` ; toutes les variables automatiques sont en lecture seule (D-12).
 - **Feature 06 (tilde)** : `cd ~`, `cd` sans argument.
 - **Feature 09 (mode non interactif)** : l'option `--cd` fixe le répertoire courant de départ.
 - **Feature 10 (handlers)** : les handlers `cd`.
 - **Feature 36 et suivantes (commandes natives)** : `PWD` et `OLDPWD` dans l'environnement de chaque commande lancée.
 - **Feature 48 (`env`)** : `PWD` et `OLDPWD` gérés par PowerJ, refusés par `env --set` et `env --unset`.
 - **Feature 11 (sous-shell)** : un `cd` dans `$( … )` ne change pas le répertoire du shell.
-- **Feature 30 et suivantes (interop Java)** : chemins relatifs des appels Java (question 1).
-- **Feature 67 (architecture)** : la solution technique de la question 1.
+- **Feature 30 et suivantes (interop Java)** : les chemins relatifs des appels Java suivent `$cwd` (3.4).
+- **Feature 67 (architecture)** : le `FileSystemProvider` par défaut et son banc d'essai (3.4, 3.5).
 
 ## 6. Questions ouvertes
 
-1. **Les appels Java doivent-ils suivre `cd` ?**
-   - (a) Non, comme en v1 : on documente le piège et `$cwd.resolve("x")`.
-   - (b) Oui : dans une ligne, un chemin Java relatif part de `$cwd` pour toutes les opérations de `java.nio.file`
-     (`Files.*`, `toAbsolutePath()`…), sans que `Path.of("x")` change (il s'affiche toujours `x`, et
-     `$dir.resolve(Path.of("x"))` reste sous `$dir`). Piste technique, à valider par un prototype : un
-     `FileSystemProvider` par défaut qui enveloppe celui de la plateforme (propriété
-     `java.nio.file.spi.DefaultFileSystemProvider`, documentée par le JDK, que le lanceur de PowerJ fixe). Limites :
-     l'ancienne API `java.io` (`new File("x").exists()`, `new FileInputStream("x")`) et
-     `System.getProperty("user.dir")` restent sur le répertoire de démarrage.
-   - **Performances de (b)** : chaque opération sur un fichier passe par une indirection de plus (un appel de méthode,
-     parfois un petit objet), à côté d'un appel système bien plus coûteux. Le risque est dans les parcours de
-     grandes arborescences : sous Windows, le JDK garde en cache les attributs lus pendant le parcours d'un dossier, et
-     une enveloppe mal faite perdrait ce cache (un `stat` de plus par fichier). À mesurer par le prototype sur
-     `ls -r` de 100 000 fichiers (NFR-04), avec un seuil d'acceptation.
+1. **L'ancienne API `java.io`** (`new File("x").exists()`, `new FileInputStream("x")`, `new FileReader("x")`) reste sur
+   le répertoire de démarrage. (a) Le documenter seulement, en conseillant `Path` et `Files` ; (b) afficher un
+   avertissement quand une ligne passe un chemin relatif à `java.io` alors que `$cwd` n'est plus le répertoire de
+   démarrage ; (c) intercepter les constructeurs et les méthodes de `java.io` pour qu'ils suivent `$cwd`. Proposition :
+   (b), un avertissement par ligne au plus ; et une string que PowerJ convertit en `File` donne un `File` absolu, sous
+   `$cwd`.
+2. **`cd` vers un dossier sans permission** : la v1 n'y vérifie que l'existence ; on y entre, puis les commandes
+   natives ne peuvent pas y démarrer. Proposition : `cd` refuse, avec `cd: permission denied: x`.
+3. **Répertoire courant supprimé** par un autre programme : proposition, un avertissement avant le prompt
+   (`the current directory no longer exists: …`), une erreur claire au lancement d'une commande native, et `cd ..`
+   qui marche toujours (le parent se calcule sur le chemin).
+4. **`cd D:` sous Windows** : garder la racine du lecteur (v1), ou revenir au dernier répertoire visité sur ce lecteur,
+   comme `cmd.exe` ? Proposition : la racine.
