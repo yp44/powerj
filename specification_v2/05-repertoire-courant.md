@@ -91,7 +91,7 @@ Décisions prises le 2026-12-17 :
 | 05-D3 | **Pas de pile de répertoires** (`pushd`, `popd`, `dirs`) en v2. | `cd -` couvre l'aller-retour ; une variable suffit pour le reste (`$retour = $cwd`, puis `cd $retour`). |
 | 05-D4 | **Les variables d'environnement `PWD` et `OLDPWD` coïncident toujours avec le répertoire courant** (Linux, macOS) : une commande native reçoit `PWD` égal au répertoire où PowerJ la démarre, et `OLDPWD` égal au répertoire précédent ; `env` les montre à jour. Ni l'un ni l'autre ne peut être modifié : `env --set` et `env --unset` les refusent. | Le répertoire de travail donné au processus et `PWD` doivent dire la même chose ; un programme qui lit `PWD` (un `Makefile` qui écrit `$(PWD)`) ne doit pas travailler ailleurs. |
 | 05-D5 | **`$pwd` est renommé `$cwd`** (*current working directory*) et il est **en lecture seule** : `$cwd = "hello"` est refusé avec un message ; seul `cd` change le répertoire courant. | Le nom de `getcwd` (POSIX), `os.getcwd()` (Python), `process.cwd()` (Node) ; il ne se confond plus avec `PWD`, la variable d'environnement. En v1, l'affectation était ignorée sans le dire. |
-| 05-D6 | **Les appels Java suivent `cd`** : dans PowerJ, un chemin relatif de `java.nio.file` part de `$cwd` pour toutes les opérations sur les fichiers, sans que `Path.of("x")` change. **À une condition** : un banc d'essai de `ls -r` sur 100 000 fichiers (3.6) ne montre pas d'écart de plus de 5 % ; sinon, on revient au comportement v1, documenté. | Le piège de la v1 (1.2) toucherait tout utilisateur d'un shell Java ; la solution passe par toutes les opérations sur les fichiers, d'où la mesure. |
+| 05-D6 | **Les appels Java suivent `cd`** : dans PowerJ, un chemin relatif de `java.nio.file` part de `$cwd` pour toutes les opérations sur les fichiers, sans que `Path.of("x")` change. **Ce choix a un coût, accepté** : le banc d'essai (3.6) mesure sous Linux 9 % de plus sur `ls -r`, environ **20 ms pour 100 000 fichiers** ; c'est au-dessus du seuil de 5 % fixé d'abord, et l'enveloppe est adoptée quand même. La documentation de la v2 explique ce choix et son coût (3.7). | Le piège de la v1 (1.2) toucherait tout utilisateur d'un shell Java ; 20 ms pour 100 000 fichiers est un prix acceptable pour l'éviter. |
 | 05-D7 | **La commande `pwd` garde son nom**, seule la variable devient `$cwd`. | L'habitude de bash. |
 | 05-D8 | **L'ancienne API `java.io` n'est pas traitée** : `new File("x").exists()`, `new FileInputStream("x")` restent sur le répertoire de démarrage ; la documentation le dit et conseille `Path` et `Files`. | Simplicité ; `java.nio.file` est l'API moderne. |
 | 05-D9 | **`cd` vers un dossier où l'on ne peut pas entrer est refusé, comme bash** : `cd: permission denied: x`. | Sinon les commandes natives ne peuvent pas démarrer dans le nouveau répertoire. |
@@ -145,10 +145,20 @@ objet `Path`. Les deux disent le même répertoire.
 - Restent sur le répertoire où `powerj` a démarré : `System.getProperty("user.dir")` et l'ancienne API `java.io`
   (`new File("x").exists()`, `new FileInputStream("x")`, une string que PowerJ convertit en `File`). La documentation le
   dit et conseille `Path` et `Files` (05-D8).
-- Piste technique : un `FileSystemProvider` par défaut qui enveloppe celui de la plateforme (propriété
-  `java.nio.file.spi.DefaultFileSystemProvider`, documentée par le JDK, fixée par le lanceur de PowerJ). Il doit garder
-  les optimisations du JDK, en particulier, sous Windows, le cache des attributs lus pendant le parcours d'un dossier
-  (feature 67).
+- **Réalisation** : un `FileSystemProvider` par défaut qui enveloppe celui de la plateforme (propriété
+  `java.nio.file.spi.DefaultFileSystemProvider`, documentée par le JDK, fixée par le lanceur de PowerJ ; feature 67).
+  Le prototype du banc d'essai (3.6) montre ce qu'il faut pour qu'il coûte peu :
+  - chaque `Path` garde le chemin absolu qu'il désigne tant que le répertoire courant ne change pas (un numéro de
+    version change à chaque `cd`) : le recalculer à chaque opération coûtait 15 à 35 % de plus ;
+  - les entrées d'un dossier parcouru par un chemin relatif ne calculent leur forme relative que si on la demande ;
+  - les optimisations du JDK restent, en particulier, sous Windows, le cache des attributes lus pendant le parcours
+    d'un dossier ;
+  - pas de lambda dans ce code : la JVM le charge pendant son démarrage, avant que les lambdas soient utilisables.
+- **Coût** : la JVM ne peut pas changer le répertoire courant du processus ; l'enveloppe donne donc toujours au
+  système un chemin absolu, que le système résout moins vite qu'un chemin relatif, d'autant moins vite que `$cwd` est
+  profond. Une opération sur un fichier par un chemin relatif coûte ainsi un peu plus que dans un programme Java
+  ordinaire : sous Linux, +9 % sur `ls -r`, 20 ms pour 100 000 fichiers (3.6). Un chemin absolu coûte comme en v1, à
+  2 % près.
 
 ### 3.5 Cas particuliers de `cd`, comme bash
 
@@ -161,9 +171,9 @@ objet `Path`. Les deux disent le même répertoire.
   si le parent existe encore, car il se calcule sur le chemin, comme un chemin absolu.
 - **`cd D:`** (Windows) va à la racine `D:\`.
 
-### 3.6 Banc d'essai, condition de 05-D6
+### 3.6 Banc d'essai du coût de 05-D6
 
-Avant l'implémentation, un prototype mesure le coût de 3.4 :
+Avant l'implémentation, un prototype a mesuré le coût de 3.4 :
 
 - **Données** : une arborescence de 100 000 fichiers (1 000 dossiers de 100 fichiers de 1 Ko), sur un disque local.
 - **Mesures** : `ls -r` sur cette arborescence, sortie non affichée (`$x = ls -r arbre`), et
@@ -173,10 +183,12 @@ Avant l'implémentation, un prototype mesure le coût de 3.4 :
   confiance à 95 %. (Prévu au départ : 2 exécutions de chauffe et 10 mesurées ; d'un lancement de la JVM à l'autre,
   l'écart dépasse le seuil, d'où les lancements répétés.)
 - **Systèmes** : Linux, Windows (NTFS) et macOS.
-- **Seuil** : l'enveloppe est adoptée si l'écart est d'au plus 5 % sur chaque système ; sinon, PowerJ garde le
-  comportement de la v1, et la documentation explique le piège et `$cwd.resolve("x")`.
+- **Seuil prévu** : l'enveloppe devait être adoptée si l'écart était d'au plus 5 % sur chaque système. Il est
+  dépassé sous Linux ; l'enveloppe est adoptée quand même (05-D6).
 
-Le prototype et les scripts sont dans [`bench/cwd-filesystem`](bench/cwd-filesystem/README.md).
+Le prototype et les scripts ne sont pas dans cette branche : ils sont dans la branche `bench_filesystem`, dossier
+[`specification_v2/bench/cwd-filesystem`](https://github.com/yp44/powerj/tree/bench_filesystem/specification_v2/bench/cwd-filesystem),
+avec la façon de les lancer.
 
 **Résultats sous Linux** (2026-12-17 ; VM partagée à 4 vCPU, Linux 6.18, OpenJDK 25.0.5, PowerJ v1 en 92b04f6,
 répertoire de travail à 6 niveaux sous la racine) :
@@ -202,13 +214,33 @@ répertoire de travail à 6 niveaux sous la racine) :
   lourds, et le GC travaille plus (pauses de 14 à 20 ms par `ls -r`). Ce gain du tri ne compte pas : PowerJ peut
   l'obtenir sans enveloppe, en calculant une seule fois la clé de tri de chaque entrée.
 - **Bilan sous Linux** : à comparaison équitable, l'enveloppe coûte environ 9 % du temps de `ls -r`, 20 ms pour
-  100 000 fichiers, au-dessus du seuil de 5 %.
+  100 000 fichiers, au-dessus du seuil de 5 %. Ce coût est accepté (05-D6).
 - Non mesurés : Windows, où l'enveloppe perd sans doute le cache des attributes lus pendant le parcours d'un dossier,
-  ce qui ne peut qu'augmenter l'écart, et macOS.
+  ce qui ne peut qu'augmenter l'écart, et macOS. Avec la réalisation de la v2, le banc d'essai est refait sur les trois
+  systèmes, et la documentation donne leurs chiffres (3.7).
+
+### 3.7 Ce que la documentation de la v2 explique
+
+05-D6 change le sens d'un chemin relatif par rapport à un programme Java ordinaire, et il a un coût : la documentation
+utilisateur de la v2 l'explique clairement, dans l'aide de `cd` et dans la documentation des appels Java (feature 30),
+avec des exemples :
+
+- **Ce qui suit `cd`** : dans PowerJ, un chemin relatif de `java.nio.file` part de `$cwd`, contrairement à un
+  programme Java ordinaire, où il part du répertoire de démarrage. Exemple : `cd ~/dev/projet`, puis
+  `Files.readString(Path.of("notes.txt"))` lit `~/dev/projet/notes.txt`.
+- **Ce qui ne change pas** : `Path.of("x")` reste relatif (`toString()` donne `x`, `isAbsolute()` est faux, `resolve` et
+  `relativize` gardent leur sens) ; seuls les accès aux fichiers et `toAbsolutePath()` partent de `$cwd`.
+- **Ce qui ne suit pas `cd`** : `System.getProperty("user.dir")` et l'ancienne API `java.io` (`new File("x")`,
+  `new FileInputStream("x")`, une string convertie en `File`), qui restent sur le répertoire de démarrage ; le conseil
+  d'utiliser `Path` et `Files` (05-D8).
+- **Le code appelé depuis le shell** : une bibliothèque ou un module qui ouvre un chemin relatif l'ouvre dans `$cwd`.
+- **Comment c'est fait** : un `FileSystemProvider` par défaut, installé par le lanceur de PowerJ, enveloppe celui de la
+  plateforme.
+- **Le coût** : chaque opération sur un fichier par un chemin relatif coûte un peu plus, parce que le système reçoit un
+  chemin absolu ; environ 9 % sur un parcours complet, 20 ms pour 100 000 fichiers sous Linux, avec les chiffres
+  mesurés sur chaque système. Un chemin absolu coûte comme sans l'enveloppe.
 
 ## 4. Critères d'acceptation
-
-*À compléter une fois la question 1 tranchée.*
 
 - `cd -` n'affiche rien ; le prompt montre le répertoire précédent.
 - Sous Windows, `cd c:\users` puis `$cwd` donne `C:\Users`, et le prompt montre `C:\Users` ; sous macOS,
@@ -227,9 +259,13 @@ répertoire de travail à 6 niveaux sous la racine) :
   échoue, `make` affiche `cannot start make: the current directory no longer exists: /tmp/a/b` ; `cd ..` va dans
   `/tmp/a`.
 - Sous Windows, `cd D:` donne `D:\`.
-- Si le banc d'essai (3.6) est concluant : `powerj` démarré dans `~`, `cd dev/projet`, puis
-  `Files.readString(Path.of("notes.txt"))` lit `~/dev/projet/notes.txt` ; `Path.of("notes.txt").toString()` donne
-  `notes.txt` ; `Path.of("/opt").resolve(Path.of("x"))` donne `/opt/x`.
+- `powerj` démarré dans `~`, `cd dev/projet`, puis `Files.readString(Path.of("notes.txt"))` lit
+  `~/dev/projet/notes.txt` ; `Path.of("notes.txt").toString()` donne `notes.txt` ;
+  `Path.of("notes.txt").toAbsolutePath()` donne `~/dev/projet/notes.txt` ; `Path.of("/opt").resolve(Path.of("x"))`
+  donne `/opt/x` ; `new File("notes.txt").exists()` est faux s'il n'y a pas de `notes.txt` dans `~`.
+- Le banc d'essai de 3.6, refait avec la réalisation, ne coûte pas plus que le prototype sous Linux (environ +9 % sur
+  `ls -r`) ; il est refait aussi sous Windows et macOS.
+- La documentation explique les points de 3.7, avec les chiffres mesurés sur les trois systèmes.
 - `$(cd sub && sh -c 'echo $PWD')` affiche le chemin de `sub`.
 
 ## 5. Impacts (autres features, compatibilité, migration)
@@ -242,10 +278,15 @@ répertoire de travail à 6 niveaux sous la racine) :
 - **Feature 36 et suivantes (commandes natives)** : `PWD` et `OLDPWD` dans l'environnement de chaque commande lancée.
 - **Feature 48 (`env`)** : `PWD` et `OLDPWD` gérés par PowerJ, refusés par `env --set` et `env --unset`.
 - **Feature 11 (sous-shell)** : un `cd` dans `$( … )` ne change pas le répertoire du shell.
-- **Feature 30 et suivantes (interop Java)** : les chemins relatifs des appels Java suivent `$cwd` (3.4).
-- **Feature 67 (architecture)** : le `FileSystemProvider` par défaut et son banc d'essai (3.4, 3.6).
+- **Feature 30 et suivantes (interop Java)** : les chemins relatifs des appels Java suivent `$cwd` (3.4) ; leur
+  documentation reprend 3.7.
+- **Feature 42 (`ls`)** : à voir, calculer une seule fois la clé de tri de chaque entrée ; demander
+  `getFileName().toString().toLowerCase()` à chaque comparaison coûte cher, avec ou sans l'enveloppe (3.6).
+- **Feature 67 (architecture)** : le `FileSystemProvider` par défaut (3.4) ; son prototype et son banc d'essai sont
+  dans la branche `bench_filesystem` (3.6).
+- **Feature 68 (exigences non fonctionnelles)** : le coût accepté de l'enveloppe, et son banc d'essai à refaire sur
+  les trois systèmes (3.6).
 
 ## 6. Questions ouvertes
 
-- **05-D6** : sous Linux, le banc d'essai dépasse le seuil (+9 %, 3.6). Selon la règle, PowerJ garde le comportement
-  v1, documenté ; à confirmer.
+Aucune.
