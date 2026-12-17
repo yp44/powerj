@@ -178,20 +178,24 @@ Avant l'implémentation, un prototype mesure le coût de 3.4 :
 
 Le prototype et les scripts sont dans [`bench/cwd-filesystem`](bench/cwd-filesystem/README.md).
 
-**Résultats sous Linux** (2026-12-17 ; VM partagée à 4 vCPU, Linux 6.18, OpenJDK 25.0.5, PowerJ v1 en 92b04f6) :
+**Résultats sous Linux** (2026-12-17 ; VM partagée à 4 vCPU, Linux 6.18, OpenJDK 25.0.5, PowerJ v1 en 92b04f6,
+répertoire de travail à 6 niveaux sous la racine) :
 
 | Mesure | Sans | Avec | Écart (intervalle à 95 %) |
 | --- | --- | --- | --- |
 | `$x = ls -r arbre` (101 000 entrées), temps écoulé, 30 lancements | 226 ms | 246 ms | **+9 %** (+5 à +13 %) |
 | idem, CPU du processus | 251 ms | 269 ms | +7 % (+3 à +12 %) |
-| `Files.walk`, puis parcours qui lit les attributes, `arbre` relatif, CPU du thread, 5 lancements | 318 ms | 329 ms | +3 % (bruit) |
-| idem, chemin absolu | 345 ms | 313 ms | −9 % (bruit) |
+| `Files.walk`, puis parcours qui lit les attributes, `arbre` relatif, temps écoulé, 10 lancements | 275 ms | 315 ms | +15 % (+11 à +18 %) |
+| idem, chemin absolu | 304 ms | 311 ms | +2 % (0 à +5 %) |
 | mémoire allouée par ce parcours, relatif / absolu | 59 / 69 Mo | 77 / 77 Mo | +31 % / +12 % |
 
-- Le coût vient de l'enveloppe de chaque `Path` : `getFileName()`, `resolve()`… créent un objet de plus, et chaque
-  opération sur un fichier passe par une indirection. Une première version, qui résolvait le chemin relatif à chaque
-  opération, coûtait +15 à +35 % sur le parcours Java ; garder le chemin résolu dans le `Path` a donné les chiffres
-  ci-dessus.
+- Sans l'enveloppe, le système résout un chemin relatif à partir du répertoire courant du processus : le parcours de
+  `arbre` prend 10 % de moins que celui de son chemin absolu, sans doute parce que le noyau a moins de dossiers à
+  traverser pour chaque fichier. La JVM ne peut pas changer le répertoire courant du processus : l'enveloppe donne
+  toujours au système un chemin absolu, et perd cet avantage. C'est l'essentiel de l'écart ; le coût propre de
+  l'enveloppe, visible sur le chemin absolu, est de 2 %. L'écart dépend donc de la profondeur du répertoire courant.
+- Une première version, qui résolvait le chemin relatif à chaque opération, coûtait 15 à 35 % de plus ; garder le
+  chemin résolu dans le `Path` a donné les chiffres ci-dessus.
 - `ls` trie les entrées par nom et demande `getFileName()` à chaque comparaison. Si l'enveloppe garde ce nom dans le
   `Path`, `ls -r` devient plus rapide avec elle (−3 %, de −6 à −1 %, 40 lancements) et alloue moitié moins (77 Mo au
   lieu de 144), mais le CPU du processus augmente de 13 % (+8 à +18 %) : les 101 000 `Path` gardés dans `$x` sont plus
