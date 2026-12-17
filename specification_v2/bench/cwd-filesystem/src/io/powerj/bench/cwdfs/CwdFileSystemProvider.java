@@ -45,6 +45,9 @@ import java.util.concurrent.ExecutorService;
  * <p>
  * The code avoids lambdas and streams: the JDK loads this class while it starts, before everything that a lambda needs
  * is ready.
+ * <p>
+ * {@code -Dio.powerj.bench.cwdfs.nameCache=false} turns off the cache of {@link Path#getFileName()}, for a fair
+ * comparison with the platform's provider, which has none.
  */
 public final class CwdFileSystemProvider extends FileSystemProvider {
 
@@ -54,6 +57,8 @@ public final class CwdFileSystemProvider extends FileSystemProvider {
     private volatile Path currentDirectory;
     /** Changes at each {@code cd}: a path keeps the platform path it reached while this has not changed. */
     private volatile long directoryVersion;
+    /** Whether a path keeps its {@link Path#getFileName()} (system property {@code io.powerj.bench.cwdfs.nameCache}). */
+    final boolean nameCache;
 
     private static volatile CwdFileSystemProvider instance;
 
@@ -64,6 +69,7 @@ public final class CwdFileSystemProvider extends FileSystemProvider {
         this.fileSystem = new CwdFileSystem(this, platform);
         String start = System.getProperty("user.dir");
         this.currentDirectory = platform.getPath(start).toAbsolutePath();
+        this.nameCache = !"false".equals(System.getProperty("io.powerj.bench.cwdfs.nameCache"));
         instance = this;
     }
 
@@ -499,6 +505,9 @@ public final class CwdFileSystemProvider extends FileSystemProvider {
 
         @Override
         public Path getFileName() {
+            if (!fileSystem.provider.nameCache) {
+                return wrap(platform().getFileName());
+            }
             Path name = fileName;
             if (name == null) {
                 name = wrap(platform().getFileName());
