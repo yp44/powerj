@@ -91,7 +91,19 @@ configuration de PowerJ.
 
 ## 2. Décision et justification
 
-*À rédiger après la discussion.*
+Décisions prises le 2026-12-17 :
+
+| # | Décision | Justification |
+|---|---|---|
+| 06-D1 | **`~` est développé dans le nom d'une commande**, comme dans bash : `~/bin/outil.sh` lance `/home/yves/bin/outil.sh`. | Rien d'autre ne commence par `~/` à cet endroit ; c'est l'usage de bash. |
+| 06-D2 | **`~nom` ne désigne pas le dossier d'un autre compte** (pas de `~root` comme dans bash) : `~nom` devient `<dossier personnel>/nom` si ce fichier ou ce dossier existe (`~Documents` donne `/home/yves/Documents`), sinon il reste tel quel. | Un raccourci utile ; Java n'a pas d'API pour le dossier d'un autre compte. |
+| 06-D3 | **Pas de `~+` ni de `~-`**. | `$cwd` et `cd -` suffisent. |
+| 06-D4 | **Après le premier `=` d'un mot sans guillemets**, `~` est développé si le résultat est un fichier ou un dossier qui existe : `--settings=~/.m2/settings.xml` donne `--settings=/home/yves/.m2/settings.xml`. | Les options `--opt=chemin` des programmes natifs ; la condition d'existence laisse en paix un `~` qui n'est pas un chemin. |
+| 06-D5 | **Une seule définition du dossier personnel** : `HOME`, sinon `USERPROFILE`, sinon `user.home`, relue à chaque usage, pour `~`, le prompt (01-D9), la complétion, `protected-paths` et `$home`. Le dossier de configuration `~/.powerj` est sous ce dossier personnel tel qu'il est au démarrage (sauf avec `POWERJ_HOME`). | Un seul « dossier personnel » ; `HOME` est celui que l'utilisateur et les autres outils (bash, git) connaissent. |
+| 06-D6 | **`$home` reste**, variable automatique en lecture seule comme `$cwd` (D-12) : toujours le même `Path` que `~`. | Pour écrire le dossier personnel dans une expression Java, où `~` est l'opérateur de complément : `$home.resolve("notes.txt")`. |
+| 06-D7 | **Les séparateurs sont ceux des chemins Java** : `~/` partout ; `~\` seulement sous Windows, où Java accepte `/` et `\`. Sous Linux et macOS, `\` est un caractère de nom de fichier : `~\x` y est un `~nom` (06-D2). | Comme Java. |
+| 06-D8 | **Une string que PowerJ convertit en `Path` n'est pas développée** : `Files.readString("~/notes.txt")` cherche `~/notes.txt` dans `$cwd`. La documentation le dit et donne `$home.resolve("notes.txt")`. | Une string est littérale. |
+| 06-D9 | **La complétion suit l'expansion** : elle ne complète dans le dossier personnel que ce que l'expansion y développe. | Ce que Tab propose doit être ce que la ligne fera. |
 
 ## 3. Spécification v2
 
@@ -107,40 +119,33 @@ configuration de PowerJ.
 - **Feature 05 (répertoire courant)** : `cd ~`, `cd` sans argument.
 - **Feature 09 (mode non interactif)** : `~` dans l'option `--cd`.
 - **Feature 15 (complétion)** : les chemins qui commencent par `~`.
-- **Feature 18 (résolution des commandes)** : `~` dans le nom d'une commande (question 1).
-- **Feature 25 (variables)** : `$home` (question 5).
+- **Feature 18 (résolution des commandes)** : `~` dans le nom d'une commande (06-D1).
+- **Feature 25 (variables)** : `$home` en lecture seule, égal à `~` (06-D6).
 - **Feature 26 (littéraux, strings et mots)** : `~` dans les mots composés.
 - **Feature 29 (redirections)** : `~` dans la cible.
 - **Feature 41 (arguments et jokers)** : `~` puis les jokers.
 - **Feature 55 (opérations sur les fichiers)** : `~` dans `protected-paths`.
-- **Feature 65 (configuration)** : le dossier `~/.powerj` (question 5).
+- **Feature 48 (`env`)** : `HOME` relatif (question 5).
+- **Feature 65 (configuration)** : `~/.powerj` sous le dossier personnel du démarrage, `HOME` d'abord (06-D5).
 
 ## 6. Questions ouvertes
 
-1. **`~` dans le nom d'une commande** : le développer, comme bash (`~/bin/outil.sh`, `~/.local/bin/x`) ?
-   Je propose oui : rien d'autre ne peut commencer par `~/` à cet endroit.
-2. **`~user`** (`~root`, le dossier d'un autre compte) : le garder tel quel comme en v1, ou le développer comme bash ?
-   Java n'a pas d'API pour le dossier d'un autre compte ; sous Linux et macOS, il faudrait lire la base des comptes du
-   système, et sous Windows il n'y a pas d'équivalent simple. Je propose de le garder tel quel.
-3. **`~+` et `~-`** (le répertoire courant et le précédent, dans bash) : les ajouter ? `~+` double `$cwd` ; `~-`
-   servirait à `cp ~-/x .` après un `cd`. Je propose non, `cd -` suffit.
-4. **Après `=`** : développer `~` dans `x=~/bin` et `--prefix=~/x` ?
-   - (a) Non, comme en v1.
-   - (b) Comme bash : seulement dans un mot de la forme `nom=~…` (`x=~/bin`), pas dans `--prefix=~/x`.
-   - (c) Après le premier `=` de tout mot sans guillemets, si `~` est suivi de `/` ou termine le mot :
-     `--prefix=~/x` donne `--prefix=/home/yves/x` (c'est l'option `MAGIC_EQUAL_SUBST` de zsh).
+1. **`~nom/…`** (06-D2) : vérifier l'existence du seul premier nom (`<dossier personnel>/nom`), pour que
+   `~docs/nouveau.txt` marche quand `docs` existe, ou celle du chemin entier ? Je propose le premier nom.
+2. **Un fichier `~nom` dans le répertoire courant** (fichiers temporaires d'Office `~$rapport.docx`,
+   `~WRL0001.tmp`…) : si `./~nom` existe et que `<dossier personnel>/nom` existe aussi, lequel ? Je propose le fichier
+   du répertoire courant (pas de développement) ; entre guillemets, `"~nom"` reste de toute façon littéral.
+3. **Portée de la condition d'existence** :
+   - (a) Seulement pour `~nom` (06-D2) et après `=` (06-D4) ; `~` et `~/…` au début d'un mot sont toujours
+     développés, sans condition.
+   - (b) Partout, `~/…` au début d'un mot compris.
 
-   Je propose (c), utile pour les options `--opt=chemin` des programmes natifs.
-5. **Une seule définition du dossier personnel** : `HOME`, puis `USERPROFILE`, puis `user.home`, relue à chaque usage,
-   pour `~`, le prompt, la complétion, `protected-paths` et `$home`, qui vaudrait toujours la même chose que `~` ?
-   Faut-il garder `$home`, ou le mettre dans `$powerj` (D-06) ? Et `~/.powerj` : sous ce dossier personnel tel qu'il est
-   au démarrage, ou toujours sous `user.home` comme en v1 ?
-6. **`HOME` relatif** : l'ignorer (passer à `USERPROFILE`, puis `user.home`), le résoudre par rapport à `$cwd` au
-   moment de l'usage, ou faire comme la v1 (par rapport au répertoire de démarrage) ? Je propose de l'ignorer : un
-   dossier personnel qui change avec `cd` n'a pas de sens.
-7. **`~\`** : le garder seulement sous Windows, et ne développer que `~/` sous Linux et macOS ? Je propose oui.
-8. **Une string que PowerJ convertit en `Path`** (`Files.readString("~/notes.txt")`) : pas de développement, comme en
-   v1, puisqu'une string est littérale ? Je propose de le confirmer et de le documenter, avec la bonne écriture :
-   `$home.resolve("notes.txt")` (si `$home` suit `~`, question 5).
-9. **Complétion** : ne compléter sous le dossier personnel que ce que l'expansion développe (`~/`, et `~\` sous
-   Windows) ? Je propose oui.
+   Je propose (a) : avec (b), `touch ~/nouveau.txt`, `"x" > ~/out.txt` et `mkdir ~/projet` ne verraient pas le
+   dossier personnel, puisque le fichier n'existe pas encore.
+4. **Après `=`, l'existence de quoi** : du chemin entier, ou du chemin ou de son dossier parent ? Avec le chemin entier,
+   `--prefix=~/nouveau` (un dossier que le programme va créer) n'est pas développé : le programme reçoit `~/nouveau` et
+   crée `./~/nouveau`. Je propose « le chemin ou son dossier parent existe ».
+5. **`HOME` relatif** : l'ignorer à l'usage (passer à `USERPROFILE`, puis `user.home`) et refuser
+   `env --set HOME docs` avec `env: HOME must be an absolute path` ? Je propose oui.
+6. **Complétion de `~nom`** (06-D2, 06-D9) : `ls ~Do<Tab>` complète avec les noms du dossier personnel, en gardant la
+   forme tapée (`~Documents/`) ? Je propose oui.
