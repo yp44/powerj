@@ -94,10 +94,11 @@ Décisions prises le 2026-12-18 :
 | 07-D1 | **Ce qui reste comme en v1** : le nom et l'emplacement (`~/.powerj/profile.pj`, ou `POWERJ_HOME`), la lecture en UTF-8 avec le BOM ignoré, le fichier absent sans message, les lignes du profil hors de l'historique, les erreurs préfixées par `profile.pj:<ligne>:` sans arrêter le profil, `--no-profile`. | Le fonctionnement de la v1 convient. |
 | 07-D2 | **Nouvelle commande interne `source <fichier>`** : elle exécute les commandes d'un fichier `.pj` dans la session courante ; ce qu'il définit reste (variables, `import`, `env --set`, `cd`, handlers), comme `source` de bash. `source $powerj.profile` relance le profil après une modification. Ses détails se décident avec la feature 09. | Relancer le profil sans redémarrer PowerJ ; partager des réglages entre scripts. |
 | 07-D3 | **Un profil lent bloque le premier prompt**, comme le `.bashrc` de bash ; c'est accepté. Au-delà d'une durée réglée dans le fichier de configuration de PowerJ (feature 65), une indication s'affiche une seule fois : `profile.pj is still running: press Ctrl+C to skip the rest`. | L'utilisateur sait pourquoi le prompt n'arrive pas et comment passer. La durée est dans le fichier de configuration, pas dans `$powerj`, puisque `$powerj` se règle justement dans le profil. |
-| 07-D4 | **Le mode non interactif n'exécute jamais le profil**, comme en v1. Un script qui en a besoin écrit `source $powerj.profile` (07-D2). | Un script donne le même résultat quel que soit le profil de celui qui le lance. |
+| 07-D4 | **Le mode non interactif n'exécute jamais le profil**, comme en v1 : ni `powerj -c "<ligne>"`, ni `powerj script.pj`, ni `commandes | powerj -c`, qui lit ses commandes sur stdin (07-D8). Un script ou des commandes qui en ont besoin commencent par `source $powerj.profile` (07-D2) : `echo 'source $powerj.profile; ls' | powerj -c`. | Un script donne le même résultat quel que soit le profil de celui qui le lance. |
 | 07-D5 | **Ce que renvoient les commandes du profil s'affiche comme au prompt**, comme les sorties des commandes d'un `.bashrc`. Pour taire une valeur : l'affecter à une variable (`$d = Files.createDirectories($cache)`) ou la rediriger (feature 29). | Le profil se comporte comme des lignes tapées. |
 | 07-D6 | **Le fichier n'est jamais créé automatiquement**. La documentation donne un exemple, et `$powerj.profile` le chemin où l'écrire. | Un modèle copié une fois ne suivrait pas les versions suivantes. |
 | 07-D7 | **Pas de profil commun à tous les comptes**. | Pas de besoin en v2. |
+| 07-D8 | **Entrée qui n'est pas un terminal** : `commandes | powerj` (ou `powerj < commandes.txt`), sans `-c`, fonctionne comme en v1 : le shell est interactif, il affiche le prompt et exécute le profil. Pour exécuter des commandes reçues sur stdin sans prompt ni profil : `commandes | powerj -c`, `-c` sans ligne (feature 09). | Deux usages distincts, choisis par l'option `-c`. |
 
 ## 3. Spécification v2
 
@@ -114,7 +115,9 @@ Décisions prises le 2026-12-18 :
 - **Feature 02 (saisie multi-ligne)** : le regroupement des lignes du profil.
 - **Feature 03 (Ctrl+C)** et **feature 04 (sortie)** : Ctrl+C et `exit` dans le profil.
 - **Feature 09 (mode non interactif)** : pas de profil (07-D4), `--no-profile` ; la commande `source` (07-D2), qui doit
-  pouvoir relancer le profil comme au démarrage (une erreur n'arrête pas les lignes suivantes).
+  pouvoir relancer le profil comme au démarrage (une erreur n'arrête pas les lignes suivantes) ; `-c` sans ligne, qui
+  lit ses commandes sur stdin (07-D8) ; les options de `powerj` derrière `-c` (`powerj -c ls --no-profile`), proposées
+  le 2026-12-18, à concilier avec `$args`.
 - **Feature 10 (handlers)** : les handlers déclarés dans le profil, `err` et `int` pendant le profil.
 - **Feature 13 (historique)** : les lignes du profil n'y vont pas.
 - **Feature 29 (redirections)** : taire une valeur du profil par une redirection (07-D5).
@@ -123,14 +126,7 @@ Décisions prises le 2026-12-18 :
 
 ## 6. Questions ouvertes
 
-1. **Entrée qui n'est pas un terminal** : quand on lance `powerj` en lui donnant ses lignes par un pipe ou un fichier
-   au lieu du clavier (depuis bash, `cat commandes.txt | powerj` ou `powerj < commandes.txt`, ou
-   `ssh serveur powerj < install.txt`), PowerJ lit ces lignes comme si elles étaient tapées. En v1, il exécute alors
-   le profil, et affiche même le prompt avant chaque résultat ; bash, dans ce cas, n'exécute pas son `.bashrc` et
-   n'affiche pas de prompt. Faut-il exécuter le profil dans ce cas ? Je propose non : personne ne tape, et le résultat
-   ne doit pas dépendre du profil du compte qui lance la commande (sur un serveur, dans un CI) ; le reste (le prompt…)
-   se décidera avec la feature 09.
-2. **Réglage de la durée avant l'indication** (07-D3) : je propose la clé `profile.hintDelay` de `config.properties`,
+1. **Réglage de la durée avant l'indication** (07-D3) : je propose la clé `profile.hintDelay` de `config.properties`,
    une durée Java (`PT2S`, ce que `Duration.toString()` affiche et que `Duration.parse` lit), 2 s par défaut, entre 0
    et 60 s, `PT0S` pour ne jamais afficher l'indication ; une valeur invalide est signalée au démarrage et la valeur par
    défaut s'applique. D'accord ?
