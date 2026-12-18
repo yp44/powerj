@@ -87,7 +87,17 @@ le démarrage affiche `bonjour depuis le profil`, puis `profile.pj:5: unknown co
 
 ## 2. Décision et justification
 
-*À rédiger après la discussion.*
+Décisions prises le 2026-12-18 :
+
+| # | Décision | Justification |
+|---|---|---|
+| 07-D1 | **Ce qui reste comme en v1** : le nom et l'emplacement (`~/.powerj/profile.pj`, ou `POWERJ_HOME`), la lecture en UTF-8 avec le BOM ignoré, le fichier absent sans message, les lignes du profil hors de l'historique, les erreurs préfixées par `profile.pj:<ligne>:` sans arrêter le profil, `--no-profile`. | Le fonctionnement de la v1 convient. |
+| 07-D2 | **Nouvelle commande interne `source <fichier>`** : elle exécute les commandes d'un fichier `.pj` dans la session courante ; ce qu'il définit reste (variables, `import`, `env --set`, `cd`, handlers), comme `source` de bash. `source $powerj.profile` relance le profil après une modification. Ses détails se décident avec la feature 09. | Relancer le profil sans redémarrer PowerJ ; partager des réglages entre scripts. |
+| 07-D3 | **Un profil lent bloque le premier prompt**, comme le `.bashrc` de bash ; c'est accepté. Au-delà d'une durée réglée dans le fichier de configuration de PowerJ (feature 65), une indication s'affiche une seule fois : `profile.pj is still running: press Ctrl+C to skip the rest`. | L'utilisateur sait pourquoi le prompt n'arrive pas et comment passer. La durée est dans le fichier de configuration, pas dans `$powerj`, puisque `$powerj` se règle justement dans le profil. |
+| 07-D4 | **Le mode non interactif n'exécute jamais le profil**, comme en v1. Un script qui en a besoin écrit `source $powerj.profile` (07-D2). | Un script donne le même résultat quel que soit le profil de celui qui le lance. |
+| 07-D5 | **Ce que renvoient les commandes du profil s'affiche comme au prompt**, comme les sorties des commandes d'un `.bashrc`. Pour taire une valeur : l'affecter à une variable (`$d = Files.createDirectories($cache)`) ou la rediriger (feature 29). | Le profil se comporte comme des lignes tapées. |
+| 07-D6 | **Le fichier n'est jamais créé automatiquement**. La documentation donne un exemple, et `$powerj.profile` le chemin où l'écrire. | Un modèle copié une fois ne suivrait pas les versions suivantes. |
+| 07-D7 | **Pas de profil commun à tous les comptes**. | Pas de besoin en v2. |
 
 ## 3. Spécification v2
 
@@ -103,33 +113,24 @@ le démarrage affiche `bonjour depuis le profil`, puis `profile.pj:5: unknown co
   (01-D13).
 - **Feature 02 (saisie multi-ligne)** : le regroupement des lignes du profil.
 - **Feature 03 (Ctrl+C)** et **feature 04 (sortie)** : Ctrl+C et `exit` dans le profil.
-- **Feature 09 (mode non interactif)** : pas de profil, `--no-profile` ; un éventuel `source` (question 3).
+- **Feature 09 (mode non interactif)** : pas de profil (07-D4), `--no-profile` ; la commande `source` (07-D2), qui doit
+  pouvoir relancer le profil comme au démarrage (une erreur n'arrête pas les lignes suivantes).
 - **Feature 10 (handlers)** : les handlers déclarés dans le profil, `err` et `int` pendant le profil.
 - **Feature 13 (historique)** : les lignes du profil n'y vont pas.
-- **Feature 65 (configuration)** : l'emplacement du fichier.
+- **Feature 29 (redirections)** : taire une valeur du profil par une redirection (07-D5).
+- **Feature 65 (configuration)** : l'emplacement du fichier ; la clé de `config.properties` qui règle la durée avant
+  l'indication d'un profil lent (07-D3, question 2).
 
 ## 6. Questions ouvertes
 
-1. **Ce qui reste comme en v1** : le nom et l'emplacement (`~/.powerj/profile.pj`, `POWERJ_HOME`), UTF-8 avec BOM
-   ignoré, fichier absent sans message, lignes hors de l'historique, erreurs préfixées par `profile.pj:<ligne>:` sans
-   arrêter le profil, `--no-profile`. D'accord pour tout garder ?
-2. **Entrée qui n'est pas un terminal** (`commandes | powerj`, sans `-c`) : exécuter le profil quand même, comme en
-   v1, ou seulement quand l'entrée est un terminal, comme bash pour `.bashrc` ? Je propose seulement avec un terminal ;
-   ce que fait `commandes | powerj` pour le reste (prompt, etc.) se décidera avec la feature 09.
-3. **Relancer le profil** : ajouter une commande interne `source <fichier>`, qui exécute les commandes d'un fichier
-   `.pj` dans la session courante, comme `source` de bash ? `source $powerj.profile` relancerait le profil après une
-   modification, et un script pourrait partager des réglages. Je propose oui, les détails avec la feature 09.
-4. **Mode non interactif** : le profil ne s'y exécute jamais, comme en v1 ? Je propose oui ; avec la question 3, un
-   script qui en a besoin écrit `source $powerj.profile`.
-5. **Profil lent** : afficher une indication s'il dure, comme 03-D6 pour Ctrl+C, par exemple après 2 s :
-   `profile.pj is still running: press Ctrl+C to skip the rest` ? Je propose oui, une seule fois.
-6. **Valeurs affichées** : afficher ce que renvoient les commandes du profil, comme au prompt (v1), ou ne rien afficher
-   sauf les erreurs et ce que les commandes natives écrivent elles-mêmes ? Je propose de garder la v1 : le profil se
-   comporte comme des lignes tapées ; la documentation montre comment taire une valeur (l'affecter à une variable,
-   `$d = Files.createDirectories($cache)`).
-7. **Fichier absent** : le créer au premier lancement avec des exemples en commentaires (prompt, `import`,
-   `env --set`, `on-event`), comme `protected-paths`, ou ne rien créer, comme en v1 ? Je propose de ne rien créer : un
-   modèle copié une fois ne suivrait pas les versions suivantes ; la documentation donne l'exemple, et
-   `$powerj.profile` le chemin où l'écrire.
-8. **Profil commun à tous les comptes** (par exemple `/etc/powerj/profile.pj`, ou un fichier du dossier
-   d'installation) : en v2 ou pas ? Je propose non.
+1. **Entrée qui n'est pas un terminal** : quand on lance `powerj` en lui donnant ses lignes par un pipe ou un fichier
+   au lieu du clavier (depuis bash, `cat commandes.txt | powerj` ou `powerj < commandes.txt`, ou
+   `ssh serveur powerj < install.txt`), PowerJ lit ces lignes comme si elles étaient tapées. En v1, il exécute alors
+   le profil, et affiche même le prompt avant chaque résultat ; bash, dans ce cas, n'exécute pas son `.bashrc` et
+   n'affiche pas de prompt. Faut-il exécuter le profil dans ce cas ? Je propose non : personne ne tape, et le résultat
+   ne doit pas dépendre du profil du compte qui lance la commande (sur un serveur, dans un CI) ; le reste (le prompt…)
+   se décidera avec la feature 09.
+2. **Réglage de la durée avant l'indication** (07-D3) : je propose la clé `profile.hintDelay` de `config.properties`,
+   une durée Java (`PT2S`, ce que `Duration.toString()` affiche et que `Duration.parse` lit), 2 s par défaut, entre 0
+   et 60 s, `PT0S` pour ne jamais afficher l'indication ; une valeur invalide est signalée au démarrage et la valeur par
+   défaut s'applique. D'accord ?
