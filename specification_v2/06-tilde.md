@@ -99,13 +99,14 @@ Décisions prises le 2026-12-17 :
 | 06-D2 | **`~nom` n'est jamais développé** : ni le dossier d'un autre compte (`~root` dans bash), ni un nom du dossier personnel ; `~Documents` reste `~Documents`. `~` n'est développé que **seul ou suivi d'un séparateur** (06-D7), **au début d'un mot** ou après le premier `=` (06-D4) : `aa~ee` reste tel quel. | Une seule forme, sans ambiguïté avec un fichier dont le nom commence par `~` (`~$rapport.docx` d'Office) ; Java n'a pas d'API pour le dossier d'un autre compte. |
 | 06-D3 | **Pas de `~+` ni de `~-`**. | `$cwd` et `cd -` suffisent. |
 | 06-D4 | **Après le premier `=` d'un mot sans guillemets**, `~` est développé comme au début d'un mot : `--prefix=~/nouveau` donne `--prefix=/home/yves/nouveau`, `--settings=~/.m2/settings.xml` donne `--settings=/home/yves/.m2/settings.xml`. | Les options `--opt=chemin` des programmes natifs. |
-| 06-D5 | **Une seule définition du dossier personnel : la variable `HOME` de la session**, relue à chaque usage, pour `~`, le prompt (01-D9), la complétion, `protected-paths` et `$home`. **Au démarrage, PowerJ crée `HOME` avec la valeur de `user.home`** (s'il n'existe pas, ou toujours : question 1). Le dossier de configuration `~/.powerj` est sous le dossier personnel du démarrage (sauf avec `POWERJ_HOME`). | Un seul « dossier personnel », celui que l'utilisateur, bash et les autres outils (git…) connaissent ; `user.home` le donne quand l'environnement ne le donne pas (Windows). |
-| 06-D6 | **`$home` reste**, variable automatique en lecture seule comme `$cwd` (D-12) : toujours le même `Path` que `~`. | Pour écrire le dossier personnel dans une expression Java, où `~` est l'opérateur de complément : `$home.resolve("notes.txt")`. |
+| 06-D5 | **Une seule définition du dossier personnel : la variable d'environnement `HOME` de la session**, relue à chaque usage, pour `~`, `$home`, le prompt (01-D9), la complétion et `protected-paths`. **Au démarrage, PowerJ remplace toujours `HOME` par la valeur de `user.home`**, même s'il en reçoit un : `HOME=/tmp/essai powerj` ou `sudo -E powerj` n'y changent rien (`~` est `/root` sous `sudo -E`) ; pour isoler la configuration, il reste `POWERJ_HOME`. Les commandes natives reçoivent ce `HOME`, sous Windows aussi. Le dossier de configuration `~/.powerj` est sous le dossier personnel du démarrage (sauf avec `POWERJ_HOME`). | Un seul « dossier personnel », celui du compte qui lance PowerJ, que bash et les autres outils (git…) trouvent ensuite dans `HOME`. |
+| 06-D6 | **`$home` et `HOME` sont liés** : `$home` est un `Path` en lecture seule, comme `$cwd` (D-12), qui est toujours la valeur de `HOME`, absolue (06-D11). On change le dossier personnel par `env --set HOME …` et `$home` suit aussitôt ; `$home = …` est refusé. `~` est `$home` (si le dossier existe, 06-D10). `System.getenv("HOME")` donne l'environnement de départ du processus (une JVM ne peut pas changer le sien, feature 48), pas `$home` : la documentation conseille `$home`. | Une seule source, `HOME`, que les commandes natives voient aussi ; `$home` sert dans une expression Java, où `~` est l'opérateur de complément : `$home.resolve("notes.txt")`. |
 | 06-D7 | **Les séparateurs sont ceux des chemins Java** : `~/` partout ; `~\` seulement sous Windows, où Java accepte `/` et `\`. Sous Linux et macOS, `\` est un caractère de nom de fichier : `~\x` y reste tel quel (06-D2). | Comme Java. |
 | 06-D8 | **Une string que PowerJ convertit en `Path` n'est pas développée** : `Files.readString("~/notes.txt")` cherche `~/notes.txt` dans `$cwd`. La documentation le dit et donne `$home.resolve("notes.txt")`. | Une string est littérale. |
 | 06-D9 | **La complétion suit l'expansion** : `~/Doc<Tab>` complète avec les noms du dossier personnel et garde la forme tapée, `~/Documents/` ; `~Doc<Tab>` ne complète pas dans le dossier personnel (pas de séparateur, 06-D2). | Ce que Tab propose doit être ce que la ligne fera. |
 | 06-D10 | **`~` n'est développé que si le dossier personnel existe** (un dossier, pas un fichier) ; sinon le mot reste tel quel. Le reste du chemin n'a pas à exister : `touch ~/nouveau.txt`, `"x" > ~/out.txt` et `mkdir ~/projet` marchent. bash, lui, développe même quand le dossier n'existe pas. | Ne pas fabriquer un chemin vers un dossier personnel absent. |
-| 06-D11 | **Un `HOME` relatif est accepté, comme dans bash** : `~` est alors `$cwd.resolve($HOME)`, calculé à chaque expansion ; avec `HOME=docs`, `~/x` désigne `docs/x` du répertoire courant, et change de dossier avec `cd`. `env --set HOME docs` est accepté. | Comme bash. Le fichier désigné est le même que dans bash, mais bash laisse le texte relatif (`docs/x`) : question 3. |
+| 06-D11 | **Un `HOME` relatif est accepté, comme dans bash** : `env --set HOME docs` est accepté ; `$home`, et donc `~`, est alors la valeur de `HOME` résolue par rapport à `$cwd`, à chaque usage : avec `HOME=docs`, `~/x` désigne `docs/x` du répertoire courant, et change de dossier avec `cd`. | Comme bash, qui désigne le même fichier mais laisse le texte relatif (`docs/x`) : question 1. |
+| 06-D12 | **Après `env --unset HOME`**, `$home` et `~` sont `user.home`, comme bash, qui prend alors le dossier du compte. `USERPROFILE` ne sert plus : `HOME` existe dès le démarrage (06-D5). | Comme bash ; une étape de moins. |
 
 ## 3. Spécification v2
 
@@ -122,27 +123,18 @@ Décisions prises le 2026-12-17 :
 - **Feature 09 (mode non interactif)** : `~` dans l'option `--cd`.
 - **Feature 15 (complétion)** : les chemins qui commencent par `~`.
 - **Feature 18 (résolution des commandes)** : `~` dans le nom d'une commande (06-D1).
-- **Feature 25 (variables)** : `$home` en lecture seule, égal à `~` (06-D6).
+- **Feature 25 (variables)** : `$home` en lecture seule, lié à `HOME` (06-D6).
 - **Feature 26 (littéraux, strings et mots)** : `~` dans les mots composés.
 - **Feature 29 (redirections)** : `~` dans la cible.
 - **Feature 41 (arguments et jokers)** : `~` puis les jokers.
 - **Feature 55 (opérations sur les fichiers)** : `~` dans `protected-paths`.
-- **Feature 48 (`env`)** : `HOME` créé au démarrage (06-D5) ; un `HOME` relatif est accepté par `env --set` (06-D11).
+- **Feature 48 (`env`)** : `HOME` remplacé par `user.home` au démarrage (06-D5) ; `env --set HOME` change `$home` (06-D6), même avec un chemin relatif (06-D11) ; `System.getenv("HOME")` garde l'environnement de départ.
 - **Feature 36 (commandes natives)** : elles reçoivent le `HOME` de la session, sous Windows aussi (06-D5).
 - **Feature 65 (configuration)** : `~/.powerj` sous le dossier personnel du démarrage, `HOME` d'abord (06-D5).
 
 ## 6. Questions ouvertes
 
-1. **`HOME` au démarrage** (06-D5) : PowerJ le crée avec `user.home`
-   - (a) seulement s'il n'existe pas (Windows en général) ;
-   - (b) toujours, en remplaçant celui qu'il reçoit.
-
-   Je propose (a) : `HOME=/tmp/essai powerj`, un CI ou `sudo -E powerj` gardent le `HOME` choisi, comme bash. Avec
-   (b), `~` est toujours le dossier du compte qui lance PowerJ (`/root` sous `sudo -E`). Dans les deux cas, les
-   commandes natives reçoivent ce `HOME`, sous Windows aussi (git et Emacs, par exemple, le lisent).
-2. **Après `env --unset HOME`** : `~` devient `user.home`, comme bash, qui prend alors le dossier du compte ; et
-   `USERPROFILE` sort de la définition, puisque `HOME` existe dès le démarrage ? Je propose oui.
-3. **Texte d'un `HOME` relatif** (06-D11) : avec `HOME=docs`, bash remplace `~` par le texte `docs` (`echo ~/x`
-   affiche `docs/x`, le programme reçoit `docs/x`) ; `$cwd.resolve($HOME)` donne le chemin absolu
-   (`/home/yves/projet/docs/x`). Même fichier, texte différent. Je propose le chemin absolu, votre règle : le prompt,
-   `$home` et les messages montrent un vrai chemin.
+1. **Texte d'un `HOME` relatif** (06-D11) : avec `HOME=docs`, bash remplace `~/x` par le texte `docs/x`, un chemin
+   relatif que le programme résout lui-même depuis son répertoire courant. La règle de 06-D11 désigne le même fichier
+   mais l'écrit en absolu, `/home/yves/projet/docs/x` : seul change le texte que PowerJ passe aux commandes et affiche
+   (`echo ~`, `$home`, le prompt). Je propose l'absolu : `$home` est alors toujours un chemin absolu, comme `$cwd`.
