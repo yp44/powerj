@@ -118,7 +118,10 @@ Décisions prises le 2026-12-18 :
   pouvoir relancer le profil comme au démarrage (une erreur n'arrête pas les lignes suivantes) ; `-c` sans ligne, qui
   lit ses commandes sur stdin (07-D8). Décidé le 2026-12-18 pour la feature 09 : les options de `powerj` peuvent suivre
   `-c` et sa ligne (`powerj -c ls --no-profile`), et les arguments de `$args` viennent après `--` :
-  `powerj -c "ls $args[0]" --no-profile -- /tmp` exécute `ls /tmp`.
+  `powerj -c "ls $args[0]" --no-profile -- /tmp` exécute `ls /tmp`. Même règle pour un fichier
+  (`powerj deploy.pj -- prod`) ; un mot qui n'est ni une option ni après `--` est refusé
+  (`powerj -c ls /tmp` : `unexpected argument: /tmp (the arguments of the line go after --)`) ; un script dont le nom
+  commence par `-` se lance par `powerj ./-bizarre.pj`.
 - **Feature 10 (handlers)** : les handlers déclarés dans le profil, `err` et `int` pendant le profil.
 - **Feature 13 (historique)** : les lignes du profil n'y vont pas.
 - **Feature 29 (redirections)** : taire une valeur du profil par une redirection (07-D5).
