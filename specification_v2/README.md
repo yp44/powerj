@@ -94,7 +94,7 @@ raccourci, sous-shell, crochet, accolade, superviseur, délai de grâce, arrièr
 | 04 | [Sortie du shell](04-sortie-du-shell.md) | Ctrl+D, `exit [code]`, `System.exit` traité comme `exit`, commandes abandonnées terminées | FR-04, FR-58 | 🔄 Évolue |
 | 05 | [Répertoire courant : `cd`, `pwd`, `$cwd`](05-repertoire-courant.md) | Commandes intégrées `cd`, `cd -`, `pwd` ; répertoire courant propre au shell | FR-04b | 🔄 Évolue |
 | 06 | [Tilde `~`](06-tilde.md) | Expansion de `~` dans les mots sans guillemets, d'après `HOME`, `USERPROFILE`, `user.home` | FR-62 | 🔄 Évolue |
-| 07 | [Profil de démarrage `profile.pj`](07-profil-de-demarrage.md) | Fichier exécuté au démarrage du shell interactif, `--no-profile`, `$profile` | FR-63 | 🗣️ En discussion |
+| 07 | [Profil de démarrage `profile.pj`](07-profil-de-demarrage.md) | Fichier exécuté au démarrage du shell interactif, `--no-profile`, `$profile` | FR-63 | 🔄 Évolue |
 | 08 | [Enchaînement de commandes](08-enchainement-de-commandes.md) | `;`, `&&`, `\|\|`, `&` ; définition du succès d'une commande | FR-04c | ⏳ À discuter |
 | 09 | [Mode non interactif](09-mode-non-interactif.md) | `powerj -c`, scripts `.pj`, `$args`, stdin en pipeline, options `--cd`, `--debug`, `--no-profile`, `--version` | FR-04d | ⏳ À discuter |
 | 10 | [Handlers d'événements `on-event`](10-handlers-d-evenements.md) | Événements `exit`, `int`, `err`, `cd`, `line-start`, `line-end`, `job-end` ; nommage, remplacement, ordre d'exécution | FR-82 | ⏳ À discuter |
