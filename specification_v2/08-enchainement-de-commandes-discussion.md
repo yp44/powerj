@@ -2,21 +2,25 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion |
+| **Statut** | 🗣️ En discussion — revue 1 (2026-12-19) intégrée |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
 ## 0. Mode d'emploi
 
-- Ce document part de la **pseudo-spécification du commanditaire** (§1), recopiée sans changement de fond. Suivent un
-  rappel de la v1 (§2), l'analyse (§3), des propositions de rédaction (§4), les **questions numérotées** (§5) et le
-  journal des décisions (§6).
-- Les réponses se donnent **dans la pull request**, en citant le numéro : `Q4 : b`, `Q9 : oui, mais…`. Chaque
-  réponse est reportée ici : la question passe au journal (§6), et les propositions du §4 sont corrigées en
+- Ce document part de la **pseudo-spécification du commanditaire** (§1), recopiée sans changement de fond. Suivent :
+  un rappel de la v1 (§2), l'analyse (§3), les explications demandées pendant les revues (§4), des comparatifs bash /
+  PowerShell / powerj (§5), des propositions de rédaction (§6), les **questions numérotées** (§7) et le journal des
+  décisions (§8).
+- Les réponses se donnent **dans la pull request**, en citant le numéro (`Q4 : b`) ou en commentant une ligne. Chaque
+  réponse est reportée ici : une décision passe au journal (§8), et les propositions du §6 sont corrigées en
   conséquence.
+- Chaque question porte un statut : ✅ décidée, 🟡 en partie décidée, 🗣️ ouverte.
 - Un numéro de question ne change jamais. Une question nouvelle, née d'une réponse, prend le numéro suivant.
 - Quand il n'y a plus de question ouverte, le résultat est reporté dans la fiche 08 (sections 2 à 4), et ce document
   est supprimé (voir Q0).
+- Les comportements de bash et de PowerShell cités au §5 ont été **vérifiés** sur bash 5.2.21 et PowerShell 7.4.6
+  (Linux), sauf mention « non vérifié ».
 
 ## 1. Pseudo-spécification du commanditaire
 
@@ -127,326 +131,552 @@ Le détail est dans la [fiche 08](08-enchainement-de-commandes.md), §1. Les poi
   automatiques en lecture seule (**D-12**) ; configuration dans `$powerj` (**D-06**) ; saut de ligne = `;` (**02-D5**) ;
   Ctrl+C annule les instructions qui restent (feature 03).
 
+
 ## 3. Analyse
+
+Les points réglés par la revue 1 sont marqués **→ Réglé** ou **→ Réponse**, avec un renvoi.
 
 ### 3.1 Ce qui est bon
 
 - **La précédence est la bonne** : `|` avant `&&`/`||`, et `&&`/`||` de même priorité, de gauche à droite. C'est le
   cas en bash comme en PowerShell 7 : aucune surprise pour l'utilisateur, et c'est déjà le comportement de la v1.
 - **Séparer le statut de la valeur** (la règle d'or) est le bon principe pour un shell objet : une valeur qui passe dans
-  le pipeline est une donnée, pas un code de retour. `$list | map { x -> x > 3 }` émet des booléens qui ne doivent rien
-  décider.
+  le pipeline est une donnée, pas un code de retour (exemple au §4.1).
 - **Un statut commun** aux commandes natives, aux cmdlets et au Java : la v1 répartit cette information entre `$?`,
   `$exit`, `$last` et `$errors`, qui se recouvrent en partie.
 - **L'invariant « pas de rejeu »** est clair, et c'est la seule sémantique réaliste en streaming.
 
 ### 3.2 Contradictions avec des décisions déjà prises
 
-1. **« Préférer `if` / `try-catch` »** (§1, partie 4) : la décision **D-05** exclut `if` et `try` de la v2. Sans eux,
-   `&&` et `||` sont la **seule** façon de brancher dans le shell : la règle d'or n'a plus de contrepoids.
-2. **La règle d'or rend impossible l'idiome actuel** `Files.exists(Path.of("build")) || mkdir build` : `mkdir` ne
-   s'exécute **jamais**, sans aucun message. Combiné à D-05, il ne reste **aucun moyen** de tester une condition Java au
-   niveau du shell. La fiche 08 recommandait l'inverse (question 3 : un `Boolean` testé sert de condition). Il faut
-   choisir, et prévoir un remplaçant si la règle d'or est retenue → **Q2**.
-3. **`$?` devient un record** : `$? ? "" : "✗ "` dans `$powerj.prompt` (feature 01) et toute expression qui lit `$?`
-   comme un booléen échouent, puisque les conditions exigent un `boolean` strict (FR-33). → **Q7**.
-4. **La fiche 08 recommande de garder un pipeline sans `pipefail`** (question 2, à cause de `yes | head`). La matrice
-   du §1 suppose au contraire `pipefail` (« si `A` ou `B` échoue, `C` sauté »). → **Q4**, **Q5**.
+1. **« Préférer `if` / `try-catch` »** (§1, partie 4) : la décision **D-05** exclut `if` et `try` de la v2.
+   **→ Réglé** : pas de structure de contrôle ; une commande interne transforme une condition Java en succès ou échec
+   (08-D1, §4.5, Q2).
+2. **La règle d'or rend impossible l'idiome actuel** `Files.exists(Path.of("build")) || mkdir build`.
+   **→ Réglé** par la même commande : `if { Files.exists(Path.of("build")) } || mkdir build` (nom en discussion, Q2).
+3. **`$?` devient un record**, alors que `$powerj.prompt` lit `$? ? "" : "✗ "`.
+   **→ Réglé** : on écrira `$?.success ? "" : "✗ "` (08-D2).
+4. **La fiche 08 recommande de garder un pipeline sans `pipefail`**, alors que la matrice du §1 le suppose.
+   **→ Réponse** : explication de `pipefail` au §4.2, comparatif au §5.1, question Q4.
 
 ### 3.3 Contradictions internes au texte
 
 1. **`||` et les parenthèses** : la règle de `||` dit que le repli ne reçoit rien « sauf si parenthésé à l'intérieur
-   d'un `|` » ; la ligne `A | (B || C)` de la matrice dit « seul `B` (`C` : rien) ». → **Q12**.
-2. **`&&` « ne coupe pas ce qui a déjà été émis en aval »** : dans `A && B`, il n'y a pas d'aval. Si l'idée est
-   « `B` ne s'exécute pas, mais ce que `A` a déjà affiché reste affiché », c'est à dire ainsi.
-3. **« Objets .NET en powerj »** : ce sont des objets Java.
-4. **`(A || B) || (C && D)`** : la lecture `A -> B (si KO) -> C (si KO) -> D` est trompeuse, `D` ne s'exécute que si
-   `C` **réussit**. « L'échec de `D` coupe la fin » : il n'y a rien après `D`.
+   d'un `|` ». J'avais lu : « dans `A | (B || C)`, `C` reçoit les objets ». **→ Réglé** : le repli ne reçoit
+   **jamais** d'objet du pipe ; dans `A | (B || C)`, seul `B` lit le flux, et `C` s'exécute si `B` échoue (08-D9). La
+   clause « sauf si… » disparaît de la rédaction finale.
+2. **`&&` « ne coupe pas ce qui a déjà été émis en aval »**. **→ Réponse** : explication au §4.3, reformulation
+   proposée en Q24.
+3. **« Objets .NET en powerj »**. **→ Réglé** : les objets qui passent dans le pipe sont des objets Java (tout
+   `Object`, dont les records et les `Map`).
+4. **`(A || B) || (C && D)`** : la flèche `C (si KO) -> D` laissait croire que `D` suit l'échec de `C`. **→ Réglé** :
+   on est d'accord sur la sémantique — `A` ; `B` si `A` échoue ; `C` si `A` et `B` ont échoué ; `D` si `C` a réussi.
+   La matrice sera réécrite en critères d'acceptation (Q22), sans flèches.
 
 ### 3.4 Ce qui manque pour que la spécification soit complète
 
-1. **Le succès d'un pipeline n'est pas défini.** « Reflète le succès ou l'échec selon les règles du shell » renvoie à
-   une règle qui n'est écrite nulle part. Toute la matrice en dépend. → **Q4**.
-2. **Les erreurs non bloquantes** : `ls -r` qui rencontre un dossier interdit affiche une erreur et continue. Est-ce
-   que `ls -r && echo ok` affiche `ok` ? En PowerShell, non (`$?` passe à faux) ; en v1 non plus (code), mais oui selon
-   la spécification v1. Et avec `--on-error silent` ? → **Q3**.
-3. **Le statut des constructions composées** : quel `$?` après `A && B` quand `A` échoue, après `A || B` quand `A`
-   réussit, après un groupe, une affectation, un `&`, un Ctrl+C, une erreur de syntaxe ? → **Q6**.
-4. **Le record proposé** :
-   - des champs qui valent `null` selon `instructionType` : la forme permet des états illégaux ;
-   - `cmdletStatus` : une cmdlet n'a **pas** de code de retour dans le modèle, seulement des erreurs ;
-   - l'enum oublie les commandes internes (`cd`), l'affectation, le sous-shell, l'appel de bloc `$f()`, `&`, Ctrl+C,
-     l'erreur de syntaxe ;
-   - « la dernière commande » d'un pipeline : laquelle ? Il faut un statut par étage (comme `PIPESTATUS` en bash) ;
-   - `ExcutionStatus` est mal orthographié, et `Exception` devrait s'écrire `exception`. → **Q7**, **Q8**.
-5. **La grammaire est incomplète** : la hiérarchie oublie `;`, `&`, le saut de ligne, l'affectation, les redirections
-   et `!`. `$x = A && B` affecte-t-il `A` ou toute la chaîne ? `A && B &` met-il toute la chaîne en arrière-plan ?
-   `A | B > f && C` redirige quoi ? → **Q1**, **Q15**, **Q16**, **Q17**, **Q18**.
-6. **Le groupe `( … )` change de nature** :
-   - en v1 il ne contient qu'un pipeline, et les parenthèses servent aussi aux expressions (`($n > 1)`). Si le groupe
-     accepte `&&`, `($a && $b)` devient ambigu : et logique ou chaîne de commandes ? → **Q9** ;
-   - un `cd` dans un groupe est-il visible après ? → **Q10** ;
-   - le groupe diffuse-t-il ses objets au fil de l'eau ou les rassemble-t-il ? En PowerShell, `( … )` **collecte toute
-     la sortie** avant de la passer : la matrice suppose du streaming, ce qui n'est donc pas « comme PowerShell ». →
-     **Q11**.
-7. **L'arrêt par l'aval** (FR-68b) n'est pas articulé avec les groupes : dans `(A && B) | first 1`, `A` est arrêté
-   par `first`, ce qui n'est pas un échec… donc `B` s'exécute ? → **Q13**.
-8. **Qui arrête qui** quand un étage a une erreur bloquante (« suite coupée », « interruption selon gravité ») :
-   la gravité doit être définie par les deux catégories d'erreurs (bloquante, non bloquante, feature 59). → **Q14**.
-9. **Ctrl+C**, **`$?` lu dans un bloc d'étage**, **handlers `err`** (feature 10) : rien n'est dit. → **Q19**, **Q20**,
-   **Q21**.
+1. **Le succès d'un pipeline n'est pas défini.** **→ Réponse** : ta proposition « le dernier élément exécuté » est
+   complétée et confrontée à `pipefail` au §5.1 (Q4, Q5).
+2. **Les erreurs non bloquantes.** **→ En partie réglé** : le comportement par défaut se règle dans `$powerj`
+   (08-D8) ; reste à dire si une erreur affichée fait échouer l'instruction (Q3) et le nom du réglage (Q25).
+3. **Le statut des constructions composées.** **→ En partie réglé** : `&&`, `||` et groupe (08-D7) ; le reste est au
+   §5.2 (Q6).
+4. **Le record proposé.** **→ Réglé sur le principe** : conçu sans état incohérent, avec la liste des erreurs des
+   cmdlets, et couvrant les commandes internes et l'affectation (08-D3). Proposition au §6.3.
+5. **La grammaire est incomplète.** **→ En partie réglé** : affectation (08-D5) et `&` (08-D6). Redirections : §5.3
+   (Q17). Restent la négation (Q18) et la priorité complète (Q1).
+6. **Le groupe `( … )` change de nature.**
+   - contenu et ambiguïté avec les parenthèses d'expression : Q9 ;
+   - état partagé : **→ Réglé**, un `cd` dans un groupe change le répertoire du shell ; seul `$( … )` travaille sur une
+     copie (08-D4) ;
+   - streaming ou collecte : **→ Réponse** au §4.4 (Q11).
+7. **L'arrêt par l'aval** dans un groupe : Q13.
+8. **Qui arrête qui** sur une erreur bloquante : Q14.
+9. **Ctrl+C**, **`$?` lu dans un bloc**, **handlers `err`** : §5.2, Q19, Q20, Q21.
 
 ### 3.5 Remarques sur la matrice
 
 - **`(A || B) | C`** : `C` reçoit la sortie **partielle** de `A`, **puis** toute celle de `B`. Avec
-  `(curl primaire || curl miroir) | from-json`, on obtient un mélange des deux réponses, donc des données corrompues.
-  C'est la conséquence directe du streaming et du « pas de rejeu » : il faut l'écrire comme un piège connu, dans les
-  invariants (→ **Q11**).
-- **`A | (B && C)`** : « reste non transmis » ne suffit pas. Il faut dire que `A` est **arrêté** quand `B` se termine,
-  sinon `A` reste bloqué sur un pipe plein. Et si `B` est une commande native qui ne lit jamais son entrée ? (→ **Q12**)
-- **La matrice se déduit des règles** : c'est une liste de cas de test, pas une spécification. Je propose qu'elle
-  devienne les critères d'acceptation, avec des commandes concrètes (`sh -c "exit 3"`, `"a"`, `count`), dans le style
-  des autres fiches (→ **Q22**).
+  `(curl primaire || curl miroir) | from-json`, on obtient un mélange des deux réponses. C'est la conséquence directe
+  du streaming et du « pas de rejeu », et la collecte n'y change rien (§4.4) : il faut l'écrire comme un piège connu.
+- **`A | (B && C)`** : il faut dire que `A` est **arrêté** quand `B` se termine, sinon `A` reste bloqué sur un pipe
+  plein. **PowerShell refuse cette forme** (§5.4), bash la permet (Q12).
+- **La matrice se déduit des règles** : je propose qu'elle devienne les critères d'acceptation, avec des commandes
+  concrètes (Q22).
 
-## 4. Propositions de rédaction
+## 4. Explications demandées (revue 1)
 
-Ces propositions suivent mes recommandations du §5 ; elles seront corrigées au fil des réponses.
+### 4.1 « De quel boolean parles-tu ? »
 
-### 4.1 Grammaire (brouillon)
+D'un booléen **produit comme donnée** par le pipeline. Exemple : `$list = [1, 5, 2]`, puis
+`$list | map { x -> x > 3 }` émet trois objets : `false`, `true`, `false`. Ce sont des résultats, pas des statuts.
+Dans `$list | map { x -> x > 3 } && "suite"`, le dernier `false` émis ne doit pas décider si `"suite"` s'exécute.
+C'est la justification de la règle d'or : la valeur ne compte jamais, seule l'exécution compte (08-D1).
+
+### 4.2 Qu'est-ce que `pipefail` ?
+
+En bash, un pipeline `a | b | c` rend par défaut **le code du dernier étage** : `false | true` réussit (vérifié :
+`$?` = 0, `PIPESTATUS` = `1 0`). L'option `set -o pipefail` change la règle : le pipeline échoue **si un étage
+quelconque échoue** (il rend le code du dernier étage en échec) ; `false | true` échoue alors (vérifié : 1).
+
+Exemple parlant, la sauvegarde classique :
+
+```bash
+pg_dump prod | gzip > sauvegarde.gz && rm ancienne-sauvegarde.gz
+```
+
+Si `pg_dump` échoue (base inaccessible), `gzip` compresse une entrée vide **et réussit**. Sans `pipefail`, le
+pipeline réussit : l'ancienne sauvegarde est supprimée, et il ne reste qu'une archive vide. Avec `pipefail`, le
+pipeline échoue, et `rm` ne s'exécute pas.
+
+La même chose en powerj :
+
+```text
+curl -f https://api.exemple.com/clients | from-json | to-csv > clients.csv && "export terminé"
+```
+
+Si `curl` échoue (réseau, HTTP 500), `from-json` ne reçoit rien et réussit, `to-csv` écrit un fichier vide : sans
+`pipefail`, « export terminé » s'affiche quand même.
+
+Le défaut de `pipefail` : `yes | head -1` **échoue** (vérifié : code 141, `PIPESTATUS` = `141 0`), parce que `head`
+ferme le pipe après une ligne et que `yes` meurt de SIGPIPE. Rien ne s'est mal passé : `yes` a simplement été arrêté
+par l'aval. D'où l'exception proposée en Q5.
+
+### 4.3 « `&&` ne coupe pas ce qui a déjà été émis en aval » : ce qui me gêne
+
+Ta phrase, dans la règle de `&&`, parle d'un « aval ». Or dans `A && B`, `A` n'a pas d'aval : sa sortie part à
+l'écran. Je pense que la phrase veut dire l'une de ces deux choses, qu'il vaut mieux écrire telles quelles :
+
+1. **Ce qui est déjà affiché reste affiché** : si `B` échoue, ce que `A` a affiché n'est pas retiré.
+2. **Dans un groupe placé dans un pipe**, `(A && B) | C` : les objets que `A` a émis sont déjà arrivés à `C` quand `B`
+   démarre ; si `B` échoue, ils ne sont pas retirés.
+
+Les deux sont vraies, et ce sont deux cas du même invariant : **un objet émis ne se retire jamais**. Je propose de le
+poser une seule fois dans les invariants, et de retirer la phrase de la règle de `&&` (Q24).
+
+### 4.4 « Quel est l'intérêt de bufferiser les objets d'un groupe ? »
+
+PowerShell rassemble toute la sortie d'un `( … )` avant de la passer (vérifié : avec trois objets émis toutes les
+400 ms, les trois arrivent ensemble à 1,2 s ; sans parenthèses, à 0,4 s, 0,8 s et 1,2 s). Il a trois raisons :
+
+1. **Lire un fichier en entier avant de le réécrire** : `(Get-Content f) | Set-Content f`. En streaming, l'écriture
+   viderait le fichier pendant sa lecture.
+2. **Utiliser le résultat comme une valeur** : `(Get-ChildItem).Count`.
+3. **Garantir que le groupe est terminé** avant que l'étage suivant ne démarre.
+
+En powerj, ces besoins sont déjà couverts autrement : `collect` (feature 47) rassemble explicitement
+(`cat f | collect | … > f`), et un groupe **utilisé comme valeur** (`(ls).size()`) est forcément rassemblé, comme
+toute valeur (FR-31). La collecte ne règle pas non plus le mélange de `(A || B) | C` : ce que `A` a produit avant
+d'échouer est déjà rassemblé. Ses coûts : mémoire, et le premier objet attend la fin du groupe.
+
+**Je recommande donc le streaming pour un groupe placé dans un pipeline**, et la collecte seulement quand le groupe
+sert de valeur (Q11).
+
+### 4.5 La commande `if { … }` : remarques critiques
+
+L'idée est bonne : une commande interne qui réussit si son bloc rend `true`, échoue s'il rend `false`, et n'affiche
+rien, sans faire de powerj un langage. Trois remarques :
+
+1. **`(A && B) || C` n'est pas un si/alors/sinon.** `C` s'exécute aussi quand `B` échoue. Avec
+   `(if { Files.exists(p) } && mvn package) || mkdir build`, un échec de `mvn package` crée le dossier. C'est un piège
+   connu de bash (`a && b || c`, avertissement SC2015 de ShellCheck). Acceptable s'il est documenté ; un vrai
+   si/alors/sinon demanderait une structure que D-05 exclut.
+2. **Le nom `if` promet une structure de contrôle.** Un utilisateur écrira `if { c } { … }` ou cherchera `else`. La
+   commande devra refuser un second bloc avec un message clair. `test` est le nom POSIX de exactement cette commande
+   (`[ -d build ] || mkdir build`) ; il masque `/usr/bin/test`, qui reste joignable par `^test` (feature 18).
+3. **Ce que fait la commande hors du cas nominal** : un bloc qui ne rend pas un `boolean` est une erreur (booléens
+   stricts, FR-33) ; une exception dans le bloc est une erreur ; dans les deux cas, échec et message.
+
+Ma recommandation reste `test`, mais c'est un choix de goût : Q2.
+
+## 5. Comparatifs bash / PowerShell 7 / powerj
+
+✓ = succès, ✗ = échec. « Ta règle » = « un pipeline est en succès si le dernier élément exécuté est en succès »
+(revue 1). « Recommandé » = `pipefail` avec l'exception de l'arrêt par l'aval (Q4 b, Q5 a).
+
+### 5.1 Succès d'un pipeline (Q4)
+
+| # | Cas | bash | bash `pipefail` | PowerShell 7 | Ta règle | Recommandé |
+|---|---|---|---|---|---|---|
+| 1 | `A(✗) \|\| B(✓)` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 2 | `A(✗) \|\| B(✗)` | ✗ | ✗ | ✗ | ✗ | ✗ |
+| 3 | `A(✗) && B` (`B` non exécuté) | ✗ | ✗ | ✗ | ✗ | ✗ |
+| 4 | `A(✓) && B(✗)` | ✗ | ✗ | ✗ | ✗ | ✗ |
+| 5 | `A(✗) ; B(✓)` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6 | `A(✓) \| B(✓)` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 7 | `A(✗) \| B(✓)` — `pg_dump \| gzip` | ✓ | ✗ | ✗ | **✓** | ✗ |
+| 8 | `A(✓) \| B(✗)` | ✗ | ✗ | ✗ | ✗ | ✗ |
+| 9 | `A(✗) \| B(✗)` | ✗ | ✗ | ✗ | ✗ | ✗ |
+| 10 | `A` arrêté par l'aval — `yes \| head -1`, `git log \| first 1` | ✓ | **✗** (141) | ✓ | ✓ | ✓ |
+| 11 | `A` (erreur non bloquante affichée) `\| B(✓)` — `ls -r \| count` | — | — | ✗ | ✓ | ✗ (si Q3 b) |
+| 12 | `A` (erreur bloquante en cours de route) `\| B` | — | — | ✗ | ? | ✗ |
+| 13 | `(A(✗) \|\| B(✓)) \| C(✓)` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 14 | `(A(✗) \|\| B(✗)) \| C(✓)` | ✓ | ✗ | **✓** | **✓** | ✗ |
+| 15 | `(A(✓) && B(✗)) \| C(✓)` | ✓ | ✗ | **✓** | **✓** | ✗ |
+| 16 | `A(✓) \| (B(✗) \|\| C(✓))` | ✓ | ✓ | refusé | ✓ | ✓ |
+| 17 | `A(✗) \| (B(✓) \|\| C)` | ✓ | ✗ | refusé | ✓ | ✗ |
+| 18 | `^grep motif f \| count` sans correspondance (`grep` rend 1) | ✓ | ✗ | ✗ | ✓ | **✗** |
+
+Ce que montre le tableau :
+
+- **Ta règle est le comportement par défaut de bash.** Dans un pipeline, tous les étages s'exécutent en même temps :
+  « le dernier élément exécuté » est l'étage le plus à droite.
+- **Ton dernier exemple la contredit.** Tu écris `(A(fail) || B(fail)) | C(success) => fail` : c'est le cas 14. Avec
+  ta règle, `C` est le dernier élément exécuté et il réussit, donc le pipeline **réussit**. Le `fail` que tu attends
+  est le résultat de `pipefail`. Ce n'est pas non plus un « broken pipe » : un broken pipe, c'est l'aval qui se ferme
+  avant que l'amont ait fini d'écrire (cas 10). Ici, le groupe a fini d'écrire, en échec, et `C` a lu tout ce qu'il y
+  avait.
+- **Ta règle laisse passer le cas 7**, celui de `pg_dump | gzip` et de `curl | from-json` (§4.2).
+- **PowerShell n'est pas cohérent** : un natif en échec en premier étage fait échouer le pipeline (cas 7 : `✗`), mais
+  le même échec dans un groupe ne compte plus (cas 14 et 15 : `✓`). C'est un argument pour une règle explicite et
+  uniforme.
+- **Le prix de la recommandation**, c'est le cas 18 : un natif dont le code non nul ne signale pas une panne
+  (`grep` sans correspondance, `diff` qui trouve des différences) fait échouer le pipeline. On s'en sort avec
+  `(^grep motif f || "") | …` ou avec la cmdlet `grep`, qui n'échoue pas sans correspondance.
+
+### 5.2 Statut des constructions (Q6)
+
+| Cas | bash | PowerShell 7 | powerj (proposition) |
+|---|---|---|---|
+| `A && B`, `A` échoue | code de `A` (1) ; `B` non exécuté | `$?` faux ; `B` non exécuté | statut de `A` (08-D7) |
+| `A \|\| B`, `A` réussit | 0 ; `B` non exécuté | `$?` vrai | statut de `A` (08-D7) |
+| `A ; B` | code de `B` | celui de `B` | statut de `B` |
+| Groupe `(A && B \| C)` | celui de la dernière commande exécutée (dans un sous-shell) | `$?` du groupe | statut de sa dernière instruction exécutée : vrai si `A` et `B \| C` réussissent (08-D7) |
+| `$x = A`, `A` natif en échec | `x=$(exit 3)` → 3 | `$x = bash -c 'exit 3'` → faux | statut de `A` |
+| `$x = false` | `x=false` → 0 | `$x = $false` → vrai | succès (08-D1 : la valeur ne compte pas) |
+| `$x = A`, `A` cmdlet en erreur | — | `$x = Get-Item /nope` → faux | échec (selon Q3) |
+| `$cwd = 1` (affectation refusée, D-12) | variable `readonly` : erreur, code 1 au prompt ; un script s'arrête | variable en lecture seule : erreur, `$?` faux | échec, statut d'une commande interne |
+| `A &` | 0, **même si `A` échoue ensuite** (`false &` → 0 ; `wait $!` → 1) | vrai ; renvoie un objet job (`PSRemotingJob`), même si `A` échoue | succès si `A` a démarré ; sa fin est signalée avant le prompt, avec son code (feature 39) |
+| `A && B &` | **toute la chaîne** en arrière-plan | **toute la chaîne** dans un seul job | **`B` seul** en arrière-plan (08-D6) |
+| `(A && B) &` | le sous-shell entier en arrière-plan | toute la chaîne (job) | le groupe entier en arrière-plan (08-D6), voir Q23 |
+| Ctrl+C sur un natif | code 130 (128 + SIGINT) ; au prompt, le reste de la ligne est abandonné (Ctrl+C atteint tout le groupe de processus) | la ligne s'arrête ; `$?` faux (non vérifié) | échec, statut `Cancelled` ; le reste de la ligne est abandonné, quel que soit le connecteur (feature 03) |
+| Erreur de syntaxe au prompt | rien ne s'exécute ; `$?` = 2 | rien ne s'exécute | rien ne s'exécute ; échec, statut `SyntaxError` |
+| Erreur de syntaxe dans un script (ligne 2) | la ligne 1 s'exécute, puis arrêt, code 2 | **rien** ne s'exécute : le fichier est analysé en entier d'abord ; code 1 | voir Q26 |
+| `false \|\| B` (valeur, pas commande) | `false` est une commande (code 1) : `B` s'exécute | `$false \|\| 'B'` affiche `False`, `B` non exécuté, `$?` vrai | comme PowerShell (08-D1) ; `if { false } \|\| B` exécute `B` |
+| Erreur non bloquante | — | `$?` faux, **même** avec `-ErrorAction SilentlyContinue` ou `Ignore` | Q3 |
+
+Ta proposition `A && B &` → `B` seul diffère de bash et de PowerShell, qui mettent toute la chaîne en arrière-plan.
+Elle est pourtant **plus cohérente avec notre grammaire** : `&` porte sur le pipeline qui le précède, et un groupe est
+un étage comme un autre, donc `(A && B) &` dit explicitement ce qui part en arrière-plan. Je la soutiens ; le
+message d'aide de `&` devra signaler l'écart avec bash.
+
+Pour l'affectation, ta proposition (`$x = A && B` affecte `A`, puis exécute `B` ; `$x = (A && B)` affecte les deux)
+diffère aussi de PowerShell 7, qui affecte **toute la chaîne** (vérifié : `$x = 'a' && 'b'` donne `a, b`). Même
+argument : elle suit la grammaire (l'affectation fait partie de l'instruction, les parenthèses disent ce qu'on capte).
+Je la soutiens (08-D5).
+
+### 5.3 Redirections (Q17)
+
+| Ligne | bash | PowerShell 7 | powerj (proposition) |
+|---|---|---|---|
+| `A > f \| B` | `A` écrit dans `f` ; **`B` ne reçoit rien** | idem | **refusé** : `>` et `>>` terminent un pipeline (sinon, piège silencieux) |
+| `A \| B > f` | sortie de `B` dans `f` | idem | idem |
+| `A \| B > f && C` | `B` dans `f`, puis `C` si le pipeline réussit | idem | idem |
+| `A && B > f` | **seul `B`** est redirigé ; `A` s'affiche | idem | idem |
+| `A \|\| B > f` | seul `B` est redirigé | idem | idem |
+| `(A && B) > f` | les deux dans `f` (aussi avec `{ A && B; } > f`) | les deux dans `f` | les deux dans `f` ; statut du groupe |
+| `A 2>&1 \| B` | stderr de `A` passe dans le pipe | les erreurs deviennent des objets `ErrorRecord` dans le pipeline | autorisé : `2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent. Lignes `String` pour un natif ; pour une cmdlet : feature 29 |
+| `A 2> err.txt \| B` | stderr de `A` dans `err.txt`, stdout dans le pipe | idem | idem |
+| `$x = A > f` | `x=$(echo a > f)` : `x` vide, `f` contient `a` | `$x = 'a' > f` : `$x` vide | **refusé** : rien à affecter |
+| `A > /absent/f` | `A` ne s'exécute pas ; code 1 | erreur | le fichier est ouvert avant de lancer le pipeline ; s'il ne peut pas l'être, rien ne s'exécute, échec |
+
+La règle proposée tient en une phrase : **une redirection de la sortie (`>`, `>>`) termine un pipeline et porte sur
+sa sortie ; une redirection de stderr (`2>`, `2>>`, `2>&1`) porte sur l'étage qu'elle suit.**
+
+### 5.4 Groupes : état, flux, position, arrière-plan
+
+| Aspect | bash | PowerShell 7 | powerj |
+|---|---|---|---|
+| `cd` dans `( … )` | invisible après (sous-shell) ; visible avec `{ …; }` | visible après | visible après (08-D4) ; invisible dans `$( … )` |
+| Sortie d'un groupe dans un pipe | streaming | **collecte** | Q11 (streaming recommandé) |
+| Groupe à droite d'un `\|` | permis : `cmd \| { a; b; }`, et `b` lit le reste du flux | **refusé** : `Expressions are only allowed as the first element of a pipeline` | Q12 |
+| Groupe en arrière-plan | sous-shell (copie de l'état) | job (autre runspace : copie de l'état) | Q23 |
+
+## 6. Propositions de rédaction
+
+Ces propositions suivent les décisions du §8 et mes recommandations pour les questions ouvertes.
+
+### 6.1 Grammaire (brouillon)
 
 ```ebnf
 line        = statements ;
-statements  = and_or { ( ";" | "&" | NL ) and_or } [ ";" | "&" ] ;  (* & : arrière-plan, feature 39 *)
+statements  = and_or { ( ";" | "&" | NL ) and_or } [ ";" | "&" ] ;  (* & : le pipeline qui précède (08-D6) *)
 and_or      = statement { ( "&&" | "||" ) { NL } statement } ;       (* même priorité, de gauche à droite *)
-statement   = [ assignment ] pipeline { redirection } ;              (* $x = A && B  ==  ($x = A) && B  (Q16) *)
-pipeline    = stage { "|" { NL } stage } ;
-stage       = command | java_expression | group | subshell ;
+statement   = [ assignment ] pipeline ;                              (* $x = A && B  ==  ($x = A) && B (08-D5) *)
+pipeline    = stage { "|" { NL } stage } [ out_redirection ] ;       (* > et >> terminent le pipeline (Q17) *)
+stage       = ( command | java_expression | group | subshell ) { err_redirection } ;
 group       = "(" statements ")" ;   (* Q9 : une seule expression → expression ; sinon instructions *)
+out_redirection = ( ">" | ">>" ) path ;
+err_redirection = ( "2>" | "2>>" ) path | "2>&1" ;
 ```
 
-Ordre de priorité, du plus fort au plus faible : `( … )`, `|`, redirection, affectation, `&&` / `||`, `;` / `&` /
-saut de ligne.
+Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirections), affectation, `&&` / `||`,
+`;` / `&` / saut de ligne.
 
-### 4.2 Une règle unique pour le succès (brouillon)
+### 6.2 Une règle unique pour le succès (brouillon)
 
 > **Une instruction échoue si, et seulement si, elle a affiché une erreur, levé une erreur bloquante, ou si une
-> commande native qu'elle exécute a rendu un code non nul** (hors étage arrêté par l'aval). Sa valeur ne compte jamais.
+> commande native qu'elle exécute a rendu un code non nul** (hors étage arrêté par l'aval). Sa valeur ne compte jamais
+> (08-D1).
 
-| Construction | Succès (`$?`) |
+| Construction | Succès (`$?.success`) |
 |---|---|
-| Commande native | code de sortie 0 |
-| Cmdlet, commande interne | aucune erreur affichée ni levée (`--on-error silent` : erreurs ignorées, donc succès) |
+| Commande native | code de sortie 0, ou arrêtée par l'aval |
+| Cmdlet, commande interne | aucune erreur affichée ni levée (Q3) |
 | Expression Java | aucune exception ; la valeur ne compte pas, `false` compris |
+| `if { … }` / `test { … }` | le bloc rend `true` |
 | Pipeline | tous les étages réussissent, sauf ceux arrêtés par l'aval (Q4, Q5) |
-| Affectation `$x = P` | celui de `P` |
-| `A && B` | celui de `A` si `A` échoue (`B` ne s'exécute pas), sinon celui de `B` |
-| `A \|\| B` | celui de `A` si `A` réussit, sinon celui de `B` |
+| Affectation `$x = P` | celui de `P` ; échec si l'affectation est refusée (D-12) |
+| `A && B` | celui de `A` si `A` échoue (`B` ne s'exécute pas), sinon celui de `B` (08-D7) |
+| `A \|\| B` | celui de `A` si `A` réussit, sinon celui de `B` (08-D7) |
 | `A ; B` | celui de `B` |
-| Groupe `( … )` | celui de sa dernière instruction exécutée |
-| `cmd &` | `cmd` a démarré |
-| Ctrl+C | échec, marqué annulé |
-| Erreur de syntaxe | échec ; rien ne s'exécute |
+| Groupe `( … )` | celui de sa dernière instruction exécutée (08-D7) |
+| `P &` | `P` a démarré |
+| Ctrl+C | échec, statut `Cancelled` |
+| Erreur de syntaxe | échec, statut `SyntaxError` ; rien ne s'exécute |
 
-### 4.3 Statut d'exécution (brouillon)
+### 6.3 Statut d'exécution dans `$?` (brouillon)
 
-`$?` reste un `boolean`. Le détail est dans **`$status`** (nom à décider) :
+`$?` contient le statut (08-D2) ; `$?.success` est le booléen. Pour qu'aucun état incohérent ne soit possible
+(08-D3), chaque sorte d'instruction a son record, et `success` se **calcule** à partir de ses champs au lieu d'être
+stocké à côté d'eux :
 
 ```java
-sealed interface ExecutionStatus permits NativeStatus, CmdletStatus, JavaStatus, BuiltinStatus,
-                                         PipelineStatus, Skipped, Cancelled, SyntaxError {
+public sealed interface ExecutionStatus {
     boolean success();
+
+    /** Commande native. */
+    record Native(String command, int exitCode, boolean stoppedByDownstream) implements ExecutionStatus {
+        public boolean success() { return exitCode == 0 || stoppedByDownstream; }
+    }
+    /** Cmdlet : les erreurs non bloquantes affichées, et l'erreur bloquante éventuelle. */
+    record Cmdlet(String command, List<PjError> errors, Throwable blockingError) implements ExecutionStatus { … }
+    /** Commande interne (cd, exit, import…) et affectation refusée. */
+    record Builtin(String command, Throwable error) implements ExecutionStatus { … }
+    /** Expression Java (appel, new, valeur…). */
+    record Java(Throwable exception) implements ExecutionStatus { … }
+    /** `if { … }` ou `test { … }` : la valeur du bloc. */
+    record Test(boolean value) implements ExecutionStatus { … }
+    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS. */
+    record Pipeline(List<ExecutionStatus> stages) implements ExecutionStatus { … }
+    /** Lancement en arrière-plan. */
+    record Started(int job, long pid) implements ExecutionStatus { … }
+    record Cancelled() implements ExecutionStatus { … }
+    record SyntaxError(String message, int line, int column) implements ExecutionStatus { … }
 }
-record NativeStatus(String command, int exitCode, boolean stoppedByDownstream) implements ExecutionStatus { … }
-record CmdletStatus(String command, List<PjError> errors, Throwable exception) implements ExecutionStatus { … }
-record JavaStatus(Throwable exception) implements ExecutionStatus { … }      // exception null : succès
-record PipelineStatus(List<ExecutionStatus> stages) implements ExecutionStatus { … }
 ```
 
-Le pattern matching remplace l'enum `instructionType`, et aucun champ n'est vide « selon le type ».
+Points ouverts :
 
-### 4.4 Circulation des objets (brouillon)
+- une affectation qui réussit n'a pas de record propre : `$?` est le statut de sa valeur ;
+- `$?.success` doit marcher alors que `success()` n'est pas un composant de record : la feature 22 (accès aux
+  propriétés) devra accepter une méthode sans argument du même nom ;
+- `$? ? …` est une erreur (booléens stricts) : le message pointera vers `$?.success` ;
+- le sort de `$exit` et `$last` (Q7b).
 
-- **Streaming** : un objet émis passe à l'étage suivant aussitôt ; un groupe ne rassemble pas sa sortie.
-- **Pas de rejeu** : un objet consommé ne revient jamais.
+### 6.4 Circulation des objets (brouillon)
+
+- **Streaming** : un objet émis passe à l'étage suivant aussitôt ; un groupe placé dans un pipe ne rassemble pas sa
+  sortie (Q11).
+- **Un objet émis ne se retire jamais** : ni par un échec plus loin dans la chaîne, ni par un repli (Q24).
+- **Pas de rejeu** : un objet consommé ne revient jamais ; un repli ne reçoit jamais d'objet du pipe (08-D9).
 - **Arrêt par l'aval** : quand un étage ne veut plus d'objets (`first`, fin d'un natif), tout ce qui est à sa gauche,
-  groupe compris, est arrêté ; ce qui restait à exécuter dans le groupe ne s'exécute pas ; rien de cela n'est un échec.
+  groupe compris, est arrêté ; ce qui restait à exécuter dans le groupe ne s'exécute pas ; rien de cela n'est un
+  échec (Q13).
 - **Erreur bloquante** dans un étage : tous les étages du pipeline sont arrêtés ; le pipeline échoue avec le statut de
-  cet étage.
+  cet étage (Q14).
 - **Piège documenté** : dans `(A || B) | C`, `C` voit la sortie partielle de `A` puis celle de `B`.
 
-## 5. Questions
+## 7. Questions
 
-Pour chaque question : les options, puis ma recommandation. Répondre dans la PR par `Qn : …`.
+Pour chaque question : statut, options, puis ma recommandation. Répondre dans la PR par `Qn : …`.
 
 ### Organisation
 
-**Q0 — Devenir de ce document.** Ce document absorbe les questions de la fiche 08 (§6) : 08-Q1 → Q1, 08-Q2 → Q3/Q4,
-08-Q3 → Q2, 08-Q4 → Q16 et §4.2, 08-Q5 → Q18, 08-Q6 → Q15. À la fin, le résultat est reporté dans la fiche 08, et ce
+**Q0 — Devenir de ce document.** 🗣️ Ce document absorbe les questions de la fiche 08 (§6) : 08-Q1 → Q1, 08-Q2 →
+Q3/Q4, 08-Q3 → Q2, 08-Q4 → Q16, 08-Q5 → Q18, 08-Q6 → Q15. À la fin, le résultat est reporté dans la fiche 08, et ce
 document est supprimé.
 *Recommandation : oui.*
 
 ### Grammaire
 
-**Q1 — Priorité et associativité.** Du plus fort au plus faible : `( … )`, `|`, `&&` = `||` (de gauche à droite),
-puis `;` = `&` = saut de ligne. Mêmes erreurs de syntaxe qu'en v1 (`&& echo a` refusé, `;` en trop ignoré).
+**Q1 — Priorité et associativité.** 🗣️ Du plus fort au plus faible : `( … )`, `|`, `&&` = `||` (de gauche à
+droite), puis `;` = `&` = saut de ligne. Mêmes erreurs de syntaxe qu'en v1 (`&& echo a` refusé, `;` en trop ignoré).
 *Recommandation : oui (c'est la v1, bash et PowerShell 7).*
 
 ### Succès
 
-**Q2 — Règle d'or : la valeur d'une expression compte-t-elle ?**
-- a) **Jamais** (PowerShell 7, ton texte) : `Files.exists(p) || mkdir build` ne crée jamais le dossier. Pour tester
-  une condition Java, on ajoute une **commande interne `test { … }`** qui réussit si le bloc rend `true`, échoue s'il
-  rend `false`, et n'affiche rien : `test { Files.exists(Path.of("build")) } || mkdir build`. La négation va dans le
-  bloc : `test { !Files.exists(p) }`.
-- b) **Comme en v1** : un `Boolean` `false` fait échouer l'expression.
-- c) **b), et un `Boolean` testé par `&&` ou `||` n'est pas affiché** (recommandation de la fiche 08, question 3).
+**Q2 — Règle d'or et commande de test.** 🟡 Décidé (08-D1) : la valeur d'une expression ne compte jamais ; une
+commande interne transforme une condition Java en succès ou échec. Restent :
+- **Q2a — le nom** : `if` (ta proposition) ou `test` ? Voir les remarques du §4.5.
+- **Q2b — `(if { c } && B) || C`** : on documente que ce n'est pas un si/alors/sinon (`C` s'exécute aussi quand `B`
+  échoue) ?
+- **Q2c — un second bloc** (`if { c } { … }`) est refusé avec un message qui explique la forme `&&` / `||` ?
 
-*Recommandation : a) avec `test`.* Une seule règle (« le statut vient de l'exécution »), une conversion explicite et
-lisible, et D-05 ne laisse pas d'autre outil de condition. `test` masque le `/usr/bin/test` natif, qui reste joignable
-par `^test` (feature 18). Sous-question : le nom (`test`, `check`, `is`) ?
+*Recommandation : `test`, oui, oui.*
 
-**Q3 — Erreurs non bloquantes.**
-- a) **Comme le code v1** : toute erreur signalée fait échouer, même avec `--on-error silent`.
-- b) **Une erreur affichée fait échouer** ; `--on-error silent` signifie « erreurs ignorées », donc succès ;
-  `--on-error stop` en fait une erreur bloquante.
+**Q3 — Une erreur non bloquante fait-elle échouer l'instruction ?** 🟡 Décidé (08-D8) : le comportement par
+défaut se règle dans `$powerj`. Reste la question du succès :
+- a) **Comme le code v1 et PowerShell** : toute erreur signalée fait échouer, même avec `--on-error silent` (vérifié
+  en PowerShell : `-ErrorAction SilentlyContinue` et `Ignore` laissent `$?` faux).
+- b) **Une erreur affichée fait échouer** ; `silent` signifie « erreurs ignorées », donc succès ; `stop` en fait une
+  erreur bloquante.
 - c) **Seules les erreurs bloquantes font échouer** (texte de la spécification v1).
 
-*Recommandation : b).* La règle se lit sur l'écran : « une erreur affichée, c'est un échec ». `ls a.txt absent.txt`
-échoue, `ls -r --on-error silent && echo ok` affiche `ok`.
+*Recommandation : b).* La règle se lit sur l'écran : « une erreur affichée, c'est un échec », et `silent` devient le
+moyen explicite de dire « ces erreurs ne comptent pas » (`ls -r --on-error silent && echo ok`). Avec a), il n'y a
+aucun moyen de faire réussir `ls -r` sur un disque qui contient un dossier interdit.
 
-**Q4 — Succès d'un pipeline.**
-- a) **Celui du dernier étage** (v1, POSIX par défaut).
-- b) **Tous les étages doivent réussir** (`pipefail`), sauf un étage arrêté par l'aval (Q5).
+**Q4 — Succès d'un pipeline.** 🗣️ Tableau complet au §5.1.
+- a) **Le dernier étage** (ta proposition, bash par défaut) : cas 7, 14 et 15 réussissent.
+- b) **Tous les étages** (`pipefail`), sauf un étage arrêté par l'aval (Q5) : cas 7, 14 et 15 échouent.
 
-*Recommandation : b).* C'est ce que suppose ta matrice, c'est la seule lecture où `A | B && C` protège vraiment `C`,
-et l'exception de l'arrêt par l'aval règle `yes | head` et `git log | first 5`. Conséquence à documenter :
-`grep motif f | count` échoue quand `grep` ne trouve rien (code 1).
+*Recommandation : b).* C'est ce que ton dernier exemple attend, c'est la seule lecture où `A | B && C` protège
+vraiment `C` (`pg_dump | gzip && rm`), et l'exception de l'arrêt par l'aval règle `yes | head` et `git log | first 5`.
+Le prix est le cas 18 (`^grep` sans correspondance).
 
-**Q5 — Reconnaître un étage « arrêté par l'aval ».** Pour une cmdlet, c'est `stopInput()` (FR-68b). Entre deux natifs,
-les octets passent par des pipes du système : sous Linux et macOS, le producteur meurt de SIGPIPE (code 141) ; sous
-Windows, il n'y a pas de signal et son code est quelconque.
+**Q5 — Reconnaître un étage « arrêté par l'aval ».** 🗣️ Pour une cmdlet, c'est `stopInput()` (FR-68b). Entre deux
+natifs, les octets passent par des pipes du système (`ProcessBuilder.startPipeline`) : sous Linux et macOS, le
+producteur meurt de SIGPIPE (code 141) ; sous Windows, il n'y a pas de signal et son code est quelconque.
 - a) **Règle générale** : un étage qui se termine **après** l'étage suivant n'est jamais en échec à cause de son code
-  de sortie. Simple et identique sur toutes les plateformes ; seul défaut, `sh -c "sleep 1; exit 3" | true` réussit.
+  de sortie. Identique sur toutes les plateformes ; seul défaut, `sh -c "sleep 1; exit 3" | true` réussit.
 - b) **Seulement le code 141 sous Unix**, et rien sous Windows.
 - c) Le shell fait lui-même passer les octets entre natifs pour savoir qui a fermé (coût en performance).
 
 *Recommandation : a).*
 
-**Q6 — Statut des constructions composées.** Le tableau du §4.2 (`&&`, `||`, `;`, groupe, affectation, `&`, Ctrl+C,
-erreur de syntaxe) te convient-il ? Point notable : une affectation réussit comme sa valeur, mais la valeur `false` ne
-fait plus échouer (conséquence de Q2 a), et c'est l'option b) de la question 4 de la fiche 08).
+**Q6 — Statut des constructions composées.** 🟡 Décidé (08-D7) : `&&`, `||` et groupe. Le reste du tableau du
+§5.2 (affectation, affectation refusée, `&`, Ctrl+C, erreur de syntaxe au prompt) te convient-il ?
 *Recommandation : oui.*
 
 ### Statut d'exécution
 
-**Q7 — Type de `$?`.**
-- a) **`$?` devient le record** (ton texte) : `$?.success` dans les conditions.
-- b) **`$?` reste un `boolean`**, et le record est dans une autre variable automatique en lecture seule (D-12),
-  par exemple **`$status`**.
+**Q7 — Type de `$?`.** ✅ Décidé (08-D2) : `$?` contient le statut, `$?.success` est le booléen.
+- **Q7b** 🗣️ — `$exit` et `$last` disparaissent-ils au profit de `$?` (`$?.exitCode` pour un natif, `$?.stages`
+  pour un pipeline) ? Attention : `$?` change à chaque instruction, alors que `$exit` garde le code de la dernière
+  **commande native**, même après `"ok"`. *Recommandation : supprimer `$last`, garder `$exit` (code du dernier natif,
+  utile dans un prompt) ; à confirmer avec les features 25 et 37.*
 
-*Recommandation : b).* `$?` est lu dans le prompt et dans des conditions strictes ; `$?` booléen est ce que tout le
-monde attend. Sous-question **Q7b** : `$exit` et `$last` disparaissent-ils au profit de `$status` (une seule source,
-moins de variables qui se recouvrent) ? Je recommande oui, à confirmer avec les features 25 et 37.
-
-**Q8 — Forme du record.**
-- a) Un record unique avec `instructionType` et des champs facultatifs (ton texte).
-- b) **Une interface scellée** et un record par sorte d'instruction (§4.3), avec un statut par étage pour un pipeline.
-
-*Recommandation : b)*, sans `cmdletStatus` (pas de code de retour pour une cmdlet) ; les erreurs non bloquantes
-affichées sont gardées dans `CmdletStatus.errors`.
+**Q8 — Forme du statut.** ✅ Décidé (08-D3) : sans état incohérent, erreurs des cmdlets incluses, commandes
+internes et affectation couvertes. La proposition du §6.3 te convient-elle (noms des records, `Test`, `Started`,
+`Cancelled`, `SyntaxError`) ? 🗣️
 
 ### Groupes
 
-**Q9 — Contenu d'un groupe `( … )`.**
-- a) **Un seul pipeline** (v1) : pour enchaîner, on écrit `$( … )`.
-- b) **Une liste d'instructions** (`;`, `&&`, `||`), comme dans ta matrice. Pour lever l'ambiguïté avec les
-  parenthèses d'expression, on reprend la règle du sous-shell (feature 11) : **si tout le contenu est une seule
-  expression, c'est une expression** (`($a && $b)` est un et logique) ; sinon, une liste d'instructions
-  (`($ok && mvn package)`, puisque `mvn` est une commande).
-
-*Recommandation : b)*, sinon les lignes `(A && B) | C` de la matrice n'existent pas.
-
-**Q10 — État d'un groupe.**
-- a) **Le groupe partage l'état du shell** : `(cd sub && ls) ; pwd` affiche `sub`. La copie de l'état reste le rôle de
-  `$( … )`.
-- b) Le groupe travaille sur une copie, comme le `( )` de bash.
-
-*Recommandation : a)*, pour ne pas avoir deux syntaxes qui font la même chose.
-
-**Q11 — Sortie d'un groupe : streaming ou collecte ?**
-- a) **Streaming** : `(A && B) | C` passe les objets de `A` à `C` au fil de l'eau, puis ceux de `B`. On documente le
-  piège `(A || B) | C` (sortie partielle de `A`, puis celle de `B`).
-- b) **Collecte** (comme PowerShell) : le groupe rassemble tout, puis le passe. Le mélange reste le même (ce que `A`
-  a produit avant d'échouer est déjà rassemblé), et il faut plus de mémoire ; le premier objet attend la fin du groupe.
-
-*Recommandation : a)*, cohérent avec le pipeline en virtual threads de la v1.
-
-**Q12 — Groupe à droite d'un `|` (`A | (B && C)`, `A | (B || C)`).**
-- a) La première instruction du groupe reçoit le flux ; quand elle se termine, `A` est arrêté (comme FR-68b) ; les
-  instructions suivantes ne reçoivent rien.
-- b) Les instructions suivantes reçoivent ce qui reste du flux (comme `cmd | { a; b; }` en bash).
-- c) **Refusé en v2** : un groupe qui contient `&&`, `||` ou `;` ne peut pas recevoir de pipe
-  (`a group that chains commands cannot receive a pipe`). Un groupe d'un seul pipeline le peut toujours.
-
-*Recommandation : c).* Je ne vois pas de cas d'usage qui le justifie (`ls | (where { … } || "rien")` ne marche pas :
-`where` ne fait pas échouer s'il ne trouve rien), c'est la partie la plus difficile à expliquer, et l'ajouter plus tard
-ne cassera rien. Si tu as un cas d'usage, a).
-
-**Q13 — Groupe à gauche arrêté par l'aval.** Dans `(A && B) | first 1`, une fois `first` servi, tout le groupe est
-arrêté : `B` ne s'exécute pas, et le pipeline réussit.
+**Q9 — Contenu d'un groupe `( … )`.** 🗣️ Ta matrice et ta réponse sur `cd` supposent qu'un groupe contient une
+liste d'instructions (`;`, `&&`, `||`), et non plus un seul pipeline comme en v1. Reste à lever l'ambiguïté avec les
+parenthèses d'expression : je propose la règle du sous-shell (feature 11) : **si tout le contenu est une seule
+expression, c'est une expression** (`($a && $b)` est un et logique) ; sinon, une liste d'instructions
+(`($ok && mvn package)`, puisque `mvn` est une commande).
 *Recommandation : oui.*
 
-**Q14 — Erreur bloquante dans un pipeline.** Une erreur bloquante dans un étage (groupe compris) arrête **tous** les
-étages ; ce qui a déjà été émis et affiché reste affiché ; le pipeline échoue avec le statut de cet étage.
+**Q10 — État d'un groupe.** ✅ Décidé (08-D4).
+
+**Q11 — Sortie d'un groupe : streaming ou collecte ?** 🗣️ Explication au §4.4.
+- a) **Streaming** pour un groupe placé dans un pipe ; collecte seulement quand le groupe sert de valeur
+  (`(ls).size()`).
+- b) **Collecte** toujours (PowerShell).
+
+*Recommandation : a).*
+
+**Q12 — Groupe à droite d'un `|`.** 🗣️ Ta réponse fixe la sémantique : dans `A | (B || C)`, seul `B` lit le flux, et
+`C` s'exécute si `B` échoue, sans rien recevoir (08-D9). Restent deux options :
+- a) **Permis**, avec cette sémantique ; quand `B` se termine, `A` est arrêté (comme FR-68b), sans quoi `A` resterait
+  bloqué.
+- c) **Refusé en v2**, comme en PowerShell (vérifié) : un groupe qui contient `&&`, `||` ou `;` ne peut pas recevoir
+  de pipe.
+
+*Recommandation : c)*, faute de cas d'usage (`ls | (where { … } || "rien")` ne marche pas : `where` n'échoue pas
+quand il ne trouve rien), et l'ajouter plus tard ne cassera rien. As-tu un cas d'usage pour a) ?
+
+**Q13 — Groupe à gauche arrêté par l'aval.** 🗣️ Dans `(A && B) | first 1`, une fois `first` servi, tout le groupe
+est arrêté : `B` ne s'exécute pas, et le pipeline réussit.
+*Recommandation : oui.*
+
+**Q14 — Erreur bloquante dans un pipeline.** 🗣️ Une erreur bloquante dans un étage (groupe compris) arrête **tous**
+les étages ; ce qui a déjà été émis et affiché reste affiché ; le pipeline échoue avec le statut de cet étage.
 *Recommandation : oui.*
 
 ### Autres connecteurs et constructions
 
-**Q15 — `&`.** Portée sur ce qui le précède :
-- a) **Le pipeline qui le précède** (v1) : `sleep 1 && echo x &` exécute `sleep 1`, puis `echo x` en arrière-plan.
-- b) Toute la chaîne `&&` / `||` qui le précède (bash).
+**Q15 — `&`.** ✅ Décidé (08-D6). Suite en Q23.
 
-Et `&` après une cmdlet, une commande interne, une expression ou un groupe : refusé **avant** que rien ne s'exécute ?
-*Recommandation : a), et refus à la lecture de la ligne* (comme la fiche 08, question 6) ; un groupe en arrière-plan
-supposerait l'arrière-plan pour autre chose que des natifs (feature 39).
+**Q16 — Affectation et chaînes.** ✅ Décidé (08-D5).
 
-**Q16 — Affectation et chaînes.**
-- a) `$x = A && B` se lit **`($x = A) && B`** (v1) ; pour capter toute la chaîne, `$x = (A && B)` (si Q9 b).
-- b) `$x = A && B` capte toute la chaîne (PowerShell 7).
-
-*Recommandation : a)* : l'affectation reste une partie de l'instruction, et les parenthèses disent ce qu'on capte.
-
-**Q17 — Redirections.** Une redirection termine un pipeline et porte sur sa sortie : `A | B > f && C` se lit
-`(A | B > f) && C` ; `(A && B) > f` redirige la sortie du groupe. Les détails restent à la feature 29.
+**Q17 — Redirections.** 🗣️ Tableau et règle au §5.3 : `>` et `>>` terminent un pipeline (et sont refusés au
+milieu) ; `2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent ; `$x = A > f` est refusé ; le fichier est ouvert
+avant le lancement. Les détails (forme des erreurs d'une cmdlet dans `2>&1`…) restent à la feature 29.
 *Recommandation : oui.*
 
-**Q18 — Négation.** Pas de `! cmd` comme en bash : `!` en début de ligne reste l'expansion d'historique (feature 13) ;
-pour Java, `test { !… }` (si Q2 a) ; pour une commande, `cmd || …`.
+**Q18 — Négation.** 🗣️ Pas de `! cmd` comme en bash : `!` en début de ligne reste l'expansion d'historique
+(feature 13) ; pour Java, `if { !… }` ; pour une commande, `cmd || …`.
 *Recommandation : ne rien ajouter.*
 
-**Q19 — Ctrl+C.** Ctrl+C annule l'instruction en cours et toutes celles qui restent, quel que soit leur connecteur
-(`A || B` : `B` ne s'exécute pas comme repli) ; `$?` est faux, et le statut est marqué annulé.
+**Q19 — Ctrl+C.** 🗣️ Ctrl+C annule l'instruction en cours et toutes celles qui restent, quel que soit leur
+connecteur (`A || B` : `B` ne s'exécute pas comme repli) ; `$?` est le statut `Cancelled`. C'est aussi ce que fait
+bash au prompt.
 *Recommandation : oui (feature 03).*
 
-**Q20 — `$?` lu pendant une instruction.** Dans `A && where { … $? … }`, ou dans un bloc d'étage, `$?` est le statut
-de l'instruction **précédente**, figé pendant toute l'instruction en cours.
+**Q20 — `$?` lu pendant une instruction.** 🗣️ Dans `A && where { … $? … }`, ou dans un bloc d'étage, `$?` est le
+statut de l'instruction **précédente**, figé pendant toute l'instruction en cours.
 *Recommandation : oui.*
 
-**Q21 — Handlers `err` (feature 10).** On garde la règle v1, appuyée sur le nouveau statut : une ligne échoue quand sa
-dernière instruction exécutée a échoué, sauf si un `&&` ou un `||` après elle l'a testée. Avec Q2 a), une valeur
-`false` ne fait plus jamais tourner `err`, et `powerj -c 'false'` rend 0.
+**Q21 — Handlers `err` (feature 10).** 🗣️ Une ligne échoue quand sa dernière instruction exécutée a échoué, sauf si
+un `&&` ou un `||` après elle l'a testée ; les handlers reçoivent le statut. Une valeur `false` ne fait jamais
+tourner `err` (08-D1), et `powerj -c 'false'` rend 0.
 *Recommandation : oui.*
 
 ### Forme de la spécification
 
-**Q22 — La matrice.** Elle devient les critères d'acceptation de la fiche 08, réécrite avec des commandes concrètes,
-par exemple : `(sh -c "exit 3" || "b") | count` affiche `1` ; `sh -c "exit 3" | count && "ok"` n'affiche que `0`
-(avec Q4 b) ; `("a" && sh -c "exit 3") | first 1` affiche `a`, n'exécute pas `sh` et réussit (Q13)… Les cas qui ne sont plus possibles (Q12 c) deviennent des cas d'erreur.
+**Q22 — La matrice.** 🗣️ Elle devient les critères d'acceptation de la fiche 08, réécrite avec des commandes
+concrètes, par exemple : `(sh -c "exit 3" || "b") | count` affiche `1` ; `sh -c "exit 3" | count && "ok"` n'affiche
+que `0` (avec Q4 b) ; `("a" && sh -c "exit 3") | first 1` affiche `a`, n'exécute pas `sh` et réussit (Q13)… Les cas
+qui ne sont plus possibles deviennent des cas d'erreur.
 *Recommandation : oui.*
 
-## 6. Journal des décisions
+### Questions nées de la revue 1
 
-*Vide : rempli au fil des réponses dans la PR.*
+**Q23 — Groupe en arrière-plan.** 🗣️ Avec 08-D4 (un groupe partage l'état du shell) et 08-D6 (`(A && B) &` met le
+groupe en arrière-plan), un `cd` ou une affectation dans un groupe en arrière-plan changerait l'état du shell **à un
+moment quelconque**, pendant que tu tapes autre chose. Et la feature 39 n'accepte `&` que sur des commandes natives.
+- a) **Un groupe en arrière-plan ne contient que des commandes natives** (vérifié à la lecture de la ligne) :
+  `(mvn package && ./deploy.sh) &` est permis, `(cd x && make) &` est refusé.
+- b) Un groupe en arrière-plan travaille **sur une copie de l'état**, comme `$( … )` (et comme bash et PowerShell) ;
+  il peut alors contenir des cmdlets, ce qui suppose l'arrière-plan pour autre chose que des natifs (feature 39).
+
+*Recommandation : a)* pour la v2 ; b) pourra venir avec la feature 39 si on ouvre l'arrière-plan aux cmdlets.
+
+**Q24 — Reformulation de la règle de `&&`.** 🗣️ Remplacer « ne coupe pas ce qui a déjà été émis en aval » par un
+invariant unique, valable pour tous les connecteurs : **un objet émis ne se retire jamais** (§4.3, §6.4).
+*Recommandation : oui.*
+
+**Q25 — Le réglage des erreurs non bloquantes (08-D8).**
+- **Nom** : `$powerj.onError`, valeurs `stop`, `continue`, `silent` (celles de `--on-error`), lu au démarrage dans
+  `config.properties` (clé `on-error`), modifiable en direct (`$powerj.onError = "stop"`) ? C'est l'équivalent de
+  `$ErrorActionPreference` en PowerShell. `--on-error` sur une commande l'emporte sur lui.
+- **Type** : une enum Java plutôt qu'une string, refusée par le setter si invalide (comme 03-D7) ?
+- **Commandes natives** : `stop` fait-il d'un code non nul une erreur bloquante, qui arrête la ligne (comme
+  `set -e` en bash, ou `$PSNativeCommandUseErrorActionPreference` en PowerShell 7.3+) ?
+
+*Recommandation : oui, enum, et non pour les natifs* : un code non nul n'est pas toujours une panne (`grep`, `diff`),
+et `&&` suffit à arrêter une chaîne.
+
+**Q26 — Erreur de syntaxe dans un script.** 🗣️ Bash exécute les lignes qui précèdent l'erreur, puis s'arrête
+(vérifié) ; PowerShell analyse tout le fichier d'abord et n'exécute **rien** (vérifié).
+- a) Comme PowerShell : un script dont la ligne 50 a une faute de frappe n'exécute pas les 49 premières.
+- b) Comme bash et comme la v1 (ligne par ligne).
+
+*Recommandation : a)*, à trancher avec la feature 09 (mode non interactif) ; le profil (feature 07) garde sa règle.
+
+## 8. Journal des décisions
 
 | # | Question | Décision | Date |
 |---|---|---|---|
+| 08-D1 | Q2 | **La valeur d'une expression ne décide jamais du succès** (règle d'or) : `Files.exists(p) \|\| mkdir build` ne crée jamais le dossier. Pas de structure de contrôle (D-05) : une **commande interne** transforme une condition Java en succès ou échec, `if { Files.exists(p) } \|\| mkdir build` (nom : Q2a). | 2026-12-19 |
+| 08-D2 | Q7 | **`$?` contient le statut d'exécution** (un objet), et `$?.success` le booléen : `$powerj.prompt` écrit `$?.success ? "" : "✗ "`. | 2026-12-19 |
+| 08-D3 | Q8 | **Le statut est conçu pour qu'aucun état incohérent ne soit possible.** Il garde la liste des erreurs d'une cmdlet, et couvre aussi les commandes internes et l'affectation. | 2026-12-19 |
+| 08-D4 | Q10 | **Un groupe `( … )` partage l'état du shell** : un `cd` dans un groupe change le répertoire courant du shell. Seul le sous-shell `$( … )` travaille sur une copie. | 2026-12-19 |
+| 08-D5 | Q16 | **`$x = A && B` affecte la sortie de `A`, puis exécute `B`** ; `$x = (A && B)` affecte la sortie de `A` et celle de `B`. (PowerShell 7 affecte toute la chaîne.) | 2026-12-19 |
+| 08-D6 | Q15 | **`&` porte sur le pipeline qui le précède** : `A && B &` met `B` seul en arrière-plan ; `(A && B) &` met tout le groupe en arrière-plan. (Bash et PowerShell mettent toute la chaîne.) Suite : Q23. | 2026-12-19 |
+| 08-D7 | Q6 | **Quand `B` ne s'exécute pas, `$?` est le statut de `A`** : `A(✗) && B` et `A(✓) \|\| B`. **Un groupe a le statut de sa dernière instruction exécutée** : `(A && B \| C)` réussit si `A` et `B \| C` réussissent. | 2026-12-19 |
+| 08-D8 | Q3 | **Le traitement par défaut des erreurs non bloquantes se règle** : une clé de configuration, chargée au démarrage dans `$powerj`, que l'utilisateur peut modifier en direct (nom : Q25). | 2026-12-19 |
+| 08-D9 | Q12 | **Un repli ne reçoit jamais d'objet du pipe** : dans `A \| (B \|\| C)`, seul `B` lit le flux produit par `A` ; `C` s'exécute si `B` échoue (sous réserve de Q12 : forme permise ou refusée). | 2026-12-19 |
