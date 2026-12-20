@@ -491,8 +491,8 @@ perde pas, à reporter dans la fiche 22.
 `$powerj.pipefail` ; à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la
 commande en erreur la plus à droite (exactement `set -o pipefail` de bash). Ma réserve du §7 (Q27) reste vraie : la
 même ligne a deux sens selon la configuration de celui qui l'exécute. Deux mesures la limitent, à trancher en Q27 :
-la valeur par défaut, et le fait qu'un script puisse fixer le réglage pour lui-même, indépendamment de la configuration
-de l'utilisateur. L'exception de l'arrêt par l'aval (Q5) vaut dans les deux modes : sans elle, `yes | head` échoue à
+la valeur par défaut, et le fait qu'un script lancé par `powerj script.pj` parte de la valeur par défaut plutôt que de
+la valeur du `config.properties` de celui qui l'exécute. L'exception de l'arrêt par l'aval (Q5) vaut dans les deux modes : sans elle, `yes | head` échoue à
 `true`.
 
 **« Quitter un pipeline à la première erreur. »** La phrase peut vouloir dire trois choses différentes :
@@ -973,9 +973,22 @@ erreur la plus à droite. Ma réserve demeure : la même ligne a deux sens selon
 (un `&& rm` protégé chez l'auteur ne l'est plus chez quelqu'un qui a désactivé le réglage). Restent :
 - **Q27a — valeur par défaut** : `true` ou `false` ? *Recommandation : `true`* (le cas `pg_dump | gzip && rm`,
   §4.2) ; Q4 devient cette question.
-- **Q27b — scripts** : un script hérite-t-il du réglage de l'utilisateur, ou part-il toujours de la valeur par défaut
-  et le fixe-t-il lui-même (`$powerj.pipefail = false` en tête) ? *Recommandation : un script part de la valeur par
-  défaut* : il se comporte alors de la même façon chez tout le monde. Même question pour `$powerj.onError` (Q25).
+- **Q27b — `config.properties` s'applique-t-il aux scripts ?** (reformulée, revue 5) « Le réglage de l'utilisateur »,
+  c'est la valeur que **celui qui exécute** a mise dans son `~/.powerj/config.properties` (chargée dans
+  `$powerj.pipefail` au démarrage). Scénario : Alice écrit `sauvegarde.pj`, qui contient
+  `pg_dump prod | gzip > b.gz && rm ancienne.gz`, et le teste avec `pipefail=true` ; Bob a `pipefail=false` dans son
+  `config.properties` et lance `powerj sauvegarde.pj`. Le même script supprime-t-il l'ancienne sauvegarde chez Bob
+  quand `pg_dump` échoue ?
+  - a) **Oui : `config.properties` s'applique partout** (prompt, `powerj -c`, `powerj script.pj`). Le script se
+    comporte selon la machine qui l'exécute.
+  - b) **Non : `config.properties` ne règle que le shell interactif.** `powerj -c` et `powerj script.pj` partent de la
+    valeur par défaut et la changent eux-mêmes s'il le faut (`$powerj.pipefail = false` en tête du script). C'est la
+    règle déjà prise pour le profil (07-D4) : le mode non interactif ne l'exécute jamais, pour qu'un script fasse la
+    même chose chez tout le monde.
+
+  Dans les deux cas, `source script.pj`, qui exécute le script **dans la session en cours**, voit la valeur courante de
+  `$powerj.pipefail`, y compris une valeur changée en direct : c'est le but de `source`.
+  *Recommandation : b).* Même question pour `$powerj.onError` (Q25).
 - **Q27c — arrêt par l'aval** : l'exception de Q5 vaut dans les deux modes. *Recommandation : oui.*
 
 **Q28 — `if` avec `--then` et `--else`.** 🗣️ Analyse au §4.7.
