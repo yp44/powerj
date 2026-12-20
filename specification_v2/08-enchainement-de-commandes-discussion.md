@@ -988,7 +988,7 @@ erreur la plus à droite. Ma réserve demeure : la même ligne a deux sens selon
 
   Dans les deux cas, `source script.pj`, qui exécute le script **dans la session en cours**, voit la valeur courante de
   `$powerj.pipefail`, y compris une valeur changée en direct : c'est le but de `source`.
-  *Recommandation : b).* Même question pour `$powerj.onError` (Q25).
+  *Recommandation : b).* Même question pour `$powerj.onError` (Q25). La règle générale est proposée en Q33.
 - **Q27c — arrêt par l'aval** : l'exception de Q5 vaut dans les deux modes. *Recommandation : oui.*
 
 **Q28 — `if` avec `--then` et `--else`.** 🗣️ Analyse au §4.7.
@@ -1028,6 +1028,24 @@ Lequel voulais-tu ? *Recommandation : 3)* ; 2) apporte peu (§4.11). Au prompt, 
 stocker ; `success` vaut `code == 0` ; le code d'un pipeline suit `$powerj.pipefail` ; le code de sortie de
 `powerj -c` et d'un script est le `code` de la dernière instruction exécutée (ou celui d'`exit n`). Le code ne
 remplace pas le détail du statut (exception, erreurs). *Recommandation : oui.*
+
+**Q33 — Quelles clés de `config.properties` s'appliquent aux scripts ?** 🗣️ (revue 5) Lire `config.properties` à
+chaque démarrage ne pose pas de problème : c'est un petit fichier, lu en quelques millisecondes, et c'est déjà ce que
+fait la clé `profile.hintDelay` (07-D9). Un fichier absent donne les valeurs par défaut ; une valeur invalide est
+signalée et remplacée par sa valeur par défaut, comme pour `profile.hintDelay`. Le problème n'est pas la lecture,
+c'est **ce que chaque clé change**. Il y a deux sortes de clés :
+- **les clés de confort**, qui changent l'apparence ou les délais, jamais le résultat d'une commande : couleurs,
+  timeout du prompt, délai de l'indication d'un profil lent, langue des messages. Les appliquer partout est sans
+  risque ;
+- **les clés de sens**, qui changent ce que fait une ligne : `pipefail`, `on-error`, et l'arrêt à la première erreur
+  (Q31). Appliquées à un script, elles le font se comporter différemment selon la machine qui l'exécute (scénario de
+  Q27b).
+
+Règle proposée : **`config.properties` est lu à chaque démarrage, dans tous les modes ; ses clés de confort
+s'appliquent partout ; ses clés de sens ne règlent que le shell interactif.** `powerj -c` et `powerj script.pj`
+partent des valeurs par défaut pour les clés de sens ; `source` exécute dans la session en cours et voit ses valeurs.
+Chaque clé déclare sa sorte dans la feature 65 (configuration).
+*Recommandation : oui.*
 
 ## 8. Journal des décisions
 
