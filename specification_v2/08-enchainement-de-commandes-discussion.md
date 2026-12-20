@@ -488,8 +488,8 @@ perde pas, à reporter dans la fiche 22. **Revue 6** : la clé l'emporte (08-D13
 
 ### 4.11 Réglage `pipefail`, arrêt à la première erreur, code d'erreur uniforme (revue 5)
 
-**Le réglage `$powerj.pipefail`.** Noté (08-D12) : une clé de la configuration chargée au démarrage définit
-`$powerj.pipefail` ; à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la
+**Le réglage `$powerj.pipefail`.** Noté (08-D12) : la propriété `$powerj.pipefail`, affectée dans le profil ou en
+direct (08-D18) ; à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la
 commande en erreur la plus à droite (exactement `set -o pipefail` de bash). Ma réserve du §7 (Q27) reste vraie : la
 même ligne a deux sens selon la configuration de celui qui l'exécute. Deux mesures la limitent, à trancher en Q27 :
 la valeur par défaut, et le fait qu'un script lancé par `powerj script.pj` parte de la valeur par défaut plutôt que de
@@ -968,8 +968,8 @@ et `&&` suffit à arrêter une chaîne.
 
 ### Questions nées de la revue 2
 
-**Q27 — Le réglage `$powerj.pipefail`.** 🟡 Décidé (08-D12) : le réglage existe, chargé depuis la configuration
-au démarrage et modifiable en direct ; `false` = code de la commande la plus à droite, `true` = code de la commande en
+**Q27 — Le réglage `$powerj.pipefail`.** 🟡 Décidé (08-D12) : le réglage existe, affecté dans le profil ou en
+direct (08-D18) ; `false` = code de la commande la plus à droite, `true` = code de la commande en
 erreur la plus à droite. Ma réserve (la même ligne a deux sens selon la configuration de celui qui l'exécute) est levée
 pour les scripts par 08-D17 : un script ne dépend plus de la configuration de celui qui l'exécute. Restent :
 - **Q27a — valeur par défaut** : `true` ou `false` ? *Recommandation : `true`* (le cas `pg_dump | gzip && rm`,
@@ -1092,9 +1092,10 @@ Règle proposée : **`config.properties` est lu à chaque démarrage, dans tous 
 s'appliquent partout ; ses clés de sens ne règlent que le shell interactif.** `powerj -c` et `powerj script.pj`
 partent des valeurs par défaut pour les clés de sens ; `source` exécute dans la session en cours et voit ses valeurs.
 Chaque clé déclare sa sorte dans la feature 65 (configuration).
-*Recommandation : oui.* (Décidé en revue 7, sous la forme de 08-D17.)
+*Recommandation : oui.* (Revue 7 : remplacée par 08-D17 et 08-D18. Les clés de sens ne sont pas dans
+`config.properties`, la distinction entre deux sortes de clés du fichier disparaît.)
 
-**Q35 — Où l'utilisateur interactif règle-t-il les clés de sens ?** 🗣️ (revue 7) 08-D17 dit qu'un script ne lit aucun
+**Q35 — Où l'utilisateur interactif règle-t-il les clés de sens ?** ✅ Décidé (08-D18) : b), dans `profile.pj`. (revue 7) 08-D17 dit qu'un script ne lit aucun
 fichier qui change le sens. Reste à dire où l'utilisateur met `pipefail=false` pour **son prompt** :
 - a) **une clé de `config.properties`**, que le shell interactif applique et que les scripts ignorent. Le fichier
   contient alors deux sortes de clés, et chaque clé doit déclarer la sienne (feature 65) ;
@@ -1104,8 +1105,8 @@ fichier qui change le sens. Reste à dire où l'utilisateur met `pipefail=false`
   65 ajoutera), et peut être lu dans tous les modes sans risque.
 
 *Recommandation : b).* Un seul mécanisme de réglage (`$powerj`), un seul endroit pour la personnalisation interactive
-(le profil), et pas de notion de « sorte de clé » à maintenir. Si b) est retenu, « chargé depuis la configuration au
-démarrage » dans 08-D8 et 08-D12 se lit « affecté dans le profil ou en direct ».
+(le profil), et pas de notion de « sorte de clé » à maintenir. b) étant retenu, « chargé depuis la configuration au
+démarrage » dans 08-D8 et 08-D12 se lit « affecté dans le profil ou en direct » (08-D18).
 
 **Q34 — Une option pour le comportement d'une clé absente ?** ✅ Décidé (08-D16) : pas d'option en v2. (revue 6) Tu proposes une option `$powerj`
 qui choisit entre `null`, une erreur non bloquante et une erreur bloquante.
@@ -1137,13 +1138,14 @@ qui choisit entre `null`, une erreur non bloquante et une erreur bloquante.
 | 08-D5 | Q16 | **`$x = A && B` affecte la sortie de `A`, puis exécute `B`** ; `$x = (A && B)` affecte la sortie de `A` et celle de `B`. (PowerShell 7 affecte toute la chaîne.) | 2026-12-19 |
 | 08-D6 | Q15 | **`&` porte sur le pipeline qui le précède** : `A && B &` met `B` seul en arrière-plan ; `(A && B) &` met tout le groupe en arrière-plan. (Bash et PowerShell mettent toute la chaîne.) Suite : Q23. | 2026-12-19 |
 | 08-D7 | Q6 | **Quand `B` ne s'exécute pas, `$?` est le statut de `A`** : `A(✗) && B` et `A(✓) \|\| B`. **Un groupe a le statut de sa dernière instruction exécutée** : `(A && B \| C)` réussit si `A` et `B \| C` réussissent. | 2026-12-19 |
-| 08-D8 | Q3 | **Le traitement par défaut des erreurs non bloquantes se règle** : une clé de configuration, chargée au démarrage dans `$powerj`, que l'utilisateur peut modifier en direct (nom : Q25). | 2026-12-19 |
+| 08-D8 | Q3 | **Le traitement par défaut des erreurs non bloquantes se règle** : une propriété de `$powerj`, affectée dans le profil ou en direct (nom : Q25 ; précisé par 08-D18). | 2026-12-19 |
 | 08-D9 | Q12 | **Un repli ne reçoit jamais d'objet du pipe** : dans `A \| (B \|\| C)`, seul `B` lit le flux produit par `A` ; `C` s'exécute si `B` échoue (sous réserve de Q12 : forme permise ou refusée). | 2026-12-19 |
 | 08-D10 | Q8 | **Une affectation qui réussit n'a pas de statut propre** : `$?` est le statut de sa valeur. | 2026-12-19 |
 | 08-D11 | Q17b | **Une redirection est transparente.** `> f` après un étage écrit dans `f`, sans transformation, ce que l'étage produit (la forme affichée des objets, les octets bruts d'un natif), et l'étage suivant reçoit exactement ce qu'il recevrait sans elle : `ls > out.txt \| grep src --property path`, `maCommande > out.txt \| grep "test"`. Pas d'exception pour les natifs, dont les objets sont les lignes lues sur la sortie. En fin de pipeline, le fichier remplace la console. | 2026-12-20 |
-| 08-D12 | Q27 | **Un réglage `$powerj.pipefail`**, chargé depuis la configuration au démarrage et modifiable en direct : à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la commande en erreur la plus à droite. Valeur par défaut et portée dans les scripts : Q27a, Q27b. | 2026-12-20 |
+| 08-D12 | Q27 | **Un réglage `$powerj.pipefail`**, affecté dans le profil ou en direct (précisé par 08-D18) : à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la commande en erreur la plus à droite. Valeur par défaut et portée dans les scripts : Q27a, Q27b. | 2026-12-20 |
 | 08-D13 | Q30a | **Sur une `Map`, `$m.nom` lit toujours la clé `"nom"`** : la clé l'emporte sur les getters, comme en PowerShell ; les méthodes restent joignables avec parenthèses (`$_.isEmpty()`). À reporter dans la feature 22. | 2026-12-20 |
 | 08-D14 | Q30b | **Une clé absente donne `null`.** Une option pour un autre comportement : Q34. À reporter dans la feature 22. | 2026-12-20 |
 | 08-D15 | Q30c | **Une clé qu'on ne peut pas écrire après un point se lit par l'indexation** : `$_["first-name"]`, `$_["date de naissance"]`, `$_[2024]` (pas de `$_."first-name"`). À reporter dans la feature 22. | 2026-12-20 |
 | 08-D16 | Q34 | **Pas d'option pour le comportement d'une clé absente en v2** : elle donne toujours `null`. Un mode strict, posé par la session ou le script, pourra venir plus tard. | 2026-12-20 |
 | 08-D17 | Q33, Q27b | **Comme bash, une exécution non interactive (`powerj -c`, `powerj script.pj`) ne lit aucun fichier qui change le sens ou le déroulement d'une ligne** : `$powerj.pipefail`, `$powerj.onError` et l'arrêt à la première erreur partent de leur valeur par défaut, et le script les règle dans son en-tête. `source` exécute dans la session et voit ses valeurs. Où l'utilisateur interactif les règle : Q35. | 2026-12-20 |
+| 08-D18 | Q35 | **Les clés de sens (`pipefail`, `onError`, arrêt à la première erreur) ne sont pas des clés de `config.properties`** : ce sont des propriétés de `$powerj`. L'utilisateur interactif les affecte dans `profile.pj` (`$powerj.pipefail = false`), exécuté seulement en interactif (07-D4), comme un `set -o pipefail` dans `.bashrc`. `config.properties` ne garde que ce qu'il faut connaître avant le profil (`profile.hintDelay`, et ce que la feature 65 ajoutera) et se lit dans tous les modes. | 2026-12-20 |
