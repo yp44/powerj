@@ -531,6 +531,83 @@ chaque statut **calcule** un code (sans le stocker, pour garder 08-D3), selon un
 Et `success` devient simplement `code == 0`. Un appel de bloc (`$f()`) est une expression Java ; un groupe a le
 statut, donc le code, de sa dernière instruction exécutée (08-D7). → Q32.
 
+### 4.12 `if` et `while` comme cmdlets d'un module `controles` ? (revue 7)
+
+Ta proposition :
+
+```text
+mod-load controles
+if --condition {Files.exists(Path.of("project"))} --then {(cd build; mvn clean install)} --else {(mkdit build)}
+if -c {Files.exists(Path.of("project"))} || $ansi.read("The project doesn't exist!")
+
+$i = new java.util.concurrent.atomic.AtomicInteger(0)
+while --condition { $i.get() < 10 } --do {Files.createFile($project.resolve("file_"+$i)); $i.incrementAndGet();} [--doWhile]
+```
+
+**Tu as raison sur le fond : ce n'est pas de la grammaire.** Une commande qui reçoit des blocs et décide de les
+exécuter, ou pas, ou plusieurs fois, n'ajoute rien au parseur : le bloc diffère déjà l'exécution. C'est exactement le
+modèle de Tcl, où `if`, `while` et `for` sont des commandes ordinaires qui reçoivent des scripts entre accolades, et ce
+modèle marche depuis 35 ans. `if` est déjà une commande interne (08-D19). Mon « premier pas vers un langage » du §4.7
+était donc mal formulé : le risque n'est pas la syntaxe.
+
+**Le risque est ce qu'une boucle oblige à spécifier.** Que `while` soit une cmdlet ne fait disparaître aucune de ces
+questions :
+
+1. **Sortir d'une boucle** (`break`, `continue`) : dès la première boucle réelle, on en a besoin (« s'arrêter au
+   premier fichier trouvé »). En Tcl, `break` est un code de retour spécial que `while` intercepte. En powerj, il
+   faudrait un statut de plus dans `ExecutionStatus`, qui traverse les groupes et les blocs jusqu'à la cmdlet de
+   boucle, et une règle pour un `break` hors de toute boucle.
+2. **Écrire une variable depuis un bloc.** Ton exemple passe par `AtomicInteger` : c'est le symptôme. Si le corps d'un
+   bloc est fait d'instructions powerj (un bloc peut contenir un groupe, 08-D19), alors `$i = $i + 1` doit modifier le
+   `$i` du shell, et l'`AtomicInteger` est inutile. Si c'est du Java (une lambda), les variables capturées sont
+   figées et chaque compteur demande un objet mutable. Il faut trancher ce que contient un bloc et ce qu'il peut
+   modifier ; c'est la feature 22, mais une boucle rend la question pressante.
+3. **Le statut d'une boucle** : celui de la dernière itération ? un succès quand le corps ne s'exécute jamais ? un
+   échec de la condition elle-même (exception Java) ?
+4. **Une erreur dans le corps** : arrête-t-elle la boucle ? Interaction avec `onError` (08-D8) et l'arrêt à la
+   première erreur (Q31).
+5. **La sortie** : chaque itération émet-elle dans le pipe au fil de l'eau (streaming) ? `while … | first 3` doit-il
+   arrêter la boucle (arrêt par l'aval, Q5) ?
+6. **Ctrl+C** pendant une boucle qui n'appelle aucun natif (feature 03) ; une boucle Java pure doit rester
+   interruptible.
+7. **Puis les fonctions** : avec `if` et `while`, on veut réutiliser un bloc avec des paramètres. D-05 annule aussi les
+   fonctions.
+
+Chacune a une réponse, mais l'ensemble est le cahier des charges d'un langage, que D-05 a choisi de ne pas écrire en
+v2.
+
+**Les cas d'usage réels d'une boucle dans un shell sont deux, et le pipeline les couvre mieux :**
+
+- **Compter ou parcourir** : `range 0 10 | each { Files.createFile($project.resolve("file_" + $_)) }` (noms à fixer
+  dans la fiche des cmdlets). Pas d'état mutable, pas de `break` (on coupe avec `first`, `where`), sortie en streaming,
+  Ctrl+C déjà traité par le pipeline. C'est le choix de PowerShell (`1..10 | ForEach-Object`) et de nushell.
+- **Attendre ou réessayer** (« attendre que le serveur réponde ») : une cmdlet dédiée, par exemple
+  `retry --timeout 30s --interval 1s { curl -fs http://localhost:8080 }`, vaut mieux qu'un `while` : elle borne le
+  temps, gère l'attente entre deux essais, et son statut est évident (succès si un essai réussit, échec au bout du
+  délai). Un `while` écrit à la main oublie le délai maximal une fois sur deux.
+
+**Un module `controles` pour `if` : non.** `if` fait partie du modèle de succès de cette fiche (08-D1 : c'est la seule
+façon de transformer une condition en statut). S'il était dans un module optionnel, un script devrait commencer par
+`mod-load controles` pour tester l'existence d'un fichier, et un script sans cette ligne échouerait chez quelqu'un qui
+ne charge pas le module. `if` reste une commande interne.
+
+**Un module tiers pourra-t-il écrire un `while` ?** Oui, si l'API d'extension (feature 64) permet à une cmdlet
+d'appeler un bloc plusieurs fois, ce qui est de toute façon nécessaire pour `each` et `retry`. On ne peut pas
+l'interdire et il n'y a pas de raison de le faire. Mais sans `break` dans le cœur (point 1), ce `while` resterait
+limité, et c'est un choix assumé.
+
+**Remarques sur les exemples :**
+
+- `(cd build; mvn clean install)` : en bash, `( )` est un sous-shell et le `cd` ne sort pas. En powerj, un groupe
+  **partage l'état du shell** (08-D4) : après cette ligne, le répertoire courant est `build`. Le réflexe bash trompe
+  ici ; pour isoler, il faut `$( … )`, ou revenir avec `cd -`. Et `;` lance `mvn` même si `cd build` échoue, donc dans
+  le mauvais dossier : `&&` est le bon connecteur.
+- La condition teste `project`, les branches travaillent sur `build` (et `mkdit`) : sans doute une coquille.
+- `$ansi` n'existe plus en v2 (01-D6 : classe `Ansi`), et un message d'erreur passe plutôt par une cmdlet d'écriture
+  sur stderr.
+- `--doWhile` : les options v2 s'écrivent en minuscules avec tirets (`--pass-thru`) ; ce serait `--do-first` ou
+  `--at-least-once`. → Q36.
+
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
 ✓ = succès, ✗ = échec. « Ta règle » = « un pipeline est en succès si le dernier élément exécuté est en succès »
@@ -1097,19 +1174,6 @@ Chaque clé déclare sa sorte dans la feature 65 (configuration).
 *Recommandation : oui.* (Revue 7 : remplacée par 08-D17 et 08-D18. Les clés de sens ne sont pas dans
 `config.properties`, la distinction entre deux sortes de clés du fichier disparaît.)
 
-**Q35 — Où l'utilisateur interactif règle-t-il les clés de sens ?** ✅ Décidé (08-D18) : b), dans `profile.pj`. (revue 7) 08-D17 dit qu'un script ne lit aucun
-fichier qui change le sens. Reste à dire où l'utilisateur met `pipefail=false` pour **son prompt** :
-- a) **une clé de `config.properties`**, que le shell interactif applique et que les scripts ignorent. Le fichier
-  contient alors deux sortes de clés, et chaque clé doit déclarer la sienne (feature 65) ;
-- b) **une affectation dans `profile.pj`** : `$powerj.pipefail = false`. Le profil n'est exécuté qu'en interactif
-  (07-D4), il ne touche donc jamais un script. C'est exactement le `set -o pipefail` dans `.bashrc`.
-  `config.properties` ne garde que ce qu'il faut connaître avant le profil (`profile.hintDelay`, et ce que la feature
-  65 ajoutera), et peut être lu dans tous les modes sans risque.
-
-*Recommandation : b).* Un seul mécanisme de réglage (`$powerj`), un seul endroit pour la personnalisation interactive
-(le profil), et pas de notion de « sorte de clé » à maintenir. b) étant retenu, « chargé depuis la configuration au
-démarrage » dans 08-D8 et 08-D12 se lit « affecté dans le profil ou en direct » (08-D18).
-
 **Q34 — Une option pour le comportement d'une clé absente ?** ✅ Décidé (08-D16) : pas d'option en v2. (revue 6) Tu proposes une option `$powerj`
 qui choisit entre `null`, une erreur non bloquante et une erreur bloquante.
 - **Deux choix suffisent, pas trois** : `null` ou erreur. La gravité d'une erreur est déjà réglée par `onError`
@@ -1128,6 +1192,33 @@ qui choisit entre `null`, une erreur non bloquante et une erreur bloquante.
     cas plus tard (variable inconnue…).
 
 *Recommandation : a)*, quitte à ajouter b) quand un besoin réel apparaît : l'ajouter plus tard ne cassera rien.
+
+**Q35 — Où l'utilisateur interactif règle-t-il les clés de sens ?** ✅ Décidé (08-D18) : b), dans `profile.pj`. (revue 7) 08-D17 dit qu'un script ne lit aucun
+fichier qui change le sens. Reste à dire où l'utilisateur met `pipefail=false` pour **son prompt** :
+- a) **une clé de `config.properties`**, que le shell interactif applique et que les scripts ignorent. Le fichier
+  contient alors deux sortes de clés, et chaque clé doit déclarer la sienne (feature 65) ;
+- b) **une affectation dans `profile.pj`** : `$powerj.pipefail = false`. Le profil n'est exécuté qu'en interactif
+  (07-D4), il ne touche donc jamais un script. C'est exactement le `set -o pipefail` dans `.bashrc`.
+  `config.properties` ne garde que ce qu'il faut connaître avant le profil (`profile.hintDelay`, et ce que la feature
+  65 ajoutera), et peut être lu dans tous les modes sans risque.
+
+*Recommandation : b).* Un seul mécanisme de réglage (`$powerj`), un seul endroit pour la personnalisation interactive
+(le profil), et pas de notion de « sorte de clé » à maintenir. b) étant retenu, « chargé depuis la configuration au
+démarrage » dans 08-D8 et 08-D12 se lit « affecté dans le profil ou en direct » (08-D18).
+
+**Q36 — `if` et `while` comme cmdlets, éventuellement dans un module `controles` ?** 🗣️ (revue 7) Analyse au §4.12.
+- **Q36a** — `if` reste une **commande interne**, pas une cmdlet d'un module optionnel : le modèle de succès en dépend
+  (08-D1). *Recommandation : oui.*
+- **Q36b** — pas de `while` général dans le cœur en v2 ; les deux usages réels sont couverts par le pipeline
+  (`range … | each { … }`) et par une cmdlet `retry` (ou `wait-until`) avec `--timeout` et `--interval`, à spécifier
+  dans la fiche des cmdlets. *Recommandation : oui.* Si tu veux quand même `while`, il faut répondre aux sept points
+  du §4.12 (sortie de boucle, écriture de variables, statut, erreurs, sortie, Ctrl+C, fonctions), et amender D-05.
+- **Q36c** — l'API d'extension (feature 64) permet à une cmdlet d'appeler un bloc plusieurs fois, donc un module tiers
+  peut écrire un `while` ; le cœur n'offre pas de `break` en v2. *Recommandation : oui*, à reporter dans la feature 64.
+- **Q36d** — ce que contient un bloc et ce qu'il peut modifier (`$i = $i + 1` dans un bloc change-t-il le `$i` du
+  shell ?) : à trancher dans la feature 22 ; je le note ici parce que `each` et `retry` en dépendent. *Recommandation :
+  un bloc contient des instructions powerj, et une affectation dans un bloc modifie la variable du shell* (un bloc est
+  un morceau de ligne différé, comme un groupe exécuté plus tard).
 
 ## 8. Journal des décisions
 
