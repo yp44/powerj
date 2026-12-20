@@ -483,7 +483,8 @@ Règle proposée, simple et sans exception :
   objet déjà là (`$x.` sur une variable).
 
 Ce point relève de la feature 22 (modèle objet) plus que de l'ordonnancement : je le note en Q30 pour qu'il ne se
-perde pas, à reporter dans la fiche 22.
+perde pas, à reporter dans la fiche 22. **Revue 6** : la clé l'emporte (08-D13) et une clé absente donne `null`
+(08-D14) ; une option pour changer ce dernier point est discutée en Q34.
 
 ### 4.11 Réglage `pipefail`, arrêt à la première erreur, code d'erreur uniforme (revue 5)
 
@@ -1007,13 +1008,22 @@ pipe, frontière natif / objets, fin de ligne). 🗣️ Te conviennent-elles ? E
 
 ### Questions nées de la revue 5
 
-**Q30 — Clés de `Map` lues comme des propriétés** (à reporter dans la feature 22). 🗣️ Analyse au §4.10.
-- **Q30a** — sur une `Map`, `$m.nom` lit **toujours** la clé `"nom"` (la clé l'emporte sur les getters, comme en
-  PowerShell) ; les méthodes restent joignables avec parenthèses (`$m.size()`). *Recommandation : oui.*
-- **Q30b** — clé absente : a) `null` ; b) erreur `Map has no key '…'`. *Recommandation : a)*, parce que dans des
-  données venues de JSON ou de CSV un champ absent est normal ; la faute de frappe se voit au premier test (`null`
-  n'est pas un booléen ni un nombre).
-- **Q30c** — clé non identifiant ou non `String` : `$_["first-name"]`. *Recommandation : oui.*
+**Q30 — Clés de `Map` lues comme des propriétés** (à reporter dans la feature 22). 🟡 Analyse au §4.10.
+- **Q30a** ✅ Décidé (08-D13) : sur une `Map`, `$m.nom` lit **toujours** la clé `"nom"`, comme en PowerShell ; les
+  méthodes restent joignables avec parenthèses (`$_.isEmpty()`).
+- **Q30b** ✅ Décidé (08-D14) : une clé absente donne `null`. Une option pour choisir un autre comportement : Q34.
+- **Q30c** 🗣️ — **les clés qu'on ne peut pas écrire après un point.** Ce n'était pas une question, mais une règle à
+  valider ; je la précise. `$_.nom` ne marche que si `nom` s'écrit comme un identifiant Java. Certaines clés ne le
+  peuvent pas :
+  - `"first-name"` : `$_.first-name` se lit `$_.first - name`, une soustraction ;
+  - `"date de naissance"` : le blanc coupe le mot ;
+  - `"2024"` : un identifiant ne commence pas par un chiffre ;
+  - une clé qui n'est pas une `String` : une `Map<Integer, …>`, dont la clé est le nombre `2024`.
+
+  Pour celles-là, on passe par l'**indexation**, qui existe déjà sur une `Map` : `$_["first-name"]`,
+  `$_["date de naissance"]`, `$_[2024]`. PowerShell accepte aussi `$h."first-name"` (un nom entre guillemets après le
+  point) ; je ne le propose pas : l'indexation suffit et ressemble à Java.
+  *Recommandation : l'indexation seule.*
 
 **Q31 — « Quitter à la première erreur ».** 🗣️ Trois sens possibles (§4.11) :
 - 1) une erreur non bloquante d'une cmdlet arrête le pipeline : existe déjà, `$powerj.onError = stop` ;
@@ -1047,6 +1057,25 @@ partent des valeurs par défaut pour les clés de sens ; `source` exécute dans 
 Chaque clé déclare sa sorte dans la feature 65 (configuration).
 *Recommandation : oui.*
 
+**Q34 — Une option pour le comportement d'une clé absente ?** 🗣️ (revue 6) Tu proposes une option `$powerj`
+qui choisit entre `null`, une erreur non bloquante et une erreur bloquante.
+- **Deux choix suffisent, pas trois** : `null` ou erreur. La gravité d'une erreur est déjà réglée par `onError`
+  (08-D8, Q25) : dans un étage, une erreur sur un objet est non bloquante (l'objet est sauté) avec `continue`, et
+  bloquante avec `stop`. Une option à trois valeurs referait ce que fait déjà `onError`.
+- **C'est une clé de sens** (Q33) : la même ligne, `from-json | where { $_.age > 18 }`, saute ou non les objets sans
+  `age` selon le réglage. Elle ne devrait donc régler que le shell interactif, et un script devrait la fixer lui-même.
+- **Le précédent de PowerShell** : `Set-StrictMode -Version Latest` fait d'une propriété absente une erreur. Il se
+  pose **dans le script ou la session**, pas dans une configuration globale, précisément pour qu'un script ne dépende
+  pas de la machine qui l'exécute.
+- Options :
+  - a) **Pas d'option en v2** : `null`, toujours. Une faute de frappe se voit vite, puisque `null` n'est ni un booléen
+    ni un nombre et qu'une condition ou un calcul l'arrête aussitôt (`where { $_.aeg > 18 }` donne une erreur).
+  - b) **Un mode strict**, booléen (`$powerj.strict`, nom à choisir), `false` par défaut, posé par la session ou le
+    script ; à `true`, une clé absente est une erreur, dont la gravité suit `onError`. Il pourrait couvrir d'autres
+    cas plus tard (variable inconnue…).
+
+*Recommandation : a)*, quitte à ajouter b) quand un besoin réel apparaît : l'ajouter plus tard ne cassera rien.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -1063,3 +1092,5 @@ Chaque clé déclare sa sorte dans la feature 65 (configuration).
 | 08-D10 | Q8 | **Une affectation qui réussit n'a pas de statut propre** : `$?` est le statut de sa valeur. | 2026-12-19 |
 | 08-D11 | Q17b | **Une redirection est transparente.** `> f` après un étage écrit dans `f`, sans transformation, ce que l'étage produit (la forme affichée des objets, les octets bruts d'un natif), et l'étage suivant reçoit exactement ce qu'il recevrait sans elle : `ls > out.txt \| grep src --property path`, `maCommande > out.txt \| grep "test"`. Pas d'exception pour les natifs, dont les objets sont les lignes lues sur la sortie. En fin de pipeline, le fichier remplace la console. | 2026-12-20 |
 | 08-D12 | Q27 | **Un réglage `$powerj.pipefail`**, chargé depuis la configuration au démarrage et modifiable en direct : à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la commande en erreur la plus à droite. Valeur par défaut et portée dans les scripts : Q27a, Q27b. | 2026-12-20 |
+| 08-D13 | Q30a | **Sur une `Map`, `$m.nom` lit toujours la clé `"nom"`** : la clé l'emporte sur les getters, comme en PowerShell ; les méthodes restent joignables avec parenthèses (`$_.isEmpty()`). À reporter dans la feature 22. | 2026-12-20 |
+| 08-D14 | Q30b | **Une clé absente donne `null`.** Une option pour un autre comportement : Q34. À reporter dans la feature 22. | 2026-12-20 |
