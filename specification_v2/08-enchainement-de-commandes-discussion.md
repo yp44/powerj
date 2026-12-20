@@ -756,7 +756,7 @@ du shell (variables, répertoire courant, environnement), et quand ? »** → Q3
   parallèle. Plus sûr que b), mais la règle dépend de la façon dont la cmdlet exécute le bloc, ce que l'utilisateur
   ne voit pas.
 
-*Recommandation : b).* C'est la seule réponse cohérente avec 08-D4 (« un groupe partage l'état ») et 08-D19 (« une
+**Décidé : b) (08-D24).** *Recommandation : b).* C'est la seule réponse cohérente avec 08-D4 (« un groupe partage l'état ») et 08-D19 (« une
 branche est un bloc »), et la seule qui rende `if --then { (cd build) }` utile. Le prix, un résultat non défini
 quand plusieurs étages écrivent la même variable, est celui de tout langage à threads ; il se documente, et
 `AtomicInteger` reste la réponse pour un compteur partagé.
@@ -1410,7 +1410,8 @@ du §6.2 est complétée : « une erreur entraîne un échec ; un échec n'est p
 
 ### Questions nées de la revue 9
 
-**Q39 — Un bloc peut-il changer l'état du shell (variables, répertoire courant, environnement) ?** 🗣️ Analyse au
+**Q39 — Un bloc peut-il changer l'état du shell (variables, répertoire courant, environnement) ?** ✅ Décidé (08-D24) :
+b). Analyse au
 §4.14. La v1 l'interdit pour les variables (FR-31), par choix ; la grammaire v2 (un groupe dans un bloc, 08-D4)
 le permet déjà de fait.
 - a) jamais : un groupe dans un bloc travaille sur une copie ;
@@ -1456,3 +1457,4 @@ valeur ou une exception. `if` et `retry` ont besoin du **statut** (un natif en �
 | 08-D21 | Q36a-c | **Pas de module `controles` ni de `while` dans le cœur en v2.** `if` reste fourni d'office (le modèle de succès en dépend ; cmdlet intégrée, 08-D23). On compte ou parcourt avec un flux Java et le pipeline (`IntStream.range(0, 10) \| map { … }`) ; on attend ou réessaie avec une cmdlet `retry` (`--timeout`, `--interval`), à spécifier dans la fiche des cmdlets. L'API d'extension permet à une cmdlet d'appeler un bloc plusieurs fois (feature 64) ; le cœur n'offre pas de `break`. | 2026-12-20 |
 | 08-D22 | Q7b | **`$last` et `$exit` sont supprimés**, sans équivalent dans `$?` : le record `Native` du statut garde seulement ce que le succès demande (commande, code, arrêt par l'aval), ni pid, ni arguments, ni durée. Le bloc du prompt lit le statut et la durée de la **dernière ligne** dans son `PromptContext` (`p.status`, `p.duration`), à reporter dans la fiche 01. | 2026-12-20 |
 | 08-D23 | Q36a | **`if` est une cmdlet intégrée**, fournie d'office et toujours chargée (comme `ls`, `where`), pas une commande interne ni une cmdlet d'un module optionnel. Elle n'utilise que l'API publique : statut d'un appel de bloc (Q40), blocs qui changent l'état du shell (Q39). | 2026-12-20 |
+| 08-D24 | Q39 | **Un bloc peut changer l'état du shell comme un groupe** (variables, répertoire courant, environnement) : c'est un morceau de ligne différé. `{ $i = $i + 1 }` est permis directement, comme `{ ($i = $i + 1) }`. Chaque écriture d'une variable est atomique ; quand plusieurs étages d'un pipeline écrivent la même variable, le résultat n'est pas défini, et c'est documenté (`AtomicInteger` pour un compteur partagé). Dans un bloc exécuté en arrière-plan (titre, prompt, transient prompt, handlers `job-end`), une affectation ou un `cd` est une erreur. L'aperçu s'arrête sur une affectation, vérifiée à l'appel (FR-66). À reporter dans la feature 22. | 2026-12-20 |
