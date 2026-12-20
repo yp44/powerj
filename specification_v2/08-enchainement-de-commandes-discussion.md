@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 4 (2026-12-20) intégrées |
+| **Statut** | 🗣️ En discussion — revues 1 à 5 (2026-12-20) intégrées |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
@@ -170,7 +170,7 @@ Les points réglés par la revue 1 sont marqués **→ Réglé** ou **→ Répon
 2. **`&&` « ne coupe pas ce qui a déjà été émis en aval »**. **→ Réponse** : explication au §4.3, reformulation
    proposée en Q24.
 3. **« Objets .NET en powerj »**. **→ Réglé** : les objets qui passent dans le pipe sont des objets Java (tout
-   `Object`, dont les records et les `Map`).
+   `Object`, dont les records et les `Map`). Lire une clé de `Map` comme une propriété : §4.10, Q30.
 4. **`(A || B) || (C && D)`** : la flèche `C (si KO) -> D` laissait croire que `D` suit l'échec de `C`. **→ Réglé** :
    on est d'accord sur la sémantique — `A` ; `B` si `A` échoue ; `C` si `A` et `B` ont échoué ; `D` si `C` a réussi.
    La matrice sera réécrite en critères d'acceptation (Q22), sans flèches.
@@ -454,6 +454,80 @@ que soit la règle. Avant d'exécuter quoi que ce soit, le shell sait où va la 
 un fichier, ou la console) et sa sortie d'erreur ; il ouvre les fichiers à ce moment, et si l'un ne peut pas l'être,
 rien ne s'exécute (§5.3, dernière ligne).
 
+### 4.10 Une `Map` vue comme un objet : `$_.aKey` (revue 5)
+
+Ta proposition : `cmdletThatGenerateAMap | map { $_.aKey }` lit la même valeur que `$_.get("aKey")`.
+
+**C'est une bonne idée**, et c'est ce que fait PowerShell avec ses tables de hachage. C'est indispensable pour les
+données sans type : ce que produit `from-json` ou `from-csv` se lit comme un objet (`from-json | where { $_.age > 18 }`).
+La v1 le fait déjà, mais avec une règle qui pose un problème : elle cherche la clé **en dernier**, après les getters.
+
+**Le problème : une clé qui porte le nom d'une propriété de `Map`.** `isEmpty()` est un getter, donc `$m.empty` lit
+`isEmpty()` et jamais la clé `"empty"` ; de même `$m.class` lit `getClass()`. Avec un JSON `{"class": "A1",
+"empty": false}`, deux champs deviennent illisibles par `$_.`. PowerShell tranche dans l'autre sens : **la clé
+l'emporte** (vérifié : `@{Count=5}.Count` donne `5`, pas le nombre d'entrées).
+
+Règle proposée, simple et sans exception :
+
+- **Sur une `Map`, `$m.nom` lit la clé `"nom"`, toujours.** Les méthodes de la `Map` restent joignables par l'appel
+  avec parenthèses, qui est toujours un appel de méthode : `$m.size()`, `$m.isEmpty()`, `$m.keySet()`.
+- **Une clé absente** :
+  - a) `null`, comme `get` et comme PowerShell (vérifié) : naturel pour des données où un champ est facultatif
+    (JSON) ; mais une faute de frappe (`$_.aeg`) passe en silence ;
+  - b) une erreur, comme une propriété inconnue d'un record (`Map has no key 'aeg'`), non bloquante dans un étage
+    (l'objet est sauté).
+- **Une clé qui n'est pas un identifiant** (`"first-name"`, `"1"`) ou qui n'est pas une `String` : par l'indexation,
+  `$_["first-name"]`.
+- **La casse compte** (ADR 0012) : `$_.Name` ne lit pas la clé `"name"`.
+- **Complétion** : les clés ne sont pas connues avant l'exécution ; la complétion ne peut proposer que celles d'un
+  objet déjà là (`$x.` sur une variable).
+
+Ce point relève de la feature 22 (modèle objet) plus que de l'ordonnancement : je le note en Q30 pour qu'il ne se
+perde pas, à reporter dans la fiche 22.
+
+### 4.11 Réglage `pipefail`, arrêt à la première erreur, code d'erreur uniforme (revue 5)
+
+**Le réglage `$powerj.pipefail`.** Noté (08-D12) : une clé de la configuration chargée au démarrage définit
+`$powerj.pipefail` ; à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la
+commande en erreur la plus à droite (exactement `set -o pipefail` de bash). Ma réserve du §7 (Q27) reste vraie : la
+même ligne a deux sens selon la configuration de celui qui l'exécute. Deux mesures la limitent, à trancher en Q27 :
+la valeur par défaut, et le fait qu'un script puisse fixer le réglage pour lui-même, indépendamment de la configuration
+de l'utilisateur. L'exception de l'arrêt par l'aval (Q5) vaut dans les deux modes : sans elle, `yes | head` échoue à
+`true`.
+
+**« Quitter un pipeline à la première erreur. »** La phrase peut vouloir dire trois choses différentes :
+
+1. **Une erreur non bloquante d'une cmdlet arrête le pipeline** : c'est `$powerj.onError = stop` (08-D8, Q25).
+2. **Un étage natif qui échoue arrête aussitôt les autres étages du pipeline**, au lieu de les laisser finir leur
+   entrée. Dans `A | B`, si `B` échoue, `A` est déjà arrêté (son aval a disparu) ; si `A` échoue, `B` reçoit la fin
+   de son entrée et finit normalement. Il ne reste donc que le cas d'un étage du milieu ou d'un étage qui échoue sans
+   rien laisser à faire aux autres, et le gain est faible.
+3. **Le script ou la ligne s'arrête à la première instruction en échec** : c'est `set -e` (*errexit*) en bash. En
+   powerj, la règle serait simple et existe déjà : une instruction qui échoue sans être testée par `&&` ou `||` arrête
+   la ligne, et le script qui la contient. C'est exactement la condition des handlers `err` (Q21). Bash est critiqué
+   pour son `set -e`, à cause de ses exceptions (conditions, fonctions, sous-shells) ; sans `if` comme structure ni
+   fonctions (D-05), powerj n'en aurait presque pas.
+
+→ Q31. Je recommande 3), qui est le vrai besoin des scripts (« ne pas continuer après un échec »), 1) existant déjà.
+
+**« Que toutes les instructions retournent un code d'erreur : ça simplifierait ? »** Oui, pour une raison concrète :
+un code entier est ce qu'attend le monde extérieur. `powerj -c '…'` ou un script `.pj` doit rendre un code de sortie
+au système, et `exit $?.code` doit marcher quelle que soit la dernière instruction. Mais le code **ne remplace pas** le
+statut : un entier perd l'exception d'une expression Java et la liste des erreurs d'une cmdlet. Je propose donc que
+chaque statut **calcule** un code (sans le stocker, pour garder 08-D3), selon une table fixe :
+
+| Statut | `code` |
+|---|---|
+| `Native` | son code de sortie ; 0 s'il a été arrêté par l'aval |
+| `Cmdlet`, `Builtin`, `Java`, `Condition` | 0 en cas de succès, 1 en cas d'échec (comme les commandes internes de bash) |
+| `Pipeline` | `pipefail` à `false` : le code du dernier étage ; à `true` : celui de l'étage en échec le plus à droite, 0 s'il n'y en a pas |
+| `Started` | 0 |
+| `Cancelled` | 130 (128 + SIGINT, comme bash) |
+| `SyntaxError` | 2 (comme bash) |
+
+Et `success` devient simplement `code == 0`. Un appel de bloc (`$f()`) est une expression Java ; un groupe a le
+statut, donc le code, de sa dernière instruction exécutée (08-D7). → Q32.
+
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
 ✓ = succès, ✗ = échec. « Ta règle » = « un pipeline est en succès si le dernier élément exécuté est en succès »
@@ -612,7 +686,9 @@ stocké à côté d'eux :
 
 ```java
 public sealed interface ExecutionStatus {
-    boolean success();
+    /** Code entier, calculé selon la table du §4.11 (Q32). */
+    int code();
+    default boolean success() { return code() == 0; }
 
     /** Commande native. */
     record Native(String command, int exitCode, boolean stoppedByDownstream) implements ExecutionStatus {
@@ -891,17 +967,16 @@ et `&&` suffit à arrêter une chaîne.
 
 ### Questions nées de la revue 2
 
-**Q27 — Un réglage pour choisir la règle des pipelines ?** 🗣️ Ta proposition : une option de démarrage et
-`$powerj.pipefail` (`true` / `false`), modifiable en direct.
-- a) **Pas de réglage** : une seule règle, `pipefail` avec l'exception de l'arrêt par l'aval (si Q4 b). Pour un cas
-  où un code non nul n'est pas une panne : `(^grep motif f || "") | count`, ou la cmdlet `grep`.
-- b) **Un réglage**, `true` par défaut.
-
-*Recommandation : a).* Un réglage global donne **deux sens à la même ligne** selon la configuration de celui qui
-l'exécute : un script écrit avec `pipefail` se comporte autrement chez quelqu'un qui l'a désactivé, et `&& rm` peut
-s'exécuter là où l'auteur l'avait protégé. C'est exactement ce que bash fait subir avec `set -o pipefail` en tête de
-chaque script. Si tu tiens au réglage, il faudrait au moins qu'il ne s'applique pas aux scripts, seulement au prompt.
-La même réserve vaut pour `$powerj.onError` (08-D8, Q25).
+**Q27 — Le réglage `$powerj.pipefail`.** 🟡 Décidé (08-D12) : le réglage existe, chargé depuis la configuration
+au démarrage et modifiable en direct ; `false` = code de la commande la plus à droite, `true` = code de la commande en
+erreur la plus à droite. Ma réserve demeure : la même ligne a deux sens selon la configuration de celui qui l'exécute
+(un `&& rm` protégé chez l'auteur ne l'est plus chez quelqu'un qui a désactivé le réglage). Restent :
+- **Q27a — valeur par défaut** : `true` ou `false` ? *Recommandation : `true`* (le cas `pg_dump | gzip && rm`,
+  §4.2) ; Q4 devient cette question.
+- **Q27b — scripts** : un script hérite-t-il du réglage de l'utilisateur, ou part-il toujours de la valeur par défaut
+  et le fixe-t-il lui-même (`$powerj.pipefail = false` en tête) ? *Recommandation : un script part de la valeur par
+  défaut* : il se comporte alors de la même façon chez tout le monde. Même question pour `$powerj.onError` (Q25).
+- **Q27c — arrêt par l'aval** : l'exception de Q5 vaut dans les deux modes. *Recommandation : oui.*
 
 **Q28 — `if` avec `--then` et `--else`.** 🗣️ Analyse au §4.7.
 - Forme : `if { condition } [--then { … }] [--else { … }]`, la condition étant aussi `--condition` / `-c` ; les
@@ -916,6 +991,30 @@ La même réserve vaut pour `$powerj.onError` (08-D8, Q25).
 **Q29 — Règles de circulation ajoutées au §6.4** (ordre, concurrence, contre-pression, fin du flux, erreurs hors du
 pipe, frontière natif / objets, fin de ligne). 🗣️ Te conviennent-elles ? En vois-tu d'autres ?
 *Recommandation : oui.*
+
+### Questions nées de la revue 5
+
+**Q30 — Clés de `Map` lues comme des propriétés** (à reporter dans la feature 22). 🗣️ Analyse au §4.10.
+- **Q30a** — sur une `Map`, `$m.nom` lit **toujours** la clé `"nom"` (la clé l'emporte sur les getters, comme en
+  PowerShell) ; les méthodes restent joignables avec parenthèses (`$m.size()`). *Recommandation : oui.*
+- **Q30b** — clé absente : a) `null` ; b) erreur `Map has no key '…'`. *Recommandation : a)*, parce que dans des
+  données venues de JSON ou de CSV un champ absent est normal ; la faute de frappe se voit au premier test (`null`
+  n'est pas un booléen ni un nombre).
+- **Q30c** — clé non identifiant ou non `String` : `$_["first-name"]`. *Recommandation : oui.*
+
+**Q31 — « Quitter à la première erreur ».** 🗣️ Trois sens possibles (§4.11) :
+- 1) une erreur non bloquante d'une cmdlet arrête le pipeline : existe déjà, `$powerj.onError = stop` ;
+- 2) un étage natif en échec arrête aussitôt les autres étages du pipeline ;
+- 3) **le script s'arrête à la première instruction en échec** non testée par `&&` ou `||` (`set -e` de bash), par
+  un réglage `$powerj.exitOnError` (nom à choisir), `false` par défaut.
+
+Lequel voulais-tu ? *Recommandation : 3)* ; 2) apporte peu (§4.11). Au prompt, 3) n'arrêterait que la ligne
+(c'est déjà le cas : les instructions qui suivent un échec ne s'exécutent que par `;`).
+
+**Q32 — Un code entier pour toute instruction.** 🗣️ Chaque statut calcule un `code` (table du §4.11), sans le
+stocker ; `success` vaut `code == 0` ; le code d'un pipeline suit `$powerj.pipefail` ; le code de sortie de
+`powerj -c` et d'un script est le `code` de la dernière instruction exécutée (ou celui d'`exit n`). Le code ne
+remplace pas le détail du statut (exception, erreurs). *Recommandation : oui.*
 
 ## 8. Journal des décisions
 
@@ -932,3 +1031,4 @@ pipe, frontière natif / objets, fin de ligne). 🗣️ Te conviennent-elles ? E
 | 08-D9 | Q12 | **Un repli ne reçoit jamais d'objet du pipe** : dans `A \| (B \|\| C)`, seul `B` lit le flux produit par `A` ; `C` s'exécute si `B` échoue (sous réserve de Q12 : forme permise ou refusée). | 2026-12-19 |
 | 08-D10 | Q8 | **Une affectation qui réussit n'a pas de statut propre** : `$?` est le statut de sa valeur. | 2026-12-19 |
 | 08-D11 | Q17b | **Une redirection est transparente.** `> f` après un étage écrit dans `f`, sans transformation, ce que l'étage produit (la forme affichée des objets, les octets bruts d'un natif), et l'étage suivant reçoit exactement ce qu'il recevrait sans elle : `ls > out.txt \| grep src --property path`, `maCommande > out.txt \| grep "test"`. Pas d'exception pour les natifs, dont les objets sont les lignes lues sur la sortie. En fin de pipeline, le fichier remplace la console. | 2026-12-20 |
+| 08-D12 | Q27 | **Un réglage `$powerj.pipefail`**, chargé depuis la configuration au démarrage et modifiable en direct : à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la commande en erreur la plus à droite. Valeur par défaut et portée dans les scripts : Q27a, Q27b. | 2026-12-20 |
