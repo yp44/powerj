@@ -332,6 +332,8 @@ remplacer purement par `$?` (Q7b).
 
 ### 4.7 `if` avec `--then` et `--else` ? (revue 2)
 
+**Revue 7** : proposition acceptée telle quelle (08-D19).
+
 Ta proposition :
 
 ```text
@@ -787,7 +789,7 @@ document est supprimé.
 **Q2 — Règle d'or et commande de test.** 🟡 Décidé (08-D1) : la valeur d'une expression ne compte jamais ; une
 commande interne transforme une condition Java en succès ou échec. Restent :
 - **Q2a — le nom** : `if` ou `test` ? Avec `--then` et `--else` (Q28), la commande est un vrai si/alors/sinon, et
-  `if` est le bon nom (§4.7). *Recommandation changée : `if`.*
+  `if` est le bon nom (§4.7). *Recommandation changée : `if`.* ✅ Retenu avec Q28 (08-D19).
 - **Q2b — `(if { c } && B) || C`** : on documente que ce n'est pas un si/alors/sinon (`C` s'exécute aussi quand `B`
   échoue), et que `--then` / `--else` le sont ? *Recommandation : oui.*
 - **Q2c** — remplacée par Q28.
@@ -993,7 +995,7 @@ pour les scripts par 08-D17 : un script ne dépend plus de la configuration de c
   ✅ **Décidé (08-D17)** : b). Un script part des valeurs par défaut et règle lui-même ce dont il a besoin.
 - **Q27c — arrêt par l'aval** : l'exception de Q5 vaut dans les deux modes. *Recommandation : oui.*
 
-**Q28 — `if` avec `--then` et `--else`.** 🗣️ Analyse au §4.7.
+**Q28 — `if` avec `--then` et `--else`.** ✅ Décidé (08-D19), revue 7 : oui aux quatre points. Analyse au §4.7.
 - Forme : `if { condition } [--then { … }] [--else { … }]`, la condition étant aussi `--condition` / `-c` ; les
   branches sont des **blocs** (un groupe en argument serait exécuté avant l'appel), qui peuvent contenir un groupe :
   `--then { (cd build && mvn clean install) }`.
@@ -1149,3 +1151,4 @@ qui choisit entre `null`, une erreur non bloquante et une erreur bloquante.
 | 08-D16 | Q34 | **Pas d'option pour le comportement d'une clé absente en v2** : elle donne toujours `null`. Un mode strict, posé par la session ou le script, pourra venir plus tard. | 2026-12-20 |
 | 08-D17 | Q33, Q27b | **Comme bash, une exécution non interactive (`powerj -c`, `powerj script.pj`) ne lit aucun fichier qui change le sens ou le déroulement d'une ligne** : `$powerj.pipefail`, `$powerj.onError` et l'arrêt à la première erreur partent de leur valeur par défaut, et le script les règle dans son en-tête. `source` exécute dans la session et voit ses valeurs. Où l'utilisateur interactif les règle : Q35. | 2026-12-20 |
 | 08-D18 | Q35 | **Les clés de sens (`pipefail`, `onError`, arrêt à la première erreur) ne sont pas des clés de `config.properties`** : ce sont des propriétés de `$powerj`. L'utilisateur interactif les affecte dans `profile.pj` (`$powerj.pipefail = false`), exécuté seulement en interactif (07-D4), comme un `set -o pipefail` dans `.bashrc`. `config.properties` ne garde que ce qu'il faut connaître avant le profil (`profile.hintDelay`, et ce que la feature 65 ajoutera) et se lit dans tous les modes. | 2026-12-20 |
+| 08-D19 | Q28, Q2a | **La commande interne s'appelle `if` : `if { condition } [--then { … }] [--else { … }]`** (condition aussi par `--condition` / `-c`). Les branches sont des **blocs**, qui peuvent contenir un groupe (`--then { (cd build && mvn clean install) }`) ; un groupe en argument reste une valeur, évaluée avant l'appel. Statut : celui de la branche exécutée, ou celui de la condition si aucune ne l'est. Sortie : celle de la branche, qui passe dans le pipe. `if` est la **seule** commande de contrôle : pas de boucle (D-05). | 2026-12-20 |
