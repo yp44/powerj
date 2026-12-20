@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 3 (2026-12-19) intégrées |
+| **Statut** | 🗣️ En discussion — revues 1 à 4 (2026-12-20) intégrées |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
@@ -19,6 +19,9 @@
 - Un numéro de question ne change jamais. Une question nouvelle, née d'une réponse, prend le numéro suivant.
 - Quand il n'y a plus de question ouverte, le résultat est reporté dans la fiche 08 (sections 2 à 4), et ce document
   est supprimé (voir Q0).
+- **La v1 n'est jamais un argument** (D-07) : elle décrit l'existant (§2) et ce qu'on en a appris, rien de plus. Une
+  recommandation s'appuie sur la cohérence du modèle, sur des cas d'usage, ou sur ce que d'autres shells ont appris
+  (bash, zsh, PowerShell).
 - Les comportements de bash et de PowerShell cités au §5 ont été **vérifiés** sur bash 5.2.21 et PowerShell 7.4.6
   (Linux), sauf mention « non vérifié ».
 
@@ -139,11 +142,11 @@ Les points réglés par la revue 1 sont marqués **→ Réglé** ou **→ Répon
 ### 3.1 Ce qui est bon
 
 - **La précédence est la bonne** : `|` avant `&&`/`||`, et `&&`/`||` de même priorité, de gauche à droite. C'est le
-  cas en bash comme en PowerShell 7 : aucune surprise pour l'utilisateur, et c'est déjà le comportement de la v1.
+  cas en bash, en zsh et en PowerShell 7 : aucune surprise pour l'utilisateur.
 - **Séparer le statut de la valeur** (la règle d'or) est le bon principe pour un shell objet : une valeur qui passe dans
   le pipeline est une donnée, pas un code de retour (exemple au §4.1).
-- **Un statut commun** aux commandes natives, aux cmdlets et au Java : la v1 répartit cette information entre `$?`,
-  `$exit`, `$last` et `$errors`, qui se recouvrent en partie.
+- **Un statut commun** aux commandes natives, aux cmdlets et au Java : c'est une leçon de la v1, où cette information
+  est répartie entre `$?`, `$exit`, `$last` et `$errors`, qui se recouvrent en partie.
 - **L'invariant « pas de rejeu »** est clair, et c'est la seule sémantique réaliste en streaming.
 
 ### 3.2 Contradictions avec des décisions déjà prises
@@ -335,14 +338,15 @@ Ta proposition :
 if --condition { Files.exists(Path.of("build")) } --then (cd build && mvn clean install) --else (mkdir build)
 ```
 
-**Un groupe ne peut pas servir de branche.** En powerj, un argument entre parenthèses est une **valeur** : il est
-évalué **avant** l'appel de la commande, comme `$( … )` (FR-31, grammaire v1 : `argument = option | value | block`).
+**Un groupe ne peut pas servir de branche.** Un argument entre parenthèses est une **valeur** : il est évalué
+**avant** l'appel de la commande, comme `$( … )`. C'est une règle à garder pour elle-même : le sens d'un argument ne
+dépend pas de la commande qui le reçoit, et on peut lire une ligne sans connaître chaque commande.
 Ici, `cd build && mvn clean install` **et** `mkdir build` s'exécuteraient tous les deux, avant même que `if` ne
 regarde la condition. Pour qu'un argument soit exécuté plus tard, il faut qu'il soit **différé** : c'est le rôle du
 bloc `{ … }`.
 
-**Un bloc peut contenir un groupe**, qui ne s'exécute qu'à l'appel du bloc ; la v1 le fait déjà
-(`on-event exit { (jobs | kill) }`). La forme qui marche sans rien ajouter au langage :
+**Un bloc peut contenir un groupe**, qui ne s'exécute qu'à l'appel du bloc, comme dans
+`on-event exit { (jobs | kill) }`. La forme qui marche sans rien ajouter au langage :
 
 ```text
 if { Files.exists(Path.of("build")) } --then { (cd build && mvn clean install) } --else { (mkdir build) }
@@ -402,21 +406,32 @@ met des parenthèses pour en rediriger plusieurs.
 fichier et dans le pipe, comme `tee` (vérifié sur zsh 5.9). Trois options en Q17b : refuser, faire comme zsh, ou faire
 comme bash. Après la revue 3, je recommande de faire comme zsh, pour la raison qui suit.
 
-**En powerj, le pipe transporte des objets, pas des octets (revue 3).** Ta remarque change l'analyse : bash et
+**En powerj, le pipe transporte des objets, pas des octets (revues 3 et 4).** Ta remarque change l'analyse : bash et
 PowerShell vident le pipe parce que la redirection et le pipe se disputent **le même flux d'octets**. En powerj, ce
-n'est pas le cas. Une précision sur la v1 : une cmdlet n'a **pas de sortie standard à elle**. L'API ne lui donne que
-`emit` (des objets) et `error` (stderr), et le texte n'existe qu'au moment où les objets sont **affichés** ; c'est
-pourquoi `> f` écrit dans le fichier « la forme affichée » des objets (FR-34). Lu comme « les octets que `ls` écrit
-sur stdout », `ls > out.txt | grep src --property path` donnerait donc un fichier **vide**, puisque `ls` n'écrit rien.
-La seule lecture qui donne un sens à cette ligne est celle d'un `tee` : **`out.txt` reçoit la forme affichée des
-objets de `ls`, et `grep` reçoit les objets eux-mêmes.** Pour un natif, c'est exactement ce que fait zsh : les octets
-vont dans le fichier, et les lignes `String` partent dans le pipe.
+n'est pas le cas. Dans le modèle de powerj, une cmdlet n'a **pas de sortie standard à elle** : elle émet des objets
+et signale des erreurs ; le texte n'existe qu'au moment où les objets sont **affichés**. Lu comme « les octets que
+`ls` écrit sur stdout », `ls > out.txt | grep src --property path` donnerait donc un fichier **vide**, puisque `ls`
+n'écrit rien. La lecture qui donne un sens à cette ligne est celle d'un `tee` : **`out.txt` reçoit la forme affichée
+des objets de `ls`, et `grep` reçoit les objets eux-mêmes.**
 
-D'où une règle unique, qui remplace « `>` termine un pipeline » :
+**Pas d'exception pour une commande native** (revue 4) : ses objets sont les lignes `String` lues sur sa sortie.
+`maCommande > out.txt | grep "test"` écrit la sortie standard de `maCommande` dans `out.txt`, et ses lignes partent
+aussi dans le pipe, vers `grep`. Zsh fait de même (vérifié).
 
-> **Une redirection ne retire jamais rien au pipe.** `> f` (ou `>> f`) après un étage écrit dans `f` ce que cet étage
-> émet, sous sa forme affichée (les octets tels quels pour un natif). S'il y a un étage suivant, il reçoit aussi tout.
-> En fin de pipeline, le fichier remplace la console.
+Deux précisions rendent la règle exacte :
+
+1. **Le fichier reçoit ce que l'étage produit, sans transformation** : les octets bruts d'un natif, et non ses lignes
+   décodées puis réencodées. Sinon, l'encodage (Windows-1252, UTF-16) et les fins de ligne (`\r\n`) changeraient, et un
+   contenu binaire serait détruit (`curl -s https://…/logo.png > logo.png | count` corromprait l'image).
+2. **L'étage suivant reçoit ce qu'il recevrait sans la redirection** : des lignes `String` pour une cmdlet, des
+   octets pour un natif (entre deux natifs, il n'y a pas de lignes).
+
+D'où une règle unique, qui ne mentionne ni cmdlet ni natif :
+
+> **Une redirection est transparente.** `> f` (ou `>> f`) après un étage écrit dans `f` exactement ce que `f`
+> recevrait sans `| …` (la forme affichée des objets, les octets d'un natif), et l'étage suivant reçoit exactement ce
+> qu'il recevrait sans `> f`. En fin de pipeline, le fichier remplace la console. Ajouter `| B` derrière ne change
+> pas le fichier ; ajouter `> f` ne change pas ce que reçoit `B`.
 
 Conséquences :
 
@@ -530,9 +545,9 @@ Je la soutiens (08-D5).
 | `$x = A > f` | `x=$(echo a > f)` : `x` vide, `f` contient `a` | `$x = 'a' > f` : `$x` vide | `f` reçoit le texte, `$x` les objets (revue 3) |
 | `A > /absent/f` | `A` ne s'exécute pas ; code 1 | erreur | le fichier est ouvert avant de lancer le pipeline ; s'il ne peut pas l'être, rien ne s'exécute, échec |
 
-La règle proposée tient en une phrase : **une redirection porte sur l'étage qu'elle suit et ne retire jamais rien au
-pipe** : `>` et `>>` copient la sortie de l'étage dans un fichier (en fin de pipeline, à la place de la console) ;
-`2>`, `2>>`, `2>&1` redirigent sa sortie d'erreur (revue 3, §4.9). Pour rediriger
+La règle tient en une phrase : **une redirection porte sur l'étage qu'elle suit et elle est transparente** : `>` et
+`>>` copient la sortie de l'étage dans un fichier, sans transformation et sans rien retirer au pipe (en fin de
+pipeline, à la place de la console) ; `2>`, `2>>`, `2>&1` redirigent sa sortie d'erreur (08-D11, §4.9). Pour rediriger
 plusieurs pipelines d'un coup, on les met dans un groupe : `(A && B | C || D) > f`. Ta proposition d'une redirection
 finale qui porte sur toute la ligne est discutée au §4.9.
 
@@ -649,14 +664,15 @@ Règles que je propose d'ajouter (revue 2, Q29) :
 - **Ordre** : les objets d'un étage arrivent à l'étage suivant dans l'ordre où ils ont été émis ; dans un groupe, les
   instructions s'exécutent l'une après l'autre, donc tous les objets de `A` précèdent ceux de `B` dans
   `(A && B) | C`.
-- **Concurrence** : les étages d'un pipeline tournent en même temps (un virtual thread chacun, comme en v1) ; les
+- **Concurrence** : les étages d'un pipeline tournent en même temps (un virtual thread chacun) ; les
   instructions d'une chaîne ou d'un groupe, jamais.
 - **Contre-pression** : entre deux étages, la queue est bornée ; un étage lent ralentit celui qui le précède au lieu
   de laisser la mémoire grossir (`ls -r / | sort` ne remplit pas la mémoire avant que `sort` ne lise).
 - **Fin du flux** : un étage apprend que son entrée est finie quand **tout** ce qui est à sa gauche est fini, groupe
   compris ; il est alors terminé (appel de `end` pour une cmdlet) une seule fois.
-- **Une redirection ne retire jamais rien au pipe** : `> f` après un étage copie sa sortie affichée dans `f` ;
-  l'étage suivant reçoit tout (revue 3, Q17b).
+- **Une redirection est transparente** : `> f` après un étage copie dans `f`, sans transformation, ce que l'étage
+  produit (forme affichée des objets, octets d'un natif) ; l'étage suivant reçoit exactement ce qu'il recevrait sans
+  elle (08-D11).
 - **Les erreurs ne passent pas dans le pipe** : une erreur non bloquante part sur stderr aussitôt, entre les lignes de
   sortie, et non à l'étage suivant ; seul `2>&1` l'y envoie (Q17).
 - **Frontière natif / objets** : d'un natif vers une cmdlet, des lignes `String` ; d'un natif vers un natif, des
@@ -678,18 +694,16 @@ document est supprimé.
 ### Grammaire
 
 **Q1 — Priorité et associativité.** 🗣️ Du plus fort au plus faible : `( … )`, `|` (et redirections), affectation,
-`&&` = `||` (de gauche à droite), puis `;` = `&` = saut de ligne. Mêmes erreurs de syntaxe qu'en v1 (`&& echo a`
-refusé, `;` en trop ignoré).
+`&&` = `||` (de gauche à droite), puis `;` = `&` = saut de ligne.
+- **Pourquoi cet ordre** : c'est celui de bash, de zsh et de PowerShell 7, donc aucune surprise ; et il fait du
+  pipeline l'unité que les connecteurs combinent, ce qui est la lecture naturelle de `A | B && C`.
+- **Erreurs de syntaxe** : un connecteur sans instruction avant lui est refusé (`&& echo a`), comme une instruction
+  coupée au milieu ; un `;` en trop est ignoré (`echo a;; echo b`), parce qu'une instruction vide ne fait rien.
+- **Ce qui change par rapport à la v1** (revue 2) : un groupe `( … )` contient une liste d'instructions (Q9) ; `&` peut
+  suivre un groupe (08-D6, Q23) ; une redirection se pose après n'importe quel étage (08-D11, Q17) ; un groupe peut
+  recevoir un pipe ou non (Q12).
 
-Ce qui est **comme en v1** : l'ordre de priorité entre `|`, `&&`, `||`, `;` et `&`. Ce qui **change** (revue 2, tu as
-raison de le relever) :
-- un groupe `( … )` contient une liste d'instructions, avec `&&`, `||` et `;` (Q9), et non plus un seul pipeline ;
-- `&` peut suivre un groupe : `(A && B) &` (08-D6, Q23) ;
-- les redirections sont placées par la grammaire : `>` et `>>` en fin de pipeline, `2>` et `2>&1` après un étage
-  (Q17) ;
-- un groupe peut recevoir un pipe ou non (Q12).
-
-*Recommandation : oui pour l'ordre de priorité ; les changements sont tranchés par Q9, Q12, Q17 et Q23.*
+*Recommandation : oui ; les changements sont tranchés par Q9, Q12, Q17 et Q23.*
 
 ### Succès
 
@@ -703,11 +717,12 @@ commande interne transforme une condition Java en succès ou échec. Restent :
 
 **Q3 — Une erreur non bloquante fait-elle échouer l'instruction ?** 🟡 Décidé (08-D8) : le comportement par
 défaut se règle dans `$powerj`. Reste la question du succès :
-- a) **Comme le code v1 et PowerShell** : toute erreur signalée fait échouer, même avec `--on-error silent` (vérifié
-  en PowerShell : `-ErrorAction SilentlyContinue` et `Ignore` laissent `$?` faux).
+- a) **Comme PowerShell** : toute erreur signalée fait échouer, même avec `--on-error silent` (vérifié :
+  `-ErrorAction SilentlyContinue` et `Ignore` laissent `$?` faux). Argument : une erreur cachée reste une erreur.
 - b) **Une erreur affichée fait échouer** ; `silent` signifie « erreurs ignorées », donc succès ; `stop` en fait une
   erreur bloquante.
-- c) **Seules les erreurs bloquantes font échouer** (texte de la spécification v1).
+- c) **Seules les erreurs bloquantes font échouer.** Argument : une commande qui a fait l'essentiel de son travail
+  réussit ; mais `ls a.txt absent.txt && …` continuerait sans signaler qu'un fichier manque.
 
 *Recommandation : b).* La règle se lit sur l'écran : « une erreur affichée, c'est un échec », et `silent` devient le
 moyen explicite de dire « ces erreurs ne comptent pas » (`ls -r --on-error silent && echo ok`). Avec a), il n'y a
@@ -802,14 +817,9 @@ les étages ; ce qui a déjà été émis et affiché reste affiché ; le pipeli
   - b) **Toute la ligne quand elle est seule à la fin** (ta proposition) : `A && B > f` redirige `A` et `B`.
 
   *Recommandation : a)* : une seule règle, qui ne dépend pas du reste de la ligne ; le groupe dit « tout ».
-- **Q17b — `>` au milieu d'un pipeline** (`B > f | C`) :
-  - a) refusé : `>` et `>>` terminent un pipeline ;
-  - b) **comme un `tee`** (zsh, et ta remarque de la revue 3) : `f` reçoit la forme affichée de ce qu'émet `B`, et
-    `C` reçoit tout ;
-  - c) comme bash et PowerShell : tout va dans le fichier, `C` ne reçoit rien.
-
-  *Recommandation changée : b).* En powerj, le pipe transporte des objets et une cmdlet n'a pas de stdout à elle :
-  la redirection et le pipe ne se disputent plus le même flux (§4.9).
+- **Q17b — `>` au milieu d'un pipeline** (`B > f | C`). ✅ Décidé (08-D11) : comme un `tee`, sans exception pour
+  les natifs ; une redirection est transparente (§4.9). Les options écartées : refuser `>` au milieu ; faire comme
+  bash et PowerShell (`C` ne reçoit rien).
 - **Q17c — le reste** : `2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent ; `$x = A > f` est **permis** (le
   fichier reçoit le texte, `$x` les objets, conséquence de b) ; les fichiers sont ouverts avant le lancement, et rien
   ne s'exécute si l'un ne peut pas l'être. Les détails (forme des erreurs d'une cmdlet dans `2>&1`…) restent à la
@@ -873,9 +883,11 @@ et `&&` suffit à arrêter une chaîne.
 **Q26 — Erreur de syntaxe dans un script.** 🗣️ Bash exécute les lignes qui précèdent l'erreur, puis s'arrête
 (vérifié) ; PowerShell analyse tout le fichier d'abord et n'exécute **rien** (vérifié).
 - a) Comme PowerShell : un script dont la ligne 50 a une faute de frappe n'exécute pas les 49 premières.
-- b) Comme bash et comme la v1 (ligne par ligne).
+- b) Comme bash : ligne par ligne. Argument : des commandes lues **au fur et à mesure** sur stdin
+  (`… | powerj -c`, feature 07) ne peuvent pas être analysées en entier avant de commencer.
 
-*Recommandation : a)*, à trancher avec la feature 09 (mode non interactif) ; le profil (feature 07) garde sa règle.
+*Recommandation : a) pour un fichier, b) pour stdin*, à trancher avec la feature 09 (mode non interactif) ; le profil
+(feature 07) garde sa règle.
 
 ### Questions nées de la revue 2
 
@@ -919,3 +931,4 @@ pipe, frontière natif / objets, fin de ligne). 🗣️ Te conviennent-elles ? E
 | 08-D8 | Q3 | **Le traitement par défaut des erreurs non bloquantes se règle** : une clé de configuration, chargée au démarrage dans `$powerj`, que l'utilisateur peut modifier en direct (nom : Q25). | 2026-12-19 |
 | 08-D9 | Q12 | **Un repli ne reçoit jamais d'objet du pipe** : dans `A \| (B \|\| C)`, seul `B` lit le flux produit par `A` ; `C` s'exécute si `B` échoue (sous réserve de Q12 : forme permise ou refusée). | 2026-12-19 |
 | 08-D10 | Q8 | **Une affectation qui réussit n'a pas de statut propre** : `$?` est le statut de sa valeur. | 2026-12-19 |
+| 08-D11 | Q17b | **Une redirection est transparente.** `> f` après un étage écrit dans `f`, sans transformation, ce que l'étage produit (la forme affichée des objets, les octets bruts d'un natif), et l'étage suivant reçoit exactement ce qu'il recevrait sans elle : `ls > out.txt \| grep src --property path`, `maCommande > out.txt \| grep "test"`. Pas d'exception pour les natifs, dont les objets sont les lignes lues sur la sortie. En fin de pipeline, le fichier remplace la console. | 2026-12-20 |
