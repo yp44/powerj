@@ -1008,11 +1008,11 @@ pipe, frontière natif / objets, fin de ligne). 🗣️ Te conviennent-elles ? E
 
 ### Questions nées de la revue 5
 
-**Q30 — Clés de `Map` lues comme des propriétés** (à reporter dans la feature 22). 🟡 Analyse au §4.10.
+**Q30 — Clés de `Map` lues comme des propriétés** (à reporter dans la feature 22). ✅ Analyse au §4.10.
 - **Q30a** ✅ Décidé (08-D13) : sur une `Map`, `$m.nom` lit **toujours** la clé `"nom"`, comme en PowerShell ; les
   méthodes restent joignables avec parenthèses (`$_.isEmpty()`).
 - **Q30b** ✅ Décidé (08-D14) : une clé absente donne `null`. Une option pour choisir un autre comportement : Q34.
-- **Q30c** 🗣️ — **les clés qu'on ne peut pas écrire après un point.** Ce n'était pas une question, mais une règle à
+- **Q30c** ✅ Décidé (08-D15) — **les clés qu'on ne peut pas écrire après un point.** Ce n'était pas une question, mais une règle à
   valider ; je la précise. `$_.nom` ne marche que si `nom` s'écrit comme un identifiant Java. Certaines clés ne le
   peuvent pas :
   - `"first-name"` : `$_.first-name` se lit `$_.first - name`, une soustraction ;
@@ -1057,7 +1057,7 @@ partent des valeurs par défaut pour les clés de sens ; `source` exécute dans 
 Chaque clé déclare sa sorte dans la feature 65 (configuration).
 *Recommandation : oui.*
 
-**Q34 — Une option pour le comportement d'une clé absente ?** 🗣️ (revue 6) Tu proposes une option `$powerj`
+**Q34 — Une option pour le comportement d'une clé absente ?** ✅ Décidé (08-D16) : pas d'option en v2. (revue 6) Tu proposes une option `$powerj`
 qui choisit entre `null`, une erreur non bloquante et une erreur bloquante.
 - **Deux choix suffisent, pas trois** : `null` ou erreur. La gravité d'une erreur est déjà réglée par `onError`
   (08-D8, Q25) : dans un étage, une erreur sur un objet est non bloquante (l'objet est sauté) avec `continue`, et
@@ -1094,3 +1094,5 @@ qui choisit entre `null`, une erreur non bloquante et une erreur bloquante.
 | 08-D12 | Q27 | **Un réglage `$powerj.pipefail`**, chargé depuis la configuration au démarrage et modifiable en direct : à `false`, le code d'un pipeline est celui de sa commande la plus à droite ; à `true`, celui de la commande en erreur la plus à droite. Valeur par défaut et portée dans les scripts : Q27a, Q27b. | 2026-12-20 |
 | 08-D13 | Q30a | **Sur une `Map`, `$m.nom` lit toujours la clé `"nom"`** : la clé l'emporte sur les getters, comme en PowerShell ; les méthodes restent joignables avec parenthèses (`$_.isEmpty()`). À reporter dans la feature 22. | 2026-12-20 |
 | 08-D14 | Q30b | **Une clé absente donne `null`.** Une option pour un autre comportement : Q34. À reporter dans la feature 22. | 2026-12-20 |
+| 08-D15 | Q30c | **Une clé qu'on ne peut pas écrire après un point se lit par l'indexation** : `$_["first-name"]`, `$_["date de naissance"]`, `$_[2024]` (pas de `$_."first-name"`). À reporter dans la feature 22. | 2026-12-20 |
+| 08-D16 | Q34 | **Pas d'option pour le comportement d'une clé absente en v2** : elle donne toujours `null`. Un mode strict, posé par la session ou le script, pourra venir plus tard. | 2026-12-20 |
