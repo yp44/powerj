@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 7 (2026-12-20) intégrées |
+| **Statut** | 🗣️ En discussion — revues 1 à 8 (2026-12-20) intégrées |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
@@ -330,6 +330,27 @@ La différence qui compte : `$?` change à **chaque** instruction, alors que `$l
 `mvn`. C'est ce qui rend `$exit` utile dans un prompt (`"[" + $exit + "] > "`), et c'est pourquoi on ne peut pas le
 remplacer purement par `$?` (Q7b).
 
+**Revue 8 : à quoi servent-ils vraiment ?**
+
+- **`$last`** donne trois choses que `$?` n'a pas : la **durée** de la dernière commande native, son **pid** et ses
+  **arguments** résolus. Aucune ne tient : la durée ne couvre que les natifs (une cmdlet ou un appel Java lent n'y
+  figure pas), le pid d'un processus terminé ne sert plus à rien, et les arguments sont ceux qu'on vient de taper. Je
+  ne vois pas de cas que `$?` ne couvre pas mieux.
+- **`$exit` dans le prompt** reprend un usage classique : afficher le code de la commande précédente quand il n'est
+  pas nul (`PS1='[$?] '` en bash, `%(?..[%?] )` en zsh, le module `status` de starship). On voit un échec **qui n'a
+  rien affiché** (`grep` sans correspondance, `diff`, un script qui fait `exit 1` en silence) sans taper `echo $?`.
+  L'usage est réel, mais `$exit` le sert mal : il garde le code du dernier **natif**. Après un `mvn package` en échec
+  puis un `ls` réussi, le prompt affiche encore `[1]`, ce qui est faux pour la ligne qui vient de s'exécuter.
+- **Ce que le prompt doit montrer**, c'est le statut de la **dernière ligne**, quelle qu'elle soit. Avec Q32, tout
+  statut a un `code`. Le bon endroit est le `PromptContext` que reçoit le bloc du prompt (01-D19) :
+  `{ p -> (p.status.success ? "" : "[" + p.status.code + "] ") + p.directory + "> " }`. Pas `$?` dans le bloc : dès
+  que le bloc exécute un groupe (`(git branch --show-current)`), `$?` change ; `p.status` reste celui de la ligne.
+  On peut y ajouter `p.duration`, la durée de la dernière ligne (le « took 12 s » de starship), seul vrai usage de
+  `$last.duration`.
+
+Conséquence : **ma recommandation pour Q7b passe de b) à c)** : on supprime `$last` **et** `$exit`, et le
+`PromptContext` gagne `status` et `duration` (à reporter dans la fiche 01).
+
 ### 4.7 `if` avec `--then` et `--else` ? (revue 2)
 
 **Revue 7** : proposition acceptée telle quelle (08-D19).
@@ -578,11 +599,12 @@ v2.
 
 **Les cas d'usage réels d'une boucle dans un shell sont deux, et le pipeline les couvre mieux :**
 
-- **Compter ou parcourir** : `range 0 10 | each { Files.createFile($project.resolve("file_" + $_)) }` (noms à fixer
-  dans la fiche des cmdlets). Pas d'état mutable, pas de `break` (on coupe avec `first`, `where`), sortie en streaming,
+- **Compter ou parcourir** : `IntStream.range(0, 10) | map { Files.createFile($project.resolve("file_" + $_)) }`
+  (revue 8 : un flux Java en tête de pipeline émet déjà ses éléments un par un, FR-30b ; pas besoin d'une cmdlet
+  génératrice). Pas d'état mutable, pas de `break` (on coupe avec `first`, `where`), sortie en streaming,
   Ctrl+C déjà traité par le pipeline. C'est le choix de PowerShell (`1..10 | ForEach-Object`) et de nushell.
 - **Attendre ou réessayer** (« attendre que le serveur réponde ») : une cmdlet dédiée, par exemple
-  `retry --timeout 30s --interval 1s { curl -fs http://localhost:8080 }`, vaut mieux qu'un `while` : elle borne le
+  `retry --timeout 30s --interval 1s { (curl -fs http://localhost:8080) }`, vaut mieux qu'un `while` : elle borne le
   temps, gère l'attente entre deux essais, et son statut est évident (succès si un essai réussit, échec au bout du
   délai). Un `while` écrit à la main oublie le délai maximal une fois sur deux.
 
@@ -607,6 +629,73 @@ limité, et c'est un choix assumé.
   sur stderr.
 - `--doWhile` : les options v2 s'écrivent en minuscules avec tirets (`--pass-thru`) ; ce serait `--do-first` ou
   `--at-least-once`. → Q36.
+
+**Revue 8.** Accord sur les remarques ; le module `controles` est abandonné. Trois précisions :
+
+- **`IntStream.range(0, 10)` suffit** pour compter : un flux en tête de pipeline émet ses éléments un par un
+  (FR-30b). J'ai corrigé l'exemple ci-dessus.
+- **La syntaxe de `retry`** : tu as raison, mon exemple était faux. Un bloc contient du **Java** (une expression, ou
+  des instructions séparées par `;`), et une commande s'y exécute dans un **groupe** :
+  `retry --timeout 30s --interval 1s { (curl -fs http://localhost:8080) }`, comme `on-event exit { (rm -r $tmp) }`.
+  `retry` juge un essai au **statut** de l'exécution du bloc, jamais à sa valeur (08-D1) ; ce statut vient de la règle
+  du §6.2 : une instruction échoue si une commande native qu'elle exécute rend un code non nul. Q36d est reformulée en
+  conséquence.
+- **Le nom de la cmdlet `range`** (fiche 50) : à revoir, je suis d'accord, pour trois raisons.
+  1. **`range` évoque une génération** : `IntStream.range`, `range()` de Python, `seq`. On s'attend à ce que
+     `range 0 10` produise des nombres, alors qu'elle filtre un flux.
+  2. **Une même option a trois sens** : `--from 5` est une position, `--from Paul` une expression régulière (avec
+     `--property`), `--from { … }` une condition. Le lecteur doit regarder le type de la valeur pour comprendre la
+     ligne.
+  3. **Les positions commencent à 1**, alors que tout le reste est Java, où les index commencent à 0 : ton exemple
+     `IntStream.range(0, 10) | range --from 5 --to 7` donne `4 5 6`, ce qui surprend.
+
+  Proposition, à reporter dans la fiche 50 : séparer les deux usages. Les **positions** passent par `skip n` et
+  `first n` (`… | skip 4 | first 3` donne `4 5 6` sans question d'origine des index), comme `Stream.skip` et
+  `Stream.limit`. Les **conditions** passent par une cmdlet **`between`** : `between --from { $_ == 5 } --to { $_ == 7 }`,
+  le « motif de plage » de `sed` et `awk` (`/début/,/fin/`), avec `--exclude` et `--repeat`. Les expressions
+  régulières sur une propriété s'écrivent alors en bloc (`{ $_.name.matches("Paul.*") }`) ou restent une forme de
+  `between` avec `--property`. → Q38.
+
+### 4.13 `if { false }` : une erreur bloquante ? (revue 8)
+
+Ta proposition : `if` étant une commande comme les autres, son succès se calcule comme celui des cmdlets ;
+`if { false }` lèverait une erreur bloquante, et `if { false } || "Error!"` afficherait `Error!`.
+
+**Oui, une cmdlet a deux sortes d'erreurs.** Une erreur **non bloquante** porte sur un objet : elle est affichée sur
+stderr, et la cmdlet continue avec l'objet suivant (`ls -r` sur un dossier illisible). Une erreur **bloquante** arrête
+la cmdlet, et tout le pipeline (Q14). Les deux font échouer l'instruction (§6.2, Q3).
+
+**Le résultat que tu veux est déjà celui de 08-D19** : sans branche exécutée, le statut de `if` est celui de la
+condition, donc `if { false } || "Error!"` affiche `Error!`. La seule différence est le moyen : une erreur, ou un
+échec sans erreur.
+
+**Une condition fausse ne doit pas être une erreur**, parce qu'une erreur fait plus qu'échouer :
+
+1. **elle s'affiche** : `if { Files.exists(p) } || mkdir build` écrirait un message d'erreur sur stderr chaque fois
+   que le dossier n'existe pas, alors que c'est le cas prévu ;
+2. **elle arrête le pipeline** si elle est bloquante (Q14), et elle est soumise à `onError` (08-D8) ;
+3. **elle déclenche les handlers `err`** et l'arrêt à la première erreur (Q21, Q31), qui ne doivent réagir qu'aux
+   vrais problèmes.
+
+**Le modèle existe déjà pour les natifs** : `grep motif f` sans correspondance rend 1 **sans rien afficher**, et
+`test -f x` rend 1 si le fichier n'existe pas. C'est un échec, pas une erreur. La règle cohérente est donc :
+
+> **Une erreur entraîne un échec ; un échec n'est pas forcément une erreur.**
+
+`if` a ainsi trois issues, comme `grep` :
+
+| Condition | Statut | Affichage | Code |
+|---|---|---|---|
+| rend `true` | succès (ou statut de `--then`) | rien | 0 |
+| rend `false` | échec (ou statut de `--else`) | rien | 1 |
+| lève une exception, ou ne rend pas un `boolean` | échec, erreur bloquante | message sur stderr | 2 ? |
+
+Le code 2 pour une condition en erreur suivrait `grep` et `test`, qui distinguent « non » (1) de « je n'ai pas pu
+répondre » (2). Ce serait le seul statut qui ne vaut pas 0 ou 1 en dehors des natifs (§4.11). → Q37.
+
+**Corollaire** : la règle du §6.2 disait qu'une instruction échoue « si, et seulement si » elle affiche une erreur, lève
+une erreur bloquante ou exécute un natif qui rend un code non nul. Elle oubliait la condition fausse de `if` : je l'ai
+complétée.
 
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
@@ -738,9 +827,10 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 
 ### 6.2 Une règle unique pour le succès (brouillon)
 
-> **Une instruction échoue si, et seulement si, elle a affiché une erreur, levé une erreur bloquante, ou si une
-> commande native qu'elle exécute a rendu un code non nul** (hors étage arrêté par l'aval). Sa valeur ne compte jamais
-> (08-D1).
+> **Une instruction échoue si, et seulement si, elle a affiché une erreur, levé une erreur bloquante, exécuté une
+> commande native qui a rendu un code non nul** (hors étage arrêté par l'aval), **ou exécuté un `if` dont la condition
+> est fausse sans branche à exécuter.** Sa valeur ne compte jamais (08-D1). Une erreur entraîne un échec ; un échec
+> n'est pas forcément une erreur (`grep` sans correspondance, condition fausse : §4.13).
 
 | Construction | Succès (`$?.success`) |
 |---|---|
@@ -757,6 +847,11 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 | `P &` | `P` a démarré |
 | Ctrl+C | échec, statut `Cancelled` |
 | Erreur de syntaxe | échec, statut `SyntaxError` ; rien ne s'exécute |
+
+**À documenter (08-D20)** : `(if { c } && B) || C` n'est **pas** un si/alors/sinon. `C` s'exécute aussi quand `B`
+échoue : avec `(if { Files.exists(p) } && mvn package) || mkdir build`, un échec de `mvn package` crée le dossier.
+C'est le piège `a && b || c` de bash (avertissement SC2015 de ShellCheck). Le si/alors/sinon s'écrit
+`if { c } --then { (B) } --else { (C) }`.
 
 ### 6.3 Statut d'exécution dans `$?` (brouillon)
 
@@ -868,7 +963,8 @@ commande interne transforme une condition Java en succès ou échec. Restent :
 - **Q2a — le nom** : `if` ou `test` ? Avec `--then` et `--else` (Q28), la commande est un vrai si/alors/sinon, et
   `if` est le bon nom (§4.7). *Recommandation changée : `if`.* ✅ Retenu avec Q28 (08-D19).
 - **Q2b — `(if { c } && B) || C`** : on documente que ce n'est pas un si/alors/sinon (`C` s'exécute aussi quand `B`
-  échoue), et que `--then` / `--else` le sont ? *Recommandation : oui.*
+  échoue), et que `--then` / `--else` le sont ? *Recommandation : oui.* ✅ Décidé (08-D20), revue 8 : documenté au
+  §6.2.
 - **Q2c** — remplacée par Q28.
 
 **Q3 — Une erreur non bloquante fait-elle échouer l'instruction ?** 🟡 Décidé (08-D8) : le comportement par
@@ -918,7 +1014,9 @@ producteur meurt de SIGPIPE (code 141) ; sous Windows, il n'y a pas de signal et
     `$?.stages` pour un pipeline) et on garde `$exit`, utile dans un prompt (`"[" + $exit + "] > "`).
   - c) On supprime les deux.
 
-  *Recommandation : b)* ; à confirmer avec les features 25 et 37.
+  *Recommandation : b)* ; à confirmer avec les features 25 et 37. **Revue 8 : recommandation changée, c)** (§4.6) :
+  on supprime les deux ; le prompt lit le statut et la durée de la dernière ligne dans son `PromptContext`
+  (`p.status`, `p.duration`, à reporter dans la fiche 01).
 
 **Q8 — Forme du statut.** ✅ Décidé (08-D3) : sans état incohérent, erreurs des cmdlets incluses, commandes
 internes et affectation couvertes. La proposition du §6.3 te convient-elle (noms des records, `Test`, `Started`,
@@ -1206,19 +1304,41 @@ fichier qui change le sens. Reste à dire où l'utilisateur met `pipefail=false`
 (le profil), et pas de notion de « sorte de clé » à maintenir. b) étant retenu, « chargé depuis la configuration au
 démarrage » dans 08-D8 et 08-D12 se lit « affecté dans le profil ou en direct » (08-D18).
 
-**Q36 — `if` et `while` comme cmdlets, éventuellement dans un module `controles` ?** 🗣️ (revue 7) Analyse au §4.12.
+**Q36 — `if` et `while` comme cmdlets, éventuellement dans un module `controles` ?** 🟡 Décidé pour a), b), c)
+(08-D21), revue 8 ; d) reformulée. Analyse au §4.12.
 - **Q36a** — `if` reste une **commande interne**, pas une cmdlet d'un module optionnel : le modèle de succès en dépend
-  (08-D1). *Recommandation : oui.*
+  (08-D1). *Recommandation : oui.* ✅
 - **Q36b** — pas de `while` général dans le cœur en v2 ; les deux usages réels sont couverts par le pipeline
-  (`range … | each { … }`) et par une cmdlet `retry` (ou `wait-until`) avec `--timeout` et `--interval`, à spécifier
-  dans la fiche des cmdlets. *Recommandation : oui.* Si tu veux quand même `while`, il faut répondre aux sept points
+  (`IntStream.range(0, 10) | map { … }`) et par une cmdlet `retry` (ou `wait-until`) avec `--timeout` et
+  `--interval`, à spécifier dans la fiche des cmdlets. *Recommandation : oui.* ✅ Si tu veux quand même `while`, il faut répondre aux sept points
   du §4.12 (sortie de boucle, écriture de variables, statut, erreurs, sortie, Ctrl+C, fonctions), et amender D-05.
 - **Q36c** — l'API d'extension (feature 64) permet à une cmdlet d'appeler un bloc plusieurs fois, donc un module tiers
-  peut écrire un `while` ; le cœur n'offre pas de `break` en v2. *Recommandation : oui*, à reporter dans la feature 64.
-- **Q36d** — ce que contient un bloc et ce qu'il peut modifier (`$i = $i + 1` dans un bloc change-t-il le `$i` du
-  shell ?) : à trancher dans la feature 22 ; je le note ici parce que `each` et `retry` en dépendent. *Recommandation :
-  un bloc contient des instructions powerj, et une affectation dans un bloc modifie la variable du shell* (un bloc est
-  un morceau de ligne différé, comme un groupe exécuté plus tard).
+  peut écrire un `while` ; le cœur n'offre pas de `break` en v2. *Recommandation : oui*, à reporter dans la feature 64. ✅
+- **Q36d** — (reformulée, revue 8) **Un bloc contient du Java** (une expression, ou des instructions séparées par
+  `;`), et une commande s'y exécute dans un groupe : `{ (curl -fs …) }`. Reste à dire ce que fait une affectation
+  d'une variable du shell dans un bloc : `{ $i = $i + 1 }` modifie-t-elle le `$i` du shell ? En Java, une variable
+  capturée par une lambda est figée, d'où ton `AtomicInteger`. Mais `$i` n'est pas une variable locale Java : c'est
+  une variable du shell, que rien n'oblige à figer. *Recommandation : oui, l'affectation modifie la variable du
+  shell*, sans `AtomicInteger`. À trancher dans la feature 22 ; `map`, `retry` et `on-event` en dépendent.
+
+### Questions nées de la revue 8
+
+**Q37 — Une condition fausse est un échec, pas une erreur.** 🗣️ Analyse au §4.13. `if { false }` échoue sans rien
+afficher, sans déclencher `err`, `onError` ni l'arrêt à la première erreur, comme `grep` sans correspondance.
+Seule une condition qui lève une exception ou ne rend pas un `boolean` est une erreur (bloquante, affichée). La règle
+du §6.2 est complétée : « une erreur entraîne un échec ; un échec n'est pas forcément une erreur ».
+- **Q37a** — d'accord avec cette règle ? *Recommandation : oui.*
+- **Q37b** — code 2 pour une condition en erreur (comme `grep` et `test`), au lieu de 1 ? *Recommandation : oui* ;
+  c'est la seule exception à « 0 ou 1 » hors des natifs, et elle distingue « non » de « je n'ai pas pu répondre ».
+
+**Q38 — Renommer et scinder la cmdlet `range`** (à reporter dans la fiche 50). 🗣️ Analyse au §4.12, revue 8.
+- positions : `skip n` et `first n` (`… | skip 4 | first 3`), comme `Stream.skip` / `Stream.limit`, sans question
+  d'origine des index ;
+- conditions : une cmdlet `between --from { … } --to { … }` (motif de plage de `sed` et `awk`), avec `--exclude` et
+  `--repeat` ;
+- plus de bornes qui changent de sens selon leur type.
+
+*Recommandation : oui.*
 
 ## 8. Journal des décisions
 
@@ -1243,3 +1363,5 @@ démarrage » dans 08-D8 et 08-D12 se lit « affecté dans le profil ou en direc
 | 08-D17 | Q33, Q27b | **Comme bash, une exécution non interactive (`powerj -c`, `powerj script.pj`) ne lit aucun fichier qui change le sens ou le déroulement d'une ligne** : `$powerj.pipefail`, `$powerj.onError` et l'arrêt à la première erreur partent de leur valeur par défaut, et le script les règle dans son en-tête. `source` exécute dans la session et voit ses valeurs. Où l'utilisateur interactif les règle : Q35. | 2026-12-20 |
 | 08-D18 | Q35 | **Les clés de sens (`pipefail`, `onError`, arrêt à la première erreur) ne sont pas des clés de `config.properties`** : ce sont des propriétés de `$powerj`. L'utilisateur interactif les affecte dans `profile.pj` (`$powerj.pipefail = false`), exécuté seulement en interactif (07-D4), comme un `set -o pipefail` dans `.bashrc`. `config.properties` ne garde que ce qu'il faut connaître avant le profil (`profile.hintDelay`, et ce que la feature 65 ajoutera) et se lit dans tous les modes. | 2026-12-20 |
 | 08-D19 | Q28, Q2a | **La commande interne s'appelle `if` : `if { condition } [--then { … }] [--else { … }]`** (condition aussi par `--condition` / `-c`). Les branches sont des **blocs**, qui peuvent contenir un groupe (`--then { (cd build && mvn clean install) }`) ; un groupe en argument reste une valeur, évaluée avant l'appel. Statut : celui de la branche exécutée, ou celui de la condition si aucune ne l'est. Sortie : celle de la branche, qui passe dans le pipe. `if` est la **seule** commande de contrôle : pas de boucle (D-05). | 2026-12-20 |
+| 08-D20 | Q2b | **On documente que `(if { c } && B) \|\| C` n'est pas un si/alors/sinon** : `C` s'exécute aussi quand `B` échoue (piège SC2015 de bash) ; le si/alors/sinon s'écrit avec `--then` et `--else` (§6.2). | 2026-12-20 |
+| 08-D21 | Q36a-c | **Pas de module `controles` ni de `while` dans le cœur en v2.** `if` reste une commande interne (le modèle de succès en dépend). On compte ou parcourt avec un flux Java et le pipeline (`IntStream.range(0, 10) \| map { … }`) ; on attend ou réessaie avec une cmdlet `retry` (`--timeout`, `--interval`), à spécifier dans la fiche des cmdlets. L'API d'extension permet à une cmdlet d'appeler un bloc plusieurs fois (feature 64) ; le cœur n'offre pas de `break`. | 2026-12-20 |
