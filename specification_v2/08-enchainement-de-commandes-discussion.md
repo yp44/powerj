@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 8 (2026-12-20) intégrées |
+| **Statut** | 🗣️ En discussion — revues 1 à 9 (2026-12-20) intégrées |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
@@ -152,7 +152,7 @@ Les points réglés par la revue 1 sont marqués **→ Réglé** ou **→ Répon
 ### 3.2 Contradictions avec des décisions déjà prises
 
 1. **« Préférer `if` / `try-catch` »** (§1, partie 4) : la décision **D-05** exclut `if` et `try` de la v2.
-   **→ Réglé** : pas de structure de contrôle ; une commande interne transforme une condition Java en succès ou échec
+   **→ Réglé** : pas de structure de contrôle ; une commande (cmdlet intégrée, 08-D23) transforme une condition Java en succès ou échec
    (08-D1, §4.5, Q2).
 2. **La règle d'or rend impossible l'idiome actuel** `Files.exists(Path.of("build")) || mkdir build`.
    **→ Réglé** par la même commande : `if { Files.exists(Path.of("build")) } || mkdir build` (nom en discussion, Q2).
@@ -568,7 +568,7 @@ while --condition { $i.get() < 10 } --do {Files.createFile($project.resolve("fil
 **Tu as raison sur le fond : ce n'est pas de la grammaire.** Une commande qui reçoit des blocs et décide de les
 exécuter, ou pas, ou plusieurs fois, n'ajoute rien au parseur : le bloc diffère déjà l'exécution. C'est exactement le
 modèle de Tcl, où `if`, `while` et `for` sont des commandes ordinaires qui reçoivent des scripts entre accolades, et ce
-modèle marche depuis 35 ans. `if` est déjà une commande interne (08-D19). Mon « premier pas vers un langage » du §4.7
+modèle marche depuis 35 ans. `if` est déjà une commande à blocs (08-D19). Mon « premier pas vers un langage » du §4.7
 était donc mal formulé : le risque n'est pas la syntaxe.
 
 **Le risque est ce qu'une boucle oblige à spécifier.** Que `while` soit une cmdlet ne fait disparaître aucune de ces
@@ -611,7 +611,7 @@ v2.
 **Un module `controles` pour `if` : non.** `if` fait partie du modèle de succès de cette fiche (08-D1 : c'est la seule
 façon de transformer une condition en statut). S'il était dans un module optionnel, un script devrait commencer par
 `mod-load controles` pour tester l'existence d'un fichier, et un script sans cette ligne échouerait chez quelqu'un qui
-ne charge pas le module. `if` reste une commande interne.
+ne charge pas le module. `if` reste une commande interne. (Revue 9 : une cmdlet **intégrée**, toujours chargée, §4.14.)
 
 **Un module tiers pourra-t-il écrire un `while` ?** Oui, si l'API d'extension (feature 64) permet à une cmdlet
 d'appeler un bloc plusieurs fois, ce qui est de toute façon nécessaire pour `each` et `retry`. On ne peut pas
@@ -696,6 +696,77 @@ répondre » (2). Ce serait le seul statut qui ne vaut pas 0 ou 1 en dehors des 
 **Corollaire** : la règle du §6.2 disait qu'une instruction échoue « si, et seulement si » elle affiche une erreur, lève
 une erreur bloquante ou exécute un natif qui rend un code non nul. Elle oubliait la condition fausse de `if` : je l'ai
 complétée.
+
+### 4.14 Ce qu'une cmdlet fait d'un bloc ; un bloc peut-il modifier le shell ? (revue 9)
+
+Vérifié dans le code et la spécification v1 (`ScriptBlock`, FR-31, FR-66, FR-81).
+
+**Une cmdlet peut déjà exécuter un bloc plusieurs fois.** C'est ce que font `where` et `map` : une fois par objet.
+`ScriptBlock.invoke(objet)` peut être appelé autant de fois qu'on veut, et chaque appel a ses propres variables
+locales (FR-81), ce qui permet aussi les appels récursifs. Ma formule de Q36c (« si l'API le permet ») était donc
+trompeuse : c'est déjà le cas, et rien ne le rend dangereux. Les deux points délicats sont déjà traités : Ctrl+C
+(`invoke` lève une `CancellationException`), et l'aperçu (la vérification se fait au moment de chaque appel, FR-66).
+
+**Ce qu'une cmdlet reçoit d'un bloc, en v1** : une **valeur**, ou une **exception**. `invoke` rend la valeur ;
+`tryInvoke` rend un `Attempt` (valeur ou erreur), pour que `where` et `map` signalent l'erreur de cet objet et passent
+au suivant. Il n'y a **pas de statut** : une commande native en échec dans un groupe du bloc
+(`{ (curl -fs …) }`) ne se voit pas, puisque le groupe rend simplement sa sortie. C'est suffisant pour `map` et
+`where`, qui travaillent sur des valeurs, mais pas pour `if --then` (« le statut de `if` est celui de la branche »)
+ni pour `retry` (« un essai réussit si… »). Il faut donc que l'API donne aussi le **statut** de l'appel :
+par exemple `BlockResult run(Object current)`, avec la valeur et l'`ExecutionStatus` (§6.3). → Q40.
+
+Ce que `map` et `where` font d'un bloc qui échoue sans exception (un natif en échec dans un groupe) est à dire au
+même endroit. Proposition : comme une exception, une erreur non bloquante pour cet objet (« le bloc a échoué : curl,
+code 7 »), puisqu'un natif qui rend un code non nul fait échouer l'instruction (§6.2). `(grep x $_ || "")` sert
+quand un code non nul est attendu.
+
+**Pourquoi un bloc ne peut pas modifier une variable du shell en v1.** C'est un **choix** (FR-31 : « une variable du
+shell s'affecte en début de ligne »), et pas une impossibilité technique. Il repose sur trois contraintes réelles :
+
+1. **Les étages d'un pipeline s'exécutent en parallèle**, chacun dans son virtual thread. Dans
+   `ls | map { $n = $n + 1 } | where { $n > 3 }`, le troisième étage lit `$n` pendant que le deuxième l'écrit : le
+   résultat dépend de l'ordonnancement. Et `$n = $n + 1` n'est pas atomique (lire, puis écrire) : deux threads qui le
+   font en même temps perdent des incréments. C'est l'équivalent du piège de bash
+   (`cmd | while read x; do n=$((n+1)); done` perd `n`, parce que chaque étage est un sous-shell) ; powerj, lui,
+   aurait des écritures concurrentes.
+2. **Certains blocs s'exécutent en arrière-plan, pendant qu'une ligne tourne** : le titre de la fenêtre (01-D17), les
+   handlers `job-end` (FR-82, sur leur propre thread), les streams parallèles. Un tel bloc qui écrit une variable
+   change l'état du shell au milieu d'une autre ligne.
+3. **La v1 s'est alignée sur la règle des lambdas Java** : une variable capturée n'est pas réaffectée (FR-81). Un
+   développeur Java retrouve ses repères.
+
+`AtomicInteger` contourne la contrainte 3, et règle l'atomicité pour un compteur, mais pas l'ordre des lectures
+entre étages (contrainte 1).
+
+**L'incohérence que la v2 doit lever.** La grammaire du §6.1 fait d'un groupe une suite d'**instructions**
+(`statement = [ assignment ] pipeline`), et un groupe **partage l'état du shell** (08-D4). Un bloc pouvant contenir
+un groupe (08-D19), `{ ($i = $i + 1) }` et `{ (cd build) }` deviennent possibles en v2, alors que la v1 refuse le
+premier (« `$i =` inattendu »). Et c'est voulu pour `if` : `if { … } --then { (cd build) }` doit changer de
+répertoire. La vraie question n'est donc pas « les variables dans un bloc », mais **« un bloc peut-il changer l'état
+du shell (variables, répertoire courant, environnement), et quand ? »** → Q39. Trois réponses possibles :
+
+- a) **Jamais** : un bloc calcule une valeur ; un groupe dans un bloc travaille sur une copie de l'état, comme
+  `$( … )`. Simple et sûr, mais `if … --then { (cd build) }` ne change pas de répertoire, ce qui rend `if` peu utile.
+- b) **Toujours, comme un groupe** : un bloc est un morceau de ligne différé. Chaque écriture d'une variable est
+  atomique ; un pipeline dont plusieurs étages écrivent la même variable a un résultat non défini, ce qui est
+  documenté (comme en Java, où un compteur partagé entre threads demande un `AtomicInteger`). Les blocs exécutés en
+  arrière-plan (titre, prompt, handlers `job-end`) ne peuvent pas changer l'état du shell : une affectation ou un
+  `cd` y est une erreur. L'aperçu s'arrête déjà sur une affectation, vérifiée au moment de l'appel (FR-66).
+- c) **Seulement sur le thread de la ligne** (branches de `if`, essais de `retry`, étage unique), pas dans un étage
+  parallèle. Plus sûr que b), mais la règle dépend de la façon dont la cmdlet exécute le bloc, ce que l'utilisateur
+  ne voit pas.
+
+*Recommandation : b).* C'est la seule réponse cohérente avec 08-D4 (« un groupe partage l'état ») et 08-D19 (« une
+branche est un bloc »), et la seule qui rende `if --then { (cd build) }` utile. Le prix, un résultat non défini
+quand plusieurs étages écrivent la même variable, est celui de tout langage à threads ; il se documente, et
+`AtomicInteger` reste la réponse pour un compteur partagé.
+
+**`if`, cmdlet intégrée.** Tu préfères que `if` soit une cmdlet fournie d'office par powerj, plutôt qu'une commande
+interne. Je suis d'accord, et c'est même un bon test de l'API : une cmdlet intégrée n'utilise que l'API publique
+(ADR 0003), donc si `if` peut s'écrire comme une cmdlet, un module tiers peut écrire `retry` ou `while` de la même
+façon. Il lui faut exactement deux choses : le statut d'un appel de bloc (Q40), et des blocs qui peuvent changer
+l'état du shell (Q39 b). Mon objection du §4.12 visait un module **optionnel** ; une cmdlet du module intégré,
+toujours chargé comme `ls` et `where`, ne pose pas ce problème.
 
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
@@ -959,7 +1030,7 @@ document est supprimé.
 ### Succès
 
 **Q2 — Règle d'or et commande de test.** 🟡 Décidé (08-D1) : la valeur d'une expression ne compte jamais ; une
-commande interne transforme une condition Java en succès ou échec. Restent :
+commande (cmdlet intégrée, 08-D23) transforme une condition Java en succès ou échec. Restent :
 - **Q2a — le nom** : `if` ou `test` ? Avec `--then` et `--else` (Q28), la commande est un vrai si/alors/sinon, et
   `if` est le bon nom (§4.7). *Recommandation changée : `if`.* ✅ Retenu avec Q28 (08-D19).
 - **Q2b — `(if { c } && B) || C`** : on documente que ce n'est pas un si/alors/sinon (`C` s'exécute aussi quand `B`
@@ -1006,7 +1077,7 @@ producteur meurt de SIGPIPE (code 141) ; sous Windows, il n'y a pas de signal et
 ### Statut d'exécution
 
 **Q7 — Type de `$?`.** ✅ Décidé (08-D2) : `$?` contient le statut, `$?.success` est le booléen.
-- **Q7b** 🗣️ — `$exit` et `$last` disparaissent-ils au profit de `$?` ? Ce qu'ils contiennent en v1 : §4.6. `$?`
+- **Q7b** ✅ Décidé (08-D22), revue 9 : c), on supprime les deux. — `$exit` et `$last` disparaissent-ils au profit de `$?` ? Ce qu'ils contiennent en v1 : §4.6. `$?`
   change à **chaque** instruction, alors que `$last` et `$exit` gardent la dernière **commande native**, même après
   `"ok"`.
   - a) On garde les deux.
@@ -1304,22 +1375,19 @@ fichier qui change le sens. Reste à dire où l'utilisateur met `pipefail=false`
 (le profil), et pas de notion de « sorte de clé » à maintenir. b) étant retenu, « chargé depuis la configuration au
 démarrage » dans 08-D8 et 08-D12 se lit « affecté dans le profil ou en direct » (08-D18).
 
-**Q36 — `if` et `while` comme cmdlets, éventuellement dans un module `controles` ?** 🟡 Décidé pour a), b), c)
-(08-D21), revue 8 ; d) reformulée. Analyse au §4.12.
-- **Q36a** — `if` reste une **commande interne**, pas une cmdlet d'un module optionnel : le modèle de succès en dépend
-  (08-D1). *Recommandation : oui.* ✅
+**Q36 — `if` et `while` comme cmdlets, éventuellement dans un module `controles` ?** ✅ Décidé (08-D21, 08-D23),
+revues 8 et 9 ; d) remplacée par Q39. Analyse aux §4.12 et §4.14.
+- **Q36a** — ~~`if` reste une commande interne~~ (revue 9) **`if` est une cmdlet intégrée**, fournie d'office et
+  toujours chargée comme `ls` et `where`, pas une cmdlet d'un module optionnel (08-D23). ✅
 - **Q36b** — pas de `while` général dans le cœur en v2 ; les deux usages réels sont couverts par le pipeline
   (`IntStream.range(0, 10) | map { … }`) et par une cmdlet `retry` (ou `wait-until`) avec `--timeout` et
   `--interval`, à spécifier dans la fiche des cmdlets. *Recommandation : oui.* ✅ Si tu veux quand même `while`, il faut répondre aux sept points
   du §4.12 (sortie de boucle, écriture de variables, statut, erreurs, sortie, Ctrl+C, fonctions), et amender D-05.
 - **Q36c** — l'API d'extension (feature 64) permet à une cmdlet d'appeler un bloc plusieurs fois, donc un module tiers
   peut écrire un `while` ; le cœur n'offre pas de `break` en v2. *Recommandation : oui*, à reporter dans la feature 64. ✅
-- **Q36d** — (reformulée, revue 8) **Un bloc contient du Java** (une expression, ou des instructions séparées par
-  `;`), et une commande s'y exécute dans un groupe : `{ (curl -fs …) }`. Reste à dire ce que fait une affectation
-  d'une variable du shell dans un bloc : `{ $i = $i + 1 }` modifie-t-elle le `$i` du shell ? En Java, une variable
-  capturée par une lambda est figée, d'où ton `AtomicInteger`. Mais `$i` n'est pas une variable locale Java : c'est
-  une variable du shell, que rien n'oblige à figer. *Recommandation : oui, l'affectation modifie la variable du
-  shell*, sans `AtomicInteger`. À trancher dans la feature 22 ; `map`, `retry` et `on-event` en dépendent.
+  (Revue 9 : c'est déjà le cas en v1, `where` et `map` le font pour chaque objet, §4.14.)
+- **Q36d** — remplacée par **Q39** (revue 9) : la question ne porte pas seulement sur les variables, mais sur tout
+  l'état du shell qu'un bloc peut changer.
 
 ### Questions nées de la revue 8
 
@@ -1339,6 +1407,27 @@ du §6.2 est complétée : « une erreur entraîne un échec ; un échec n'est p
 - plus de bornes qui changent de sens selon leur type.
 
 *Recommandation : oui.*
+
+### Questions nées de la revue 9
+
+**Q39 — Un bloc peut-il changer l'état du shell (variables, répertoire courant, environnement) ?** 🗣️ Analyse au
+§4.14. La v1 l'interdit pour les variables (FR-31), par choix ; la grammaire v2 (un groupe dans un bloc, 08-D4)
+le permet déjà de fait.
+- a) jamais : un groupe dans un bloc travaille sur une copie ;
+- b) toujours, comme un groupe : écritures atomiques, résultat non défini si plusieurs étages écrivent la même
+  variable (documenté), interdit dans les blocs d'arrière-plan (titre, prompt, handlers `job-end`) ;
+- c) seulement sur le thread de la ligne.
+
+*Recommandation : b)*, avec `{ $i = $i + 1 }` permis directement (sans groupe), puisque c'est la même chose que
+`{ ($i = $i + 1) }`. À reporter dans la feature 22.
+
+**Q40 — L'API donne le statut d'un appel de bloc.** 🗣️ Analyse au §4.14. En v1, une cmdlet reçoit d'un bloc une
+valeur ou une exception. `if` et `retry` ont besoin du **statut** (un natif en échec dans un groupe du bloc).
+- **Q40a** — l'API ajoute un appel qui rend la valeur **et** l'`ExecutionStatus` (`BlockResult run(Object)`, nom à
+  fixer dans la feature 64) ? *Recommandation : oui.*
+- **Q40b** — `map` et `where` traitent un bloc qui échoue sans exception (natif en échec dans un groupe) comme une
+  erreur non bloquante pour cet objet, comme une exception ? *Recommandation : oui* ; `(grep x $_ || "")` quand un
+  code non nul est attendu.
 
 ## 8. Journal des décisions
 
@@ -1362,6 +1451,8 @@ du §6.2 est complétée : « une erreur entraîne un échec ; un échec n'est p
 | 08-D16 | Q34 | **Pas d'option pour le comportement d'une clé absente en v2** : elle donne toujours `null`. Un mode strict, posé par la session ou le script, pourra venir plus tard. | 2026-12-20 |
 | 08-D17 | Q33, Q27b | **Comme bash, une exécution non interactive (`powerj -c`, `powerj script.pj`) ne lit aucun fichier qui change le sens ou le déroulement d'une ligne** : `$powerj.pipefail`, `$powerj.onError` et l'arrêt à la première erreur partent de leur valeur par défaut, et le script les règle dans son en-tête. `source` exécute dans la session et voit ses valeurs. Où l'utilisateur interactif les règle : Q35. | 2026-12-20 |
 | 08-D18 | Q35 | **Les clés de sens (`pipefail`, `onError`, arrêt à la première erreur) ne sont pas des clés de `config.properties`** : ce sont des propriétés de `$powerj`. L'utilisateur interactif les affecte dans `profile.pj` (`$powerj.pipefail = false`), exécuté seulement en interactif (07-D4), comme un `set -o pipefail` dans `.bashrc`. `config.properties` ne garde que ce qu'il faut connaître avant le profil (`profile.hintDelay`, et ce que la feature 65 ajoutera) et se lit dans tous les modes. | 2026-12-20 |
-| 08-D19 | Q28, Q2a | **La commande interne s'appelle `if` : `if { condition } [--then { … }] [--else { … }]`** (condition aussi par `--condition` / `-c`). Les branches sont des **blocs**, qui peuvent contenir un groupe (`--then { (cd build && mvn clean install) }`) ; un groupe en argument reste une valeur, évaluée avant l'appel. Statut : celui de la branche exécutée, ou celui de la condition si aucune ne l'est. Sortie : celle de la branche, qui passe dans le pipe. `if` est la **seule** commande de contrôle : pas de boucle (D-05). | 2026-12-20 |
+| 08-D19 | Q28, Q2a | **La commande s'appelle `if` (une cmdlet intégrée, 08-D23) : `if { condition } [--then { … }] [--else { … }]`** (condition aussi par `--condition` / `-c`). Les branches sont des **blocs**, qui peuvent contenir un groupe (`--then { (cd build && mvn clean install) }`) ; un groupe en argument reste une valeur, évaluée avant l'appel. Statut : celui de la branche exécutée, ou celui de la condition si aucune ne l'est. Sortie : celle de la branche, qui passe dans le pipe. `if` est la **seule** commande de contrôle : pas de boucle (D-05). | 2026-12-20 |
 | 08-D20 | Q2b | **On documente que `(if { c } && B) \|\| C` n'est pas un si/alors/sinon** : `C` s'exécute aussi quand `B` échoue (piège SC2015 de bash) ; le si/alors/sinon s'écrit avec `--then` et `--else` (§6.2). | 2026-12-20 |
-| 08-D21 | Q36a-c | **Pas de module `controles` ni de `while` dans le cœur en v2.** `if` reste une commande interne (le modèle de succès en dépend). On compte ou parcourt avec un flux Java et le pipeline (`IntStream.range(0, 10) \| map { … }`) ; on attend ou réessaie avec une cmdlet `retry` (`--timeout`, `--interval`), à spécifier dans la fiche des cmdlets. L'API d'extension permet à une cmdlet d'appeler un bloc plusieurs fois (feature 64) ; le cœur n'offre pas de `break`. | 2026-12-20 |
+| 08-D21 | Q36a-c | **Pas de module `controles` ni de `while` dans le cœur en v2.** `if` reste fourni d'office (le modèle de succès en dépend ; cmdlet intégrée, 08-D23). On compte ou parcourt avec un flux Java et le pipeline (`IntStream.range(0, 10) \| map { … }`) ; on attend ou réessaie avec une cmdlet `retry` (`--timeout`, `--interval`), à spécifier dans la fiche des cmdlets. L'API d'extension permet à une cmdlet d'appeler un bloc plusieurs fois (feature 64) ; le cœur n'offre pas de `break`. | 2026-12-20 |
+| 08-D22 | Q7b | **`$last` et `$exit` sont supprimés**, sans équivalent dans `$?` : le record `Native` du statut garde seulement ce que le succès demande (commande, code, arrêt par l'aval), ni pid, ni arguments, ni durée. Le bloc du prompt lit le statut et la durée de la **dernière ligne** dans son `PromptContext` (`p.status`, `p.duration`), à reporter dans la fiche 01. | 2026-12-20 |
+| 08-D23 | Q36a | **`if` est une cmdlet intégrée**, fournie d'office et toujours chargée (comme `ls`, `where`), pas une commande interne ni une cmdlet d'un module optionnel. Elle n'utilise que l'API publique : statut d'un appel de bloc (Q40), blocs qui changent l'état du shell (Q39). | 2026-12-20 |
