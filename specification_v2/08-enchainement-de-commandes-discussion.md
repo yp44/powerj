@@ -886,6 +886,75 @@ toléré, le reste de la ligne garde sa protection, et la méthode marche partou
 précisions à fixer dans la feature 22 : une annulation (Ctrl+C) n'est jamais attrapée, elle remonte ; et l'exception
 attrapée n'est ni affichée ni comptée comme une erreur, puisque le repli est voulu.
 
+### 4.16 Trois issues : succès, « non », erreur (revue 10)
+
+**Bash ne connaît que « 0 = succès, le reste = échec ».** « 1 = non, 2 = erreur » est seulement la convention des
+commandes qui répondent à une question (vérifié, bash 5.2) : `grep` (1 pas trouvé, 2 fichier absent), `test`
+(1 faux), `diff` (1 différents, 2 problème). Beaucoup d'autres rendent 1 pour une vraie erreur (`false`, `mvn` dont le
+build échoue) ou un code par type d'erreur (`curl`). Bash réserve 2 aux erreurs de syntaxe, 126 à « pas exécutable »,
+127 à « introuvable », 128 + n à un arrêt par signal. Et `set -e` s'arrête sur le « non » de `grep` : un piège connu.
+
+**Ta proposition** : coder l'issue par le signe du code (0 succès, négatif « non », positif erreur). L'idée des trois
+issues est retenue, pas le signe : un code de sortie de processus va de 0 à 255 (`exit(-1)` devient 255, l'appelant
+verrait une erreur) ; les natifs disent « non » avec un code positif (`grep`, `test`, `diff`), qu'on ne peut pas
+reclasser ; et `$?` est un objet, qui peut nommer l'issue au lieu de la cacher dans un signe.
+
+**Ce qui est retenu (08-D31)** : `$?` nomme son issue, et les mécanismes regardent l'issue, jamais le code.
+
+| Issue | `$?.outcome` | `$?.code` | `&&` / `\|\|` | Message | Arrêt à la 1re erreur, handlers `err`, `onError` |
+|---|---|---|---|---|---|
+| succès | `SUCCESS` | 0 | succès | non | non |
+| « non » | `NO` | 1 (1 à 125) | échec | non | **non** |
+| erreur | `ERROR` | 2 ou plus | échec | oui | **oui**, si l'instruction n'est pas testée |
+
+Le code suit la convention de `grep` et `test` pour les commandes de powerj : un script lancé depuis bash rend un code
+que bash comprend. L'exemple qui motive la règle : avec l'arrêt à la première erreur actif,
+`if { Files.exists(Path.of("old.log")) } --then { (rm old.log) }` ne doit pas arrêter le script quand le fichier
+n'existe pas ; c'est un « non ».
+
+**L'objet que rend une cmdlet (08-D32).** Ta proposition : un objet qui porte l'issue et le code, et refuse
+`SUCCESS` avec un code non nul. Retenue, en rendant les combinaisons incohérentes **impossibles à écrire** plutôt que
+refusées à l'exécution (le principe de 08-D3) :
+
+```java
+public sealed interface Outcome {
+    record Success() implements Outcome { }                          // pas de code : c'est 0
+    record No(int code) implements Outcome { … }                     // 1 à 125, 1 par défaut
+    record Error(String message, int code) implements Outcome { … }  // 2 à 125, 2 par défaut ; message obligatoire
+    static Outcome success() { … }
+    static Outcome no() { return new No(1); }
+    static Outcome error(String message) { return new Error(message, 2); }
+}
+```
+
+Les codes 126 à 255 sont réservés au shell (une cmdlet ne peut pas se faire passer pour un Ctrl+C). Une cmdlet crée
+rarement l'objet elle-même : sans rien faire, elle réussit ; une erreur signalée donne `Error` ; `context.fail()`
+donne `No` (`fail(code)` pour un code précis) ; `context.adopt(run)` reprend le statut d'un bloc (08-D29).
+
+**Une commande utilisée comme condition (08-D33, correction de Q40d).** `if -c {(mvn clean install)} || "Build on error..."` :
+avec Q40a, la condition est évaluée, et la sortie d'un groupe évalué est collectée ; le journal de `mvn` (ses lignes
+`[ERROR]` comprises, écrites sur la sortie standard) serait avalé, et on verrait `Build on error...` sans savoir
+pourquoi. Correction : **une commande utilisée comme condition (`{ ( … ) }`) s'exécute avec sa sortie affichée à
+l'écran**, comme en bash (`if grep motif f` affiche les lignes trouvées, d'où `-q`) ; cette sortie ne part jamais dans
+le pipe, où elle se mêlerait aux objets de `where`. Ici, `if` n'apporte d'ailleurs rien :
+`(mvn clean install) || "Build on error..."` fait la même chose.
+
+**Le code d'une commande native dans une condition (08-D34).** powerj ne connaît pas le sens d'un code (13 est « réponse
+FTP invalide » pour `curl`). Il ne l'interprète pas, mais distingue la commande qui **répond** de celle qui **n'a pas
+pu répondre** :
+
+| Code rendu | Issue | Message de powerj | Branche |
+|---|---|---|---|
+| 0 | succès | aucun | `--then` |
+| 1 à 125 | « non » | aucun ; seulement ce que la commande écrit elle-même | `--else` |
+| 126, 127 (pas exécutable, introuvable) | erreur | `mvnn: command not found` | aucune |
+| 130 (Ctrl+C) | annulation | — | aucune, la ligne s'arrête |
+| 128 + n, autre signal | erreur | `mvn: killed by SIGSEGV` | aucune |
+
+Une faute de frappe (`if { (mvnn install) } --else { … }`) ne part donc pas en silence dans `--else`, ce que bash ne
+sait pas éviter. **Dans une branche, `$?` est le statut de la condition**, comme dans le `else` de bash :
+`if { (curl -fs $url) } --then { "ok" } --else { "curl a échoué : code " + $?.code }`.
+
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
 ✓ = succès, ✗ = échec. « Ta règle » = « un pipeline est en succès si le dernier élément exécuté est en succès »
@@ -1509,7 +1578,8 @@ revues 8 et 9 ; d) remplacée par Q39. Analyse aux §4.12 et §4.14.
 
 ### Questions nées de la revue 8
 
-**Q37 — Une condition fausse est un échec, pas une erreur.** 🗣️ Analyse au §4.13. `if { false }` échoue sans rien
+**Q37 — Une condition fausse est un échec, pas une erreur.** ✅ Décidé (08-D31 à 08-D34), revue 10 : trois issues
+nommées dans `$?` ; voir le §4.16, qui complète cette question. Analyse au §4.13. `if { false }` échoue sans rien
 afficher, sans déclencher `err`, `onError` ni l'arrêt à la première erreur, comme `grep` sans correspondance.
 Seule une condition qui lève une exception ou ne rend pas un `boolean` est une erreur (bloquante, affichée). La règle
 du §6.2 est complétée : « une erreur entraîne un échec ; un échec n'est pas forcément une erreur ».
@@ -1553,7 +1623,8 @@ le permet déjà de fait.
   affichée, code 2, et **aucune branche** ne s'exécute, `--else` compris (§4.15, table). *Recommandation : oui.*
   Pas d'option pour changer ce comportement : Q41.
 - **Q40d** ✅ — un bloc réduit à un seul groupe, utilisé comme condition (`if`, `where`…), vaut le succès du groupe :
-  `if { (grep -q TODO f) } --then { … }`.
+  `if { (grep -q TODO f) } --then { … }`. Corrigé (08-D33) : la commande s'exécute avec sa sortie affichée à
+  l'écran, jamais collectée ni envoyée dans le pipe ; codes : 08-D34.
 
 ### Questions nées de la revue 10
 
@@ -1596,3 +1667,7 @@ d'une classe importée par défaut, qui rend la valeur de repli si le bloc lève
 | 08-D28 | Q41 | **Pas d'option `--else-on-crash` sur `if`.** Le repli d'une condition qui plante s'écrit dans la condition : en Java ordinaire, ou avec **`Try.orElse(bloc, valeurDeRepli)`**, méthode d'une classe `Try` importée par défaut (comme `Ansi`), qui rend la valeur de repli si le bloc lève une exception. Une annulation (Ctrl+C) n'est jamais attrapée ; l'exception attrapée n'est ni affichée ni comptée comme une erreur. Utilisable partout où il y a une expression. À reporter dans la feature 22. | 2026-12-23 |
 | 08-D29 | Q40c | **Une cmdlet peut échouer en silence (`fail()`) et adopter le statut d'un bloc qu'elle a exécuté (`adopt`, `BlockRun` opaque fabriqué par le moteur).** Une condition de `if` qui plante (exception, valeur qui n'est pas un `boolean`) est une erreur bloquante, affichée, code 2, et aucune branche ne s'exécute, `--else` compris. À reporter dans la feature 64. | 2026-12-23 |
 | 08-D30 | Q38 | **La cmdlet `range` est remplacée** : les positions par `skip n` et `first n` (`… \| skip 4 \| first 3`, comme `Stream.skip` / `Stream.limit`, sans question d'origine des index) ; les conditions par une cmdlet **`section --from { … } --to { … }`** (motif de plage de `sed` et `awk`), avec `--exclude` et `--repeat`. Plus de bornes qui changent de sens selon leur type. À reporter dans la fiche 50. | 2026-12-23 |
+| 08-D31 | Q37 | **Trois issues nommées dans `$?`** : `$?.outcome` vaut `SUCCESS` (code 0), `NO` (« non », code 1, de 1 à 125) ou `ERROR` (code 2 ou plus). `&&`, `\|\|` et `$?.success` voient un échec pour `NO` et `ERROR` ; seul `ERROR` affiche un message et déclenche l'arrêt à la première erreur, les handlers `err` et `onError` (si l'instruction n'est pas testée). Les mécanismes regardent l'issue, jamais le code. Pas de code négatif. | 2026-12-23 |
+| 08-D32 | Q37 | **Une cmdlet rend un `Outcome`** (`Success`, `No(code)`, `Error(message, code)`), où une combinaison incohérente ne peut pas s'écrire : `Success` n'a pas de code, `No` et `Error` ont un code de 1 à 125 (2 à 125 pour `Error`), `Error` exige un message ; 126 à 255 sont réservés au shell. En pratique : erreur signalée → `Error` ; `context.fail()` → `No` ; `context.adopt(run)`. À reporter dans la feature 64. | 2026-12-23 |
+| 08-D33 | Q40d | **Une commande utilisée comme condition (`{ ( … ) }`) s'exécute avec sa sortie affichée à l'écran**, comme en bash ; sa sortie n'est ni collectée ni envoyée dans le pipe. | 2026-12-23 |
+| 08-D34 | Q37 | **Code d'une commande native utilisée comme condition** : 0 → succès (`--then`) ; 1 à 125 → « non » (`--else`, aucun message de powerj) ; 126, 127 et un arrêt par signal autre que Ctrl+C → erreur affichée, aucune branche ; 130 → annulation. Dans une branche, `$?` est le statut de la condition. | 2026-12-23 |
