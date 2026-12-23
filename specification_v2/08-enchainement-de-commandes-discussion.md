@@ -651,10 +651,10 @@ limité, et c'est un choix assumé.
 
   Proposition, à reporter dans la fiche 50 : séparer les deux usages. Les **positions** passent par `skip n` et
   `first n` (`… | skip 4 | first 3` donne `4 5 6` sans question d'origine des index), comme `Stream.skip` et
-  `Stream.limit`. Les **conditions** passent par une cmdlet **`between`** : `between --from { $_ == 5 } --to { $_ == 7 }`,
+  `Stream.limit`. Les **conditions** passent par une cmdlet **`section`** (revue 10 ; `between` au départ) : `section --from { $_ == 5 } --to { $_ == 7 }`,
   le « motif de plage » de `sed` et `awk` (`/début/,/fin/`), avec `--exclude` et `--repeat`. Les expressions
   régulières sur une propriété s'écrivent alors en bloc (`{ $_.name.matches("Paul.*") }`) ou restent une forme de
-  `between` avec `--property`. → Q38.
+  `section` avec `--property`. → Q38.
 
 ### 4.13 `if { false }` : une erreur bloquante ? (revue 8)
 
@@ -1517,10 +1517,11 @@ du §6.2 est complétée : « une erreur entraîne un échec ; un échec n'est p
 - **Q37b** — code 2 pour une condition en erreur (comme `grep` et `test`), au lieu de 1 ? *Recommandation : oui* ;
   c'est la seule exception à « 0 ou 1 » hors des natifs, et elle distingue « non » de « je n'ai pas pu répondre ».
 
-**Q38 — Renommer et scinder la cmdlet `range`** (à reporter dans la fiche 50). 🗣️ Analyse au §4.12, revue 8.
+**Q38 — Renommer et scinder la cmdlet `range`** (à reporter dans la fiche 50). ✅ Décidé (08-D30), revue 10, avec le
+nom **`section`** pour les conditions. Analyse au §4.12, revue 8.
 - positions : `skip n` et `first n` (`… | skip 4 | first 3`), comme `Stream.skip` / `Stream.limit`, sans question
   d'origine des index ;
-- conditions : une cmdlet `between --from { … } --to { … }` (motif de plage de `sed` et `awk`), avec `--exclude` et
+- conditions : une cmdlet ~~`between`~~ **`section`** `--from { … } --to { … }` (motif de plage de `sed` et `awk`), avec `--exclude` et
   `--repeat` ;
 - plus de bornes qui changent de sens selon leur type.
 
@@ -1594,3 +1595,4 @@ d'une classe importée par défaut, qui rend la valeur de repli si le bloc lève
 | 08-D27 | Q40d | **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (grep -q TODO f) }`, `where { (grep -q TODO $_.path) }`. | 2026-12-23 |
 | 08-D28 | Q41 | **Pas d'option `--else-on-crash` sur `if`.** Le repli d'une condition qui plante s'écrit dans la condition : en Java ordinaire, ou avec **`Try.orElse(bloc, valeurDeRepli)`**, méthode d'une classe `Try` importée par défaut (comme `Ansi`), qui rend la valeur de repli si le bloc lève une exception. Une annulation (Ctrl+C) n'est jamais attrapée ; l'exception attrapée n'est ni affichée ni comptée comme une erreur. Utilisable partout où il y a une expression. À reporter dans la feature 22. | 2026-12-23 |
 | 08-D29 | Q40c | **Une cmdlet peut échouer en silence (`fail()`) et adopter le statut d'un bloc qu'elle a exécuté (`adopt`, `BlockRun` opaque fabriqué par le moteur).** Une condition de `if` qui plante (exception, valeur qui n'est pas un `boolean`) est une erreur bloquante, affichée, code 2, et aucune branche ne s'exécute, `--else` compris. À reporter dans la feature 64. | 2026-12-23 |
+| 08-D30 | Q38 | **La cmdlet `range` est remplacée** : les positions par `skip n` et `first n` (`… \| skip 4 \| first 3`, comme `Stream.skip` / `Stream.limit`, sans question d'origine des index) ; les conditions par une cmdlet **`section --from { … } --to { … }`** (motif de plage de `sed` et `awk`), avec `--exclude` et `--repeat`. Plus de bornes qui changent de sens selon leur type. À reporter dans la fiche 50. | 2026-12-23 |
