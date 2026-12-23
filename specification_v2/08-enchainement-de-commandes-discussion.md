@@ -857,6 +857,35 @@ façon normale pour une commande de répondre « non » (`grep -q`, `test`, `dif
 (`grep` rend 2, fichier absent), elle affiche son propre message, et la branche `--else` s'exécute : c'est le
 comportement de bash, et la seule information disponible.
 
+**Une option `--else-on-crash` ?** (revue 10) Ta proposition :
+`if --else-on-crash --condition { $i / 0 > 10 } --then { … } --else { … }`, pour prendre le chemin « non » quand la
+condition plante. Le besoin est réel (« si on ne peut pas savoir, c'est non »), mais une option sur `if` le sert mal :
+
+1. **Elle attrape tous les plantages, bugs compris.** `if --else-on-crash { $confg.get("port") > 0 } --else { (rm -r cache) }` :
+   la faute de frappe `$confg` donne `null`, une `NullPointerException`, et `--else` s'exécute à chaque fois, sans
+   qu'on voie le bug. C'est le piège que « aucune branche sur un plantage » évite.
+2. **Seule la condition sait quel échec est normal** : la division par zéro quand `$i` vaut 0, oui ; une méthode qui
+   n'existe pas, jamais.
+3. **Une option en appelle d'autres** (`--then-on-crash`, afficher ou non l'erreur…) : une politique d'erreurs propre
+   à `if`, alors que `onError` (08-D8) existe.
+4. **Elle ne sert qu'à `if`**, alors que le même besoin existe dans `where`, `map`, le prompt.
+
+**Ce qui est retenu : le repli s'écrit dans la condition.** Le plus souvent, du Java ordinaire suffit, parce qu'on
+sait quel cas est attendu : `{ $i != 0 && $i / 0 > 10 }`, `{ $config.get("port") != null && $config.get("port") > 0 }`.
+Pour un vrai « si ça plante, prends cette valeur », une méthode d'une classe **importée par défaut**, comme `Ansi`
+(01-D6) :
+
+```text
+if { Try.orElse({ $i / 0 > 10 }, false) } --then { … } --else { … }
+ls | where { Try.orElse({ $_.size / $_.count > 3 }, false) }
+```
+
+`Try.orElse(bloc, valeurDeRepli)` évalue le bloc ; s'il lève une exception, il rend la valeur de repli. C'est un
+`try/catch` réduit à une expression, que Java n'a pas. L'intention se voit à l'endroit exact où le plantage est
+toléré, le reste de la ligne garde sa protection, et la méthode marche partout où il y a une expression. Deux
+précisions à fixer dans la feature 22 : une annulation (Ctrl+C) n'est jamais attrapée, elle remonte ; et l'exception
+attrapée n'est ni affichée ni comptée comme une erreur, puisque le repli est voulu.
+
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
 ✓ = succès, ✗ = échec. « Ta règle » = « un pipeline est en succès si le dernier élément exécuté est en succès »
@@ -1511,19 +1540,26 @@ le permet déjà de fait.
 *Recommandation : b)*, avec `{ $i = $i + 1 }` permis directement (sans groupe), puisque c'est la même chose que
 `{ ($i = $i + 1) }`. À reporter dans la feature 22.
 
-**Q40 — Ce qu'une cmdlet fait d'un bloc.** 🟡 Décidé pour a), b), d) (08-D25 à 08-D27), revue 10 ; c) en
-discussion. Analyse aux §4.14 et §4.15.
+**Q40 — Ce qu'une cmdlet fait d'un bloc.** ✅ Décidé (08-D25 à 08-D27, 08-D29), revue 10. Analyse aux §4.14 et §4.15.
 - **Q40a** ✅ — deux modes d'exécution d'un bloc : **évaluer** (valeur + statut ; la sortie d'un groupe est collectée)
   et **exécuter à la place** de la cmdlet (la sortie part au fil de l'eau, un natif en fin de ligne garde le terminal ;
   la cmdlet reçoit le statut). Noms à fixer dans la feature 64.
 - **Q40b** ✅ — `map` et `where` traitent un bloc qui échoue (exception, ou natif en échec dans un groupe) comme une
   erreur non bloquante pour cet objet ; `(grep x $_ || "")` quand un code non nul est attendu.
-- **Q40c** 🗣️ — une cmdlet peut **échouer en silence** (`fail()`, pour une condition fausse) et **adopter** le statut
+- **Q40c** ✅ (08-D29, avec Q41) — une cmdlet peut **échouer en silence** (`fail()`, pour une condition fausse) et **adopter** le statut
   d'un bloc qu'elle a exécuté (`adopt(run)`, avec un `BlockRun` opaque que seul le moteur fabrique). Un vrai échec de
   la condition (exception, valeur qui n'est pas un `boolean`) n'est **pas** un `fail()` : c'est une erreur bloquante,
   affichée, code 2, et **aucune branche** ne s'exécute, `--else` compris (§4.15, table). *Recommandation : oui.*
+  Pas d'option pour changer ce comportement : Q41.
 - **Q40d** ✅ — un bloc réduit à un seul groupe, utilisé comme condition (`if`, `where`…), vaut le succès du groupe :
   `if { (grep -q TODO f) } --then { … }`.
+
+### Questions nées de la revue 10
+
+**Q41 — Une option `--else-on-crash` sur `if` ?** ✅ Décidé (08-D28) : non. Analyse au §4.15. Le repli s'écrit dans
+la condition : du Java ordinaire (`$i != 0 && …`, test de `null`), ou la méthode **`Try.orElse(bloc, valeurDeRepli)`**
+d'une classe importée par défaut, qui rend la valeur de repli si le bloc lève une exception
+(`if { Try.orElse({ $i / 0 > 10 }, false) } …`). À reporter dans la feature 22.
 
 ## 8. Journal des décisions
 
@@ -1556,3 +1592,5 @@ discussion. Analyse aux §4.14 et §4.15.
 | 08-D25 | Q40a | **Deux modes d'exécution d'un bloc** : évaluer (valeur + statut, sortie d'un groupe collectée : `map`, `where`, condition de `if`) et exécuter à la place de la cmdlet (sortie au fil de l'eau, un natif en fin de ligne garde le terminal, statut : branches de `if`, `retry`, handlers). À reporter dans la feature 64. | 2026-12-23 |
 | 08-D26 | Q40b | **Un bloc qui échoue dans `map` ou `where`** (exception, ou natif en échec dans un groupe) est une erreur non bloquante pour cet objet. | 2026-12-23 |
 | 08-D27 | Q40d | **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (grep -q TODO f) }`, `where { (grep -q TODO $_.path) }`. | 2026-12-23 |
+| 08-D28 | Q41 | **Pas d'option `--else-on-crash` sur `if`.** Le repli d'une condition qui plante s'écrit dans la condition : en Java ordinaire, ou avec **`Try.orElse(bloc, valeurDeRepli)`**, méthode d'une classe `Try` importée par défaut (comme `Ansi`), qui rend la valeur de repli si le bloc lève une exception. Une annulation (Ctrl+C) n'est jamais attrapée ; l'exception attrapée n'est ni affichée ni comptée comme une erreur. Utilisable partout où il y a une expression. À reporter dans la feature 22. | 2026-12-23 |
+| 08-D29 | Q40c | **Une cmdlet peut échouer en silence (`fail()`) et adopter le statut d'un bloc qu'elle a exécuté (`adopt`, `BlockRun` opaque fabriqué par le moteur).** Une condition de `if` qui plante (exception, valeur qui n'est pas un `boolean`) est une erreur bloquante, affichée, code 2, et aucune branche ne s'exécute, `--else` compris. À reporter dans la feature 64. | 2026-12-23 |
