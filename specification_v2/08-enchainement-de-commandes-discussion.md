@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 9 (2026-12-20) intégrées |
+| **Statut** | 🗣️ En discussion — revues 1 à 10 intégrées (2026-12-23) |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
@@ -768,6 +768,95 @@ façon. Il lui faut exactement deux choses : le statut d'un appel de bloc (Q40),
 l'état du shell (Q39 b). Mon objection du §4.12 visait un module **optionnel** ; une cmdlet du module intégré,
 toujours chargé comme `ls` et `where`, ne pose pas ce problème.
 
+### 4.15 Deux façons d'exécuter un bloc, et le statut d'une cmdlet (revue 10)
+
+Q40 couvre plus que « rendre un statut ». Il y a trois besoins distincts.
+
+**1. Évaluer, ou exécuter à la place de la cmdlet.** `map` et `where` **évaluent** leur bloc : ils veulent une
+valeur. `if` et `retry` **exécutent** le leur : ils veulent que la commande se déroule. Si `if` évaluait
+`--then { (mvn clean install) }`, la valeur du groupe serait la sortie **collectée** de `mvn` : rien ne s'afficherait
+pendant le build, tout arriverait à la fin, la sortie entière resterait en mémoire, et `--then { (vim f) }` ne
+marcherait pas (`vim` n'aurait pas le terminal). Bash et PowerShell exécutent le corps d'un `if` à la place de
+l'instruction. D'où deux modes :
+
+| Mode | Pour | La sortie du bloc | La cmdlet reçoit |
+|---|---|---|---|
+| **évaluer** | `map`, `where`, la condition de `if` | collectée : c'est la valeur | valeur + statut |
+| **exécuter à la place** | branches de `if`, essais de `retry`, handlers | part dans la sortie de la cmdlet, au fil de l'eau ; un natif en fin de ligne garde le terminal | statut |
+
+**2. Recevoir le statut.** Un résultat qui porte valeur et statut, plutôt qu'une exception quand le bloc échoue
+(contrôle de flux par exceptions, valeur perdue, et `if` devrait attraper l'exception d'un `grep` sans
+correspondance, qui n'est pas une erreur) ou qu'une propagation automatique (fausse pour `retry`, qui réussit après
+deux essais ratés).
+
+**3. Fixer son propre statut.** Aujourd'hui une cmdlet réussit, ou échoue en signalant une erreur. `if` doit en plus
+**échouer en silence** (condition fausse sans `--else`, §4.13) et **prendre tel quel le statut de sa branche**
+(08-D19 : « pas d'enveloppe »).
+
+Esquisse (noms à fixer dans la feature 64) :
+
+```java
+public interface ScriptBlock {
+    Object invoke(Object current);            // inchangé : la valeur, exception si erreur
+    Evaluation evaluate(Object current);      // valeur + statut, sans exception (remplace tryInvoke)
+    BlockRun run(Object current);             // exécute à la place : la sortie va dans celle de la cmdlet
+}
+record Evaluation(Object value, ExecutionStatus status) { }
+// BlockRun : opaque, porte le statut ; seul le moteur en fabrique
+
+interface CmdletContext {
+    void adopt(BlockRun run);                 // le statut du bloc devient celui de la cmdlet
+    void fail();                              // échec sans erreur (condition fausse)
+}
+```
+
+`if` s'écrit alors comme une cmdlet ordinaire (08-D23) :
+
+```java
+var c = condition.evaluate(null);
+if (!c.status().success() && c.status() porte une erreur) → erreur bloquante, aucune branche (ci-dessous)
+var branch = c.value() == Boolean.TRUE ? then : otherwise;   // une valeur qui n'est pas un boolean : erreur
+if (branch == null) { if (c.value() == Boolean.FALSE) context.fail(); return; }
+context.adopt(branch.run(null));             // sortie au fil de l'eau, statut de la branche
+```
+
+`BlockRun` est opaque pour qu'une cmdlet ne puisse adopter qu'un statut produit par le moteur : un `Native` dans `$?`
+vient toujours d'un vrai processus. Un bloc Java pur réussit toujours ; son statut peut être une constante partagée,
+et `map` sur un million d'objets n'alloue rien de plus.
+
+**Une condition faite d'une commande.** `if { (grep -q TODO f) }` : la valeur du groupe est sa sortie (vide), pas un
+`boolean`. Règle retenue : **un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe**.
+Elle se voit à la lecture, ne cache aucune erreur Java (`if { $list.size() }` reste une erreur), et vaut partout où un
+bloc sert de condition : `ls -r | where { (grep -q TODO $_.path) }` garde les fichiers qui contiennent `TODO`. Ce n'est
+pas une entorse à la règle d'or : la valeur ne décide toujours pas du succès, c'est le succès qui sert de condition.
+
+**Un vrai échec de la condition** (revue 10) : `if { $i / 0 > 10 } --then { … } --else { … }`. La condition lève une
+`ArithmeticException`. Ce n'est ni « vrai » ni « faux », c'est « je n'ai pas pu répondre ». Ce cas ne passe **pas** par
+`fail()`, réservé à la condition fausse :
+
+| Condition | Branche exécutée | Affichage | Statut de `if` |
+|---|---|---|---|
+| `true` | `--then` | celui de la branche | celui de la branche (`adopt`) |
+| `false` | `--else` | celui de la branche | celui de la branche (`adopt`) |
+| `false`, sans `--else` | aucune | rien | échec silencieux (`fail`), code 1 |
+| exception, ou valeur qui n'est pas un `boolean` | **aucune**, ni `--then` ni `--else` | message d'erreur sur stderr (`if: condition failed: ArithmeticException: / by zero`) | **erreur bloquante**, code 2 (Q37b) |
+| bloc `{ ( … ) }` dont le groupe échoue | `--else` (c'est un « non », Q40d) | celui du groupe et de la branche | celui de la branche |
+
+Deux points comptent :
+
+- **`--else` ne s'exécute pas quand la condition plante.** Sinon, une condition boguée prendrait toujours le chemin
+  « non » sans qu'on le voie : `if { $config.get("port") > 0 } --else { (rm -r cache) }` effacerait le cache chaque
+  fois que `port` manque. Bash ne peut pas faire cette distinction (un `if cmd` dont `cmd` plante prend le `else`) ;
+  powerj le peut, parce qu'une exception Java n'est pas un code de retour.
+- **C'est une erreur comme les autres** : elle s'affiche, et elle est vue par `onError`, l'arrêt à la première erreur
+  (Q31) et les handlers `err` (Q21) quand l'instruction n'est pas testée. `if { $i / 0 > 10 } || "x"` affiche l'erreur
+  **puis** `x` : le `||` voit un échec, comme pour n'importe quelle commande.
+
+Le cas d'un groupe qui échoue dans `{ ( … ) }` reste un « non » et pas une erreur, parce qu'un code non nul est la
+façon normale pour une commande de répondre « non » (`grep -q`, `test`, `diff`). Si la commande elle-même plante
+(`grep` rend 2, fichier absent), elle affiche son propre message, et la branche `--else` s'exécute : c'est le
+comportement de bash, et la seule information disponible.
+
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
 ✓ = succès, ✗ = échec. « Ta règle » = « un pipeline est en succès si le dernier élément exécuté est en succès »
@@ -1422,13 +1511,19 @@ le permet déjà de fait.
 *Recommandation : b)*, avec `{ $i = $i + 1 }` permis directement (sans groupe), puisque c'est la même chose que
 `{ ($i = $i + 1) }`. À reporter dans la feature 22.
 
-**Q40 — L'API donne le statut d'un appel de bloc.** 🗣️ Analyse au §4.14. En v1, une cmdlet reçoit d'un bloc une
-valeur ou une exception. `if` et `retry` ont besoin du **statut** (un natif en échec dans un groupe du bloc).
-- **Q40a** — l'API ajoute un appel qui rend la valeur **et** l'`ExecutionStatus` (`BlockResult run(Object)`, nom à
-  fixer dans la feature 64) ? *Recommandation : oui.*
-- **Q40b** — `map` et `where` traitent un bloc qui échoue sans exception (natif en échec dans un groupe) comme une
-  erreur non bloquante pour cet objet, comme une exception ? *Recommandation : oui* ; `(grep x $_ || "")` quand un
-  code non nul est attendu.
+**Q40 — Ce qu'une cmdlet fait d'un bloc.** 🟡 Décidé pour a), b), d) (08-D25 à 08-D27), revue 10 ; c) en
+discussion. Analyse aux §4.14 et §4.15.
+- **Q40a** ✅ — deux modes d'exécution d'un bloc : **évaluer** (valeur + statut ; la sortie d'un groupe est collectée)
+  et **exécuter à la place** de la cmdlet (la sortie part au fil de l'eau, un natif en fin de ligne garde le terminal ;
+  la cmdlet reçoit le statut). Noms à fixer dans la feature 64.
+- **Q40b** ✅ — `map` et `where` traitent un bloc qui échoue (exception, ou natif en échec dans un groupe) comme une
+  erreur non bloquante pour cet objet ; `(grep x $_ || "")` quand un code non nul est attendu.
+- **Q40c** 🗣️ — une cmdlet peut **échouer en silence** (`fail()`, pour une condition fausse) et **adopter** le statut
+  d'un bloc qu'elle a exécuté (`adopt(run)`, avec un `BlockRun` opaque que seul le moteur fabrique). Un vrai échec de
+  la condition (exception, valeur qui n'est pas un `boolean`) n'est **pas** un `fail()` : c'est une erreur bloquante,
+  affichée, code 2, et **aucune branche** ne s'exécute, `--else` compris (§4.15, table). *Recommandation : oui.*
+- **Q40d** ✅ — un bloc réduit à un seul groupe, utilisé comme condition (`if`, `where`…), vaut le succès du groupe :
+  `if { (grep -q TODO f) } --then { … }`.
 
 ## 8. Journal des décisions
 
@@ -1458,3 +1553,6 @@ valeur ou une exception. `if` et `retry` ont besoin du **statut** (un natif en �
 | 08-D22 | Q7b | **`$last` et `$exit` sont supprimés**, sans équivalent dans `$?` : le record `Native` du statut garde seulement ce que le succès demande (commande, code, arrêt par l'aval), ni pid, ni arguments, ni durée. Le bloc du prompt lit le statut et la durée de la **dernière ligne** dans son `PromptContext` (`p.status`, `p.duration`), à reporter dans la fiche 01. | 2026-12-20 |
 | 08-D23 | Q36a | **`if` est une cmdlet intégrée**, fournie d'office et toujours chargée (comme `ls`, `where`), pas une commande interne ni une cmdlet d'un module optionnel. Elle n'utilise que l'API publique : statut d'un appel de bloc (Q40), blocs qui changent l'état du shell (Q39). | 2026-12-20 |
 | 08-D24 | Q39 | **Un bloc peut changer l'état du shell comme un groupe** (variables, répertoire courant, environnement) : c'est un morceau de ligne différé. `{ $i = $i + 1 }` est permis directement, comme `{ ($i = $i + 1) }`. Chaque écriture d'une variable est atomique ; quand plusieurs étages d'un pipeline écrivent la même variable, le résultat n'est pas défini, et c'est documenté (`AtomicInteger` pour un compteur partagé). Dans un bloc exécuté en arrière-plan (titre, prompt, transient prompt, handlers `job-end`), une affectation ou un `cd` est une erreur. L'aperçu s'arrête sur une affectation, vérifiée à l'appel (FR-66). À reporter dans la feature 22. | 2026-12-20 |
+| 08-D25 | Q40a | **Deux modes d'exécution d'un bloc** : évaluer (valeur + statut, sortie d'un groupe collectée : `map`, `where`, condition de `if`) et exécuter à la place de la cmdlet (sortie au fil de l'eau, un natif en fin de ligne garde le terminal, statut : branches de `if`, `retry`, handlers). À reporter dans la feature 64. | 2026-12-23 |
+| 08-D26 | Q40b | **Un bloc qui échoue dans `map` ou `where`** (exception, ou natif en échec dans un groupe) est une erreur non bloquante pour cet objet. | 2026-12-23 |
+| 08-D27 | Q40d | **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (grep -q TODO f) }`, `where { (grep -q TODO $_.path) }`. | 2026-12-23 |
