@@ -986,11 +986,42 @@ ls -r / 2> void | count                                # ignore les erreurs d'ac
 - **Des précédents** : bash donne déjà un sens spécial à certaines cibles de redirection (`/dev/tcp/hôte/port`,
   `/dev/stdin`, `/dev/fd/N`).
 
-Réalisation, sans `PrintStream` maison : pour une **commande native**, `ProcessBuilder.Redirect.DISCARD` (Java 9) ;
-le système jette les octets lui-même (`/dev/null` ou `NUL`), sans qu'ils passent par powerj, sans thread pour les
-lire, même pour un `mvn` très bavard. Pour une **cmdlet**, les objets sont jetés **avant d'être mis en forme** :
-`ls -r / > void` ne formate rien. `OutputStream.nullOutputStream()` (Java 11, méthode statique de `java.io.OutputStream`,
-vérifiée) couvre les cas restants.
+**Réalisation**, sans `PrintStream` maison : le JDK fournit déjà deux puits, et le choix dépend d'une seule
+question : **powerj doit-il lire le flux de toute façon ?**
+
+1. **Non : la sortie ne va nulle part ailleurs que dans `void`** → **`ProcessBuilder.Redirect.DISCARD`** (Java 9).
+   C'est le cas d'un natif dont la sortie redirigée vers `void` n'est pas transmise à un autre étage : en fin de
+   ligne (`mvn clean install > void`), ou dans une condition (`if { (mvn clean install > void) } …`). powerj donne
+   au processus, à son lancement, le « fichier nul » du système (`/dev/null` sous Unix, `NUL` sous Windows) comme
+   sortie. Le **système** jette les octets : ils ne passent jamais par powerj, aucun thread ne les lit, et un `mvn`
+   très bavard ne coûte rien. Même chose pour `2> void` avec `redirectError(Redirect.DISCARD)`.
+
+2. **Oui : powerj lit le flux pour une autre raison, et `void` n'en reçoit qu'une copie** →
+   **`OutputStream.nullOutputStream()`** (Java 11 ; méthode statique de la classe `java.io.OutputStream`, vérifiée ;
+   ses sœurs sont `InputStream.nullInputStream()`, `Reader.nullReader()` et `Writer.nullWriter()`). Le cas principal
+   est un `> void` **au milieu d'un pipeline** :
+
+   ```text
+   mvn clean install > void | grep ERROR
+   ```
+
+   Une redirection est transparente (08-D11) : `grep` reçoit toujours toute la sortie de `mvn`, et la redirection
+   n'en reçoit qu'une copie, comme un `tee`. powerj doit donc lire la sortie de `mvn` pour la passer à `grep` ;
+   `Redirect.DISCARD` est impossible ici, il jetterait tout avant `grep`. La copie destinée à `void` est écrite dans
+   un `nullOutputStream()`, dont les `write` ne font rien. Le même puits sert au flux d'**octets** d'une cmdlet
+   (une cmdlet qui écrit des données brutes plutôt que des objets).
+
+3. **Les objets d'une cmdlet** sont jetés **avant d'être mis en forme**, dans les deux situations : `ls -r / > void`
+   ne formate aucune ligne de tableau, et `ls -r / > void | count` passe les objets à `count` sans en formater la
+   copie. Mettre en forme pour jeter serait du travail perdu.
+
+| Situation | Exemple | Puits | Qui jette |
+|---|---|---|---|
+| sortie d'un natif qui ne va nulle part ailleurs | `mvn clean install > void` | `Redirect.DISCARD` | le système |
+| erreurs d'un natif | `mvn clean install 2> void` | `Redirect.DISCARD` (`redirectError`) | le système |
+| copie d'un flux que powerj lit déjà | `mvn clean install > void \| grep ERROR` | `OutputStream.nullOutputStream()` | powerj (écritures vides) |
+| octets d'une cmdlet | cmdlet qui écrit des données brutes `> void` | `OutputStream.nullOutputStream()` | powerj |
+| objets d'une cmdlet | `ls -r / > void`, `ls -r / > void \| count` | aucun : objets ignorés avant mise en forme | powerj |
 
 - **Un fichier nommé `void`** s'écrit `> ./void` : le prix habituel d'un nom réservé.
 - **`/dev/null` n'est pas traduit** : c'est un chemin ordinaire, qui marche sous Unix parce qu'il y existe ; sous
@@ -1681,8 +1712,9 @@ commande avec sa propre option de silence (`grep -q`, `mvn -q`) ou avec une redi
 `if { (mvn clean install > void) } --then { … }`.
 
 **Q43 — Une cible de redirection qui jette la sortie.** ✅ Décidé (08-D36). Analyse au §4.17. **`void`** :
-`> void`, `2> void`, `> void 2>&1`, portable sur tous les systèmes ; `Redirect.DISCARD` pour un natif, objets jetés
-avant mise en forme pour une cmdlet. `./void` désigne un fichier de ce nom ; `/dev/null` reste un chemin ordinaire,
+`> void`, `2> void`, `> void 2>&1`, portable sur tous les systèmes ; `Redirect.DISCARD` quand la sortie d'un natif ne
+va nulle part ailleurs, `OutputStream.nullOutputStream()` quand `void` n'en reçoit qu'une copie, objets d'une cmdlet
+ignorés avant mise en forme. `./void` désigne un fichier de ce nom ; `/dev/null` reste un chemin ordinaire,
 sans traduction. À reporter avec les redirections (Q17, feature 34).
 
 ## 8. Journal des décisions
@@ -1724,4 +1756,4 @@ sans traduction. À reporter avec les redirections (Q17, feature 34).
 | 08-D33 | Q40d | **Une commande utilisée comme condition (`{ ( … ) }`) s'exécute avec sa sortie affichée à l'écran**, comme en bash ; sa sortie n'est ni collectée ni envoyée dans le pipe. | 2026-12-23 |
 | 08-D34 | Q37 | **Code d'une commande native utilisée comme condition** : 0 → succès (`--then`) ; 1 à 125 → « non » (`--else`, aucun message de powerj) ; 126, 127 et un arrêt par signal autre que Ctrl+C → erreur affichée, aucune branche ; 130 → annulation. Dans une branche, `$?` est le statut de la condition. | 2026-12-23 |
 | 08-D35 | Q42 | **Pas d'option `--no-output` sur `if`.** La sortie d'une commande utilisée comme condition se masque avec l'option de silence de la commande (`grep -q`, `mvn -q`) ou avec une redirection dans le groupe (`{ (mvn clean install > void) }`). | 2026-12-24 |
-| 08-D36 | Q43 | **`void` est une cible de redirection qui jette la sortie**, sur tous les systèmes : `> void`, `>> void`, `2> void`, `> void 2>&1`. Un natif est redirigé avec `ProcessBuilder.Redirect.DISCARD` (le système jette les octets) ; les objets d'une cmdlet sont jetés avant mise en forme. `./void` désigne un fichier nommé `void` ; `/dev/null` reste un chemin ordinaire, sans traduction. La redirection ne change pas le statut. À reporter avec les redirections. | 2026-12-24 |
+| 08-D36 | Q43 | **`void` est une cible de redirection qui jette la sortie**, sur tous les systèmes : `> void`, `>> void`, `2> void`, `> void 2>&1`. Puits (§4.17) : `ProcessBuilder.Redirect.DISCARD` quand la sortie d'un natif ne va nulle part ailleurs (le système jette les octets, powerj ne les lit pas) ; `OutputStream.nullOutputStream()` quand powerj lit le flux de toute façon et que `void` n'en reçoit qu'une copie (`mvn clean install > void \| grep ERROR`, octets d'une cmdlet) ; les objets d'une cmdlet sont ignorés avant mise en forme. `./void` désigne un fichier nommé `void` ; `/dev/null` reste un chemin ordinaire, sans traduction. La redirection ne change pas le statut. À reporter avec les redirections. | 2026-12-24 |
