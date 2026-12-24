@@ -955,6 +955,49 @@ Une faute de frappe (`if { (mvnn install) } --else { … }`) ne part donc pas en
 sait pas éviter. **Dans une branche, `$?` est le statut de la condition**, comme dans le `else` de bash :
 `if { (curl -fs $url) } --then { "ok" } --else { "curl a échoué : code " + $?.code }`.
 
+### 4.17 Masquer la sortie : pas d'option sur `if`, une cible `void` (revue 10)
+
+**Une option `--no-output` sur `if` ?** Ta proposition : `if --no-output --condition {(mvn clean install)} --then {...}`,
+pour ne pas afficher la sortie d'une commande utilisée comme condition (08-D33). Non retenue (08-D35) :
+
+1. **Elle ne servirait qu'à `if`**, alors que le même besoin existe dans `where { (grep … $_.path) }`,
+   `retry { (curl …) }`, et partout où une commande sert de condition.
+2. **Son effet serait ambigu** : la condition seule, ou aussi les branches ? la sortie standard, ou aussi les
+   erreurs ? À la lecture, on croirait que `if` ne produit plus rien.
+3. **Elle referait ce que font les redirections** : le même raisonnement que pour `--else-on-crash` (Q41).
+
+Ce qui existe déjà : l'option de silence de la commande elle-même (`grep -q`, `mvn -q`), ou une redirection dans le
+groupe, comme en bash. L'endroit où l'on coupe se voit dans la ligne, on choisit quel flux masquer, et ça marche
+partout.
+
+**Le manque réel : une destination « nulle » portable.** `/dev/null` n'existe pas sous Windows (`NUL`). Ta
+proposition : **`void`** comme cible de redirection (08-D36).
+
+```text
+if { (mvn clean install > void) } --then { … }         # masque la sortie, garde les erreurs
+if { (mvn clean install > void 2>&1) } --then { … }    # masque tout
+ls -r / 2> void | count                                # ignore les erreurs d'accès
+```
+
+- **Portable** : le même mot sous Linux, macOS et Windows, sans traduction de chemin.
+- **Sans conflit** : `void` est un mot réservé de Java ; il ne peut nommer ni une variable ni une méthode, et powerj
+  ne définit pas de méthodes.
+- **Lisible** : un développeur Java comprend `> void` sans explication.
+- **Des précédents** : bash donne déjà un sens spécial à certaines cibles de redirection (`/dev/tcp/hôte/port`,
+  `/dev/stdin`, `/dev/fd/N`).
+
+Réalisation, sans `PrintStream` maison : pour une **commande native**, `ProcessBuilder.Redirect.DISCARD` (Java 9) ;
+le système jette les octets lui-même (`/dev/null` ou `NUL`), sans qu'ils passent par powerj, sans thread pour les
+lire, même pour un `mvn` très bavard. Pour une **cmdlet**, les objets sont jetés **avant d'être mis en forme** :
+`ls -r / > void` ne formate rien. `OutputStream.nullOutputStream()` (Java 11, méthode statique de `java.io.OutputStream`,
+vérifiée) couvre les cas restants.
+
+- **Un fichier nommé `void`** s'écrit `> ./void` : le prix habituel d'un nom réservé.
+- **`/dev/null` n'est pas traduit** : c'est un chemin ordinaire, qui marche sous Unix parce qu'il y existe ; sous
+  Windows, on écrit `void`. Aucune magie sur les chemins, un seul moyen portable.
+- **`> void` ne change pas le statut** : `if` voit toujours le code de `mvn`. `>> void` est permis et fait la même
+  chose.
+
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
 ✓ = succès, ✗ = échec. « Ta règle » = « un pipeline est en succès si le dernier élément exécuté est en succès »
@@ -1633,6 +1676,15 @@ la condition : du Java ordinaire (`$i != 0 && …`, test de `null`), ou la méth
 d'une classe importée par défaut, qui rend la valeur de repli si le bloc lève une exception
 (`if { Try.orElse({ $i / 0 > 10 }, false) } …`). À reporter dans la feature 22.
 
+**Q42 — Une option `--no-output` sur `if` ?** ✅ Décidé (08-D35) : non. Analyse au §4.17. On masque la sortie d'une
+commande avec sa propre option de silence (`grep -q`, `mvn -q`) ou avec une redirection dans le groupe :
+`if { (mvn clean install > void) } --then { … }`.
+
+**Q43 — Une cible de redirection qui jette la sortie.** ✅ Décidé (08-D36). Analyse au §4.17. **`void`** :
+`> void`, `2> void`, `> void 2>&1`, portable sur tous les systèmes ; `Redirect.DISCARD` pour un natif, objets jetés
+avant mise en forme pour une cmdlet. `./void` désigne un fichier de ce nom ; `/dev/null` reste un chemin ordinaire,
+sans traduction. À reporter avec les redirections (Q17, feature 34).
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -1671,3 +1723,5 @@ d'une classe importée par défaut, qui rend la valeur de repli si le bloc lève
 | 08-D32 | Q37 | **Une cmdlet rend un `Outcome`** (`Success`, `No(code)`, `Error(message, code)`), où une combinaison incohérente ne peut pas s'écrire : `Success` n'a pas de code, `No` et `Error` ont un code de 1 à 125 (2 à 125 pour `Error`), `Error` exige un message ; 126 à 255 sont réservés au shell. En pratique : erreur signalée → `Error` ; `context.fail()` → `No` ; `context.adopt(run)`. À reporter dans la feature 64. | 2026-12-23 |
 | 08-D33 | Q40d | **Une commande utilisée comme condition (`{ ( … ) }`) s'exécute avec sa sortie affichée à l'écran**, comme en bash ; sa sortie n'est ni collectée ni envoyée dans le pipe. | 2026-12-23 |
 | 08-D34 | Q37 | **Code d'une commande native utilisée comme condition** : 0 → succès (`--then`) ; 1 à 125 → « non » (`--else`, aucun message de powerj) ; 126, 127 et un arrêt par signal autre que Ctrl+C → erreur affichée, aucune branche ; 130 → annulation. Dans une branche, `$?` est le statut de la condition. | 2026-12-23 |
+| 08-D35 | Q42 | **Pas d'option `--no-output` sur `if`.** La sortie d'une commande utilisée comme condition se masque avec l'option de silence de la commande (`grep -q`, `mvn -q`) ou avec une redirection dans le groupe (`{ (mvn clean install > void) }`). | 2026-12-24 |
+| 08-D36 | Q43 | **`void` est une cible de redirection qui jette la sortie**, sur tous les systèmes : `> void`, `>> void`, `2> void`, `> void 2>&1`. Un natif est redirigé avec `ProcessBuilder.Redirect.DISCARD` (le système jette les octets) ; les objets d'une cmdlet sont jetés avant mise en forme. `./void` désigne un fichier nommé `void` ; `/dev/null` reste un chemin ordinaire, sans traduction. La redirection ne change pas le statut. À reporter avec les redirections. | 2026-12-24 |
