@@ -1493,8 +1493,9 @@ et `&&` suffit à arrêter une chaîne.
 direct (08-D18) ; `false` = code de la commande la plus à droite, `true` = code de la commande en
 erreur la plus à droite. Ma réserve (la même ligne a deux sens selon la configuration de celui qui l'exécute) est levée
 pour les scripts par 08-D17 : un script ne dépend plus de la configuration de celui qui l'exécute. Restent :
-- **Q27a — valeur par défaut** : `true` ou `false` ? *Recommandation : `true`* (le cas `pg_dump | gzip && rm`,
-  §4.2) ; Q4 devient cette question.
+- **Q27a — valeur par défaut** ✅ Décidé (08-D38) : **`true`**. Avec `pg_dump prod | gzip > b.gz && rm ancienne.gz`,
+  un `pg_dump` en échec fait échouer le pipeline, et l'ancienne sauvegarde n'est pas supprimée (§4.2). L'inconvénient
+  classique (`cmd | head`) ne se pose pas : un étage arrêté par l'aval ne compte pas (Q5). Q4 devient cette question.
 - **Q27b — `config.properties` s'applique-t-il aux scripts ?** (reformulée, revue 5) « Le réglage de l'utilisateur »,
   c'est la valeur que **celui qui exécute** a mise dans son `~/.powerj/config.properties` (chargée dans
   `$powerj.pipefail` au démarrage). Scénario : Alice écrit `sauvegarde.pj`, qui contient
@@ -1771,3 +1772,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D35 | Q42 | **Pas d'option `--no-output` sur `if`.** La sortie d'une commande utilisée comme condition se masque avec l'option de silence de la commande (`grep -q`, `mvn -q`) ou avec une redirection dans le groupe (`{ (mvn clean install > void) }`). | 2026-12-24 |
 | 08-D36 | Q43 | **`void` est une cible de redirection qui jette la sortie**, sur tous les systèmes : `> void`, `>> void`, `2> void`, `> void 2>&1`. Puits (§4.17) : `ProcessBuilder.Redirect.DISCARD` quand la sortie d'un natif ne va nulle part ailleurs (le système jette les octets, powerj ne les lit pas) ; `OutputStream.nullOutputStream()` quand powerj lit le flux de toute façon et que `void` n'en reçoit qu'une copie (`mvn clean install > void \| grep ERROR`, octets d'une cmdlet) ; les objets d'une cmdlet sont ignorés avant mise en forme. `./void` désigne un fichier nommé `void` ; `/dev/null` reste un chemin ordinaire, sans traduction. La redirection ne change pas le statut. À reporter avec les redirections. | 2026-12-24 |
 | 08-D37 | Q43 | **Une redirection avant un `\|` est un `tee`, `void` compris** (08-D11 sans exception) : l'étage suivant reçoit toujours toute la sortie. `mvn clean install > alllogs.txt \| grep ERROR` garde le journal complet ; `> void \|` est permis, sans effet, sans refus ni avertissement. À documenter comme piège pour les utilisateurs de bash (où `> /dev/null \|` ne transmet rien). | 2026-12-27 |
+| 08-D38 | Q27a | **`$powerj.pipefail` vaut `true` par défaut** : un pipeline échoue si l'un de ses étages échoue (hors étage arrêté par l'aval, Q5) ; son code est celui de la commande en erreur la plus à droite. Bash et zsh valent `false` par défaut : un utilisateur qui veut leur comportement écrit `$powerj.pipefail = false` (profil ou en-tête de script). | 2026-12-27 |
