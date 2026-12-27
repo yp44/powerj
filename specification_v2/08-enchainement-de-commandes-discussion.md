@@ -996,20 +996,16 @@ question : **powerj doit-il lire le flux de toute façon ?**
    sortie. Le **système** jette les octets : ils ne passent jamais par powerj, aucun thread ne les lit, et un `mvn`
    très bavard ne coûte rien. Même chose pour `2> void` avec `redirectError(Redirect.DISCARD)`.
 
-2. **Oui : powerj lit le flux pour une autre raison, et `void` n'en reçoit qu'une copie** →
-   **`OutputStream.nullOutputStream()`** (Java 11 ; méthode statique de la classe `java.io.OutputStream`, vérifiée ;
-   ses sœurs sont `InputStream.nullInputStream()`, `Reader.nullReader()` et `Writer.nullWriter()`). Le cas principal
-   est un `> void` **au milieu d'un pipeline** :
+2. **Oui : powerj lit le flux pour une autre raison** → **`OutputStream.nullOutputStream()`** (Java 11 ; méthode
+   statique de la classe `java.io.OutputStream`, vérifiée ; ses sœurs sont `InputStream.nullInputStream()`,
+   `Reader.nullReader()` et `Writer.nullWriter()`). Son usage réel : une **cmdlet qui écrit des octets** (des
+   données brutes plutôt que des objets) dans le flux que powerj lui donne. powerj ne peut pas l'empêcher d'écrire ;
+   avec `> void`, il lui donne un `nullOutputStream()`, dont les `write` ne font rien.
 
-   ```text
-   mvn clean install > void | grep ERROR
-   ```
-
-   Une redirection est transparente (08-D11) : `grep` reçoit toujours toute la sortie de `mvn`, et la redirection
-   n'en reçoit qu'une copie, comme un `tee`. powerj doit donc lire la sortie de `mvn` pour la passer à `grep` ;
-   `Redirect.DISCARD` est impossible ici, il jetterait tout avant `grep`. La copie destinée à `void` est écrite dans
-   un `nullOutputStream()`, dont les `write` ne font rien. Le même puits sert au flux d'**octets** d'une cmdlet
-   (une cmdlet qui écrit des données brutes plutôt que des objets).
+   L'autre cas est un `> void` **juste avant un `|`** (`mvn clean install > void | grep ERROR`). Il est **permis,
+   mais sans effet** (08-D37, ci-dessous) : `grep` reçoit toute la sortie de `mvn`, et la copie destinée à `void`
+   n'est gardée nulle part. `Redirect.DISCARD` est impossible ici, puisqu'il jetterait tout avant `grep` ; la copie
+   part dans un `nullOutputStream()`, ou n'est simplement pas faite : le résultat est le même.
 
 3. **Les objets d'une cmdlet** sont jetés **avant d'être mis en forme**, dans les deux situations : `ls -r / > void`
    ne formate aucune ligne de tableau, et `ls -r / > void | count` passe les objets à `count` sans en formater la
@@ -1019,8 +1015,8 @@ question : **powerj doit-il lire le flux de toute façon ?**
 |---|---|---|---|
 | sortie d'un natif qui ne va nulle part ailleurs | `mvn clean install > void` | `Redirect.DISCARD` | le système |
 | erreurs d'un natif | `mvn clean install 2> void` | `Redirect.DISCARD` (`redirectError`) | le système |
-| copie d'un flux que powerj lit déjà | `mvn clean install > void \| grep ERROR` | `OutputStream.nullOutputStream()` | powerj (écritures vides) |
 | octets d'une cmdlet | cmdlet qui écrit des données brutes `> void` | `OutputStream.nullOutputStream()` | powerj |
+| `> void` juste avant un `\|` (**sans effet**) | `mvn clean install > void \| grep ERROR` | `OutputStream.nullOutputStream()`, ou pas de copie | powerj ; `grep` reçoit tout |
 | objets d'une cmdlet | `ls -r / > void`, `ls -r / > void \| count` | aucun : objets ignorés avant mise en forme | powerj |
 
 - **Un fichier nommé `void`** s'écrit `> ./void` : le prix habituel d'un nom réservé.
@@ -1028,6 +1024,22 @@ question : **powerj doit-il lire le flux de toute façon ?**
   Windows, on écrit `void`. Aucune magie sur les chemins, un seul moyen portable.
 - **`> void` ne change pas le statut** : `if` voit toujours le code de `mvn`. `>> void` est permis et fait la même
   chose.
+
+**Une redirection avant un `|` est un `tee`, `void` compris (08-D37).** C'est la règle de 08-D11, sans exception
+pour `void` : l'étage suivant reçoit **toujours** toute la sortie, et la cible de la redirection en reçoit une copie.
+Le choix de la cible appartient à l'utilisateur :
+
+```text
+mvn clean install > alllogs.txt | grep ERROR    # utile : grep filtre, et le journal complet est gardé
+mvn clean install > void | grep ERROR           # permis, sans effet : la copie n'est gardée nulle part
+mvn clean install | grep ERROR                  # identique à la ligne précédente
+mvn clean install 2> void | grep ERROR          # utile : les erreurs de mvn, qui ne vont pas dans le pipe, sont jetées
+```
+
+powerj ne refuse pas `> void |` et n'avertit pas : une règle sans cas particulier vaut mieux qu'une exception, même
+pour une ligne inutile. **Piège à documenter pour un utilisateur de bash** : en bash, `mvn > /dev/null | grep ERROR`
+ne transmet **rien** à `grep`, puisque la sortie part dans `/dev/null` au lieu du pipe ; en powerj, `grep` reçoit
+tout. Pour ne rien transmettre à l'étage suivant, on retire le `|`.
 
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
@@ -1715,7 +1727,8 @@ commande avec sa propre option de silence (`grep -q`, `mvn -q`) ou avec une redi
 `> void`, `2> void`, `> void 2>&1`, portable sur tous les systèmes ; `Redirect.DISCARD` quand la sortie d'un natif ne
 va nulle part ailleurs, `OutputStream.nullOutputStream()` quand `void` n'en reçoit qu'une copie, objets d'une cmdlet
 ignorés avant mise en forme. `./void` désigne un fichier de ce nom ; `/dev/null` reste un chemin ordinaire,
-sans traduction. À reporter avec les redirections (Q17, feature 34).
+sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute redirection y est un `tee` (08-D37) :
+`mvn clean install > alllogs.txt | grep ERROR` garde le journal complet, `> void |` ne garde rien. À reporter avec les redirections (Q17, feature 34).
 
 ## 8. Journal des décisions
 
@@ -1757,3 +1770,4 @@ sans traduction. À reporter avec les redirections (Q17, feature 34).
 | 08-D34 | Q37 | **Code d'une commande native utilisée comme condition** : 0 → succès (`--then`) ; 1 à 125 → « non » (`--else`, aucun message de powerj) ; 126, 127 et un arrêt par signal autre que Ctrl+C → erreur affichée, aucune branche ; 130 → annulation. Dans une branche, `$?` est le statut de la condition. | 2026-12-23 |
 | 08-D35 | Q42 | **Pas d'option `--no-output` sur `if`.** La sortie d'une commande utilisée comme condition se masque avec l'option de silence de la commande (`grep -q`, `mvn -q`) ou avec une redirection dans le groupe (`{ (mvn clean install > void) }`). | 2026-12-24 |
 | 08-D36 | Q43 | **`void` est une cible de redirection qui jette la sortie**, sur tous les systèmes : `> void`, `>> void`, `2> void`, `> void 2>&1`. Puits (§4.17) : `ProcessBuilder.Redirect.DISCARD` quand la sortie d'un natif ne va nulle part ailleurs (le système jette les octets, powerj ne les lit pas) ; `OutputStream.nullOutputStream()` quand powerj lit le flux de toute façon et que `void` n'en reçoit qu'une copie (`mvn clean install > void \| grep ERROR`, octets d'une cmdlet) ; les objets d'une cmdlet sont ignorés avant mise en forme. `./void` désigne un fichier nommé `void` ; `/dev/null` reste un chemin ordinaire, sans traduction. La redirection ne change pas le statut. À reporter avec les redirections. | 2026-12-24 |
+| 08-D37 | Q43 | **Une redirection avant un `\|` est un `tee`, `void` compris** (08-D11 sans exception) : l'étage suivant reçoit toujours toute la sortie. `mvn clean install > alllogs.txt \| grep ERROR` garde le journal complet ; `> void \|` est permis, sans effet, sans refus ni avertissement. À documenter comme piège pour les utilisateurs de bash (où `> /dev/null \|` ne transmet rien). | 2026-12-27 |
