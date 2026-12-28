@@ -1585,7 +1585,7 @@ même si `$ok` vaut `false`. On lit « si `$ok`, alors `mvn` » quand on vient d
 
 **Q10 — État d'un groupe.** ✅ Décidé (08-D4).
 
-**Q11 — Sortie d'un groupe : streaming ou collecte ?** 🗣️ Explication au §4.4.
+**Q11 — Sortie d'un groupe : streaming ou collecte ?** ✅ Décidé (08-D56), revue 11 : a). Explication au §4.4.
 - a) **Streaming** pour un groupe placé dans un pipe ; collecte seulement quand le groupe sert de valeur
   (`(ls).size()`).
 - b) **Collecte** toujours (PowerShell).
@@ -2096,3 +2096,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D53 | Q24 | **Un objet émis ne se retire jamais**, invariant posé une seule fois (§6.4) à la place de la phrase « `&&` ne coupe pas ce qui a déjà été émis en aval » : ni un échec, ni un repli, ni une erreur bloquante, ni un arrêt par l'aval, ni Ctrl+C ne reprend ce qui a déjà été affiché ou transmis à l'étage suivant. | 2026-12-28 |
 | 08-D54 | Q29 | **Les règles de circulation du §6.4 sont retenues** : ordre d'émission conservé ; étages simultanés, instructions d'une chaîne ou d'un groupe successives ; file bornée dans le `\|` (le tampon propre d'une cmdlet comme `sort` relève d'elle) ; fin du flux signalée par le moteur (`begin`, `process` par objet, `end` quand la file est fermée et vide) ; redirection transparente ; erreurs hors du pipe sauf `2>&1` ; frontière natif / objets ; affectation qui attend la fin de son instruction. **`System.err` et `System.out` sont aiguillés** vers la destination de l'étage en cours, pour que `2>` marche même avec du code qui y écrit directement. | 2026-12-28 |
 | 08-D55 | Q9 | **Un groupe `( … )` contient une ligne complète** (instructions reliées par `&&`, `\|\|`, `;`, `&`). **Une parenthèse dont tout le contenu est une seule expression Java est une parenthèse Java** (`($a && $b)`, `($n + 1) * 2`) ; sinon c'est un groupe (`(ls && pwd)`, `(ls)`, `(ls).size()`), comme pour `$( … )` (FR-83). Piège documenté : `($ok && mvn package)` exécute toujours `mvn` ; on écrit `if { $ok } --then { (mvn package) }`. | 2026-12-28 |
+| 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`, condition évaluée, 08-D25). Lire un fichier en entier avant de le réécrire se fait avec `collect`. Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
