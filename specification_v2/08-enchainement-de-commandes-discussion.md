@@ -1216,16 +1216,16 @@ Ce que montre le tableau :
 | Groupe `(A && B \| C)` | celui de la dernière commande exécutée (dans un sous-shell) | `$?` du groupe | statut de sa dernière instruction exécutée : vrai si `A` et `B \| C` réussissent (08-D7) |
 | `$x = A`, `A` natif en échec | `x=$(exit 3)` → 3 | `$x = bash -c 'exit 3'` → faux | statut de `A` |
 | `$x = false` | `x=false` → 0 | `$x = $false` → vrai | succès (08-D1 : la valeur ne compte pas) |
-| `$x = A`, `A` cmdlet en erreur | — | `$x = Get-Item /nope` → faux | échec (selon Q3) |
-| `$cwd = 1` (affectation refusée, D-12) | variable `readonly` : erreur, code 1 au prompt ; un script s'arrête | variable en lecture seule : erreur, `$?` faux | échec, statut d'une commande interne |
+| `$x = A`, `A` cmdlet en erreur | — | `$x = Get-Item /nope` → faux | `ERROR` si l'erreur est affichée ; succès avec `SILENT` (08-D39) |
+| `$cwd = 1` (affectation refusée, D-12) | variable `readonly` : erreur, code 1 au prompt ; un script s'arrête | variable en lecture seule : erreur, `$?` faux | `ERROR`, code 2, statut d'une commande interne |
 | `A &` | 0, **même si `A` échoue ensuite** (`false &` → 0 ; `wait $!` → 1) | vrai ; renvoie un objet job (`PSRemotingJob`), même si `A` échoue | succès si `A` a démarré ; sa fin est signalée avant le prompt, avec son code (feature 39) |
 | `A && B &` | **toute la chaîne** en arrière-plan | **toute la chaîne** dans un seul job | **`B` seul** en arrière-plan (08-D6) |
 | `(A && B) &` | le sous-shell entier en arrière-plan | toute la chaîne (job) | le groupe entier en arrière-plan (08-D6), voir Q23 |
 | Ctrl+C sur un natif | code 130 (128 + SIGINT) ; au prompt, le reste de la ligne est abandonné (Ctrl+C atteint tout le groupe de processus) | la ligne s'arrête ; `$?` faux (non vérifié) | échec, statut `Cancelled` ; le reste de la ligne est abandonné, quel que soit le connecteur (feature 03) |
-| Erreur de syntaxe au prompt | rien ne s'exécute ; `$?` = 2 | rien ne s'exécute | rien ne s'exécute ; échec, statut `SyntaxError` |
-| Erreur de syntaxe dans un script (ligne 2) | la ligne 1 s'exécute, puis arrêt, code 2 | **rien** ne s'exécute : le fichier est analysé en entier d'abord ; code 1 | voir Q26 |
+| Erreur de syntaxe au prompt | rien ne s'exécute ; `$?` = 2 | rien ne s'exécute | rien ne s'exécute ; `ERROR`, code 2 (08-D31), statut `SyntaxError` |
+| Erreur de syntaxe dans un script (ligne 2) | la ligne 1 s'exécute, puis arrêt, code 2 | **rien** ne s'exécute : le fichier est analysé en entier d'abord ; code 1 | **rien** ne s'exécute, code 2 (08-D45) |
 | `false \|\| B` (valeur, pas commande) | `false` est une commande (code 1) : `B` s'exécute | `$false \|\| 'B'` affiche `False`, `B` non exécuté, `$?` vrai | comme PowerShell (08-D1) ; `if { false } \|\| B` exécute `B` |
-| Erreur non bloquante | — | `$?` faux, **même** avec `-ErrorAction SilentlyContinue` ou `Ignore` | Q3 |
+| Erreur non bloquante | — | `$?` faux, **même** avec `-ErrorAction SilentlyContinue` ou `Ignore` | `ERROR` si affichée (`CONTINUE`) ; succès avec `SILENT`, l'erreur reste dans `$?.errors` (08-D39) |
 
 Ta proposition `A && B &` → `B` seul diffère de bash et de PowerShell, qui mettent toute la chaîne en arrière-plan.
 Elle est pourtant **plus cohérente avec notre grammaire** : `&` porte sur le pipeline qui le précède, et un groupe est
@@ -1287,7 +1287,7 @@ err_redirection = ( "2>" | "2>>" ) path | "2>&1" ;
 ```
 
 Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirections), affectation, `&&` / `||`,
-`;` / `&` / saut de ligne.
+`;` / `&` / saut de ligne. `&` met en arrière-plan **l'instruction** (le pipeline) qui le précède, et termine la chaîne comme `;` (08-D6) : `A && B &` lance `A` au premier plan, puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan.
 
 ### 6.2 Une règle unique pour le succès (brouillon)
 
@@ -1410,7 +1410,7 @@ document est supprimé.
 
 **Q1 — Priorité et associativité.** ✅ Décidé (08-D43), revue 11, avec les deux points sur les erreurs de syntaxe.
 Rappel : `$a = A || B && C` se lit `(($a = A) || B) && C` (08-D5) ; `$a = (A || B && C)` capte toute la chaîne. Du plus fort au plus faible : `( … )`, `|` (et redirections), affectation,
-`&&` = `||` (de gauche à droite), puis `;` = `&` = saut de ligne.
+`&&` = `||` (de gauche à droite), puis `;` = `&` = saut de ligne. Précision (revue 11) : `&` met en arrière-plan **l'instruction** (le pipeline) qui le précède, et termine la chaîne comme `;` (08-D6) : `A && B &` lance `A` au premier plan, puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan.
 - **Pourquoi cet ordre** : c'est celui de bash, de zsh et de PowerShell 7, donc aucune surprise ; et il fait du
   pipeline l'unité que les connecteurs combinent, ce qui est la lecture naturelle de `A | B && C`.
 - **Erreurs de syntaxe** : un connecteur sans instruction avant lui est refusé (`&& echo a`), comme une instruction
@@ -1466,9 +1466,12 @@ producteur meurt de SIGPIPE (code 141) ; sous Windows, il n'y a pas de signal et
 
 *Recommandation : a).*
 
-**Q6 — Statut des constructions composées.** 🟡 Décidé (08-D7) : `&&`, `||` et groupe. Le reste du tableau du
-§5.2 (affectation, affectation refusée, `&`, Ctrl+C, erreur de syntaxe au prompt) te convient-il ?
-*Recommandation : oui.*
+**Q6 — Statut des constructions composées.** ✅ Décidé (08-D7, puis 08-D46, revue 11) : `&&`, `||` et groupe ; le
+reste du tableau du §5.2 est validé, mis à jour avec 08-D31, 08-D39 et 08-D45. Une contradiction relevée en revue 11 :
+08-D43 mettait `&` au niveau de `;`, ce qui ferait lire `A && B &` comme `(A && B) &`, contre 08-D6. 08-D6 est gardé,
+et la règle de priorité précise que `&` porte sur l'instruction (le pipeline) qui le précède. L'écart avec bash
+(`make && ./run &` y met toute la chaîne en arrière-plan) n'est pas dangereux : `make` s'exécute au premier plan ; le
+message d'aide de `&` le signalera. Ce qu'on peut mettre en arrière-plan : Q23.
 
 ### Statut d'exécution
 
@@ -1937,6 +1940,7 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D40 | Q31 | **Une instruction en `ERROR` qui n'est pas testée arrête la ligne qui la contient** (si `exitOnError` vaut `true`). Est testé l'opérande de gauche d'un `&&` ou d'un `\|\|` ; le dernier opérande ne l'est pas. Une ligne de groupe arrêtée met le groupe en `ERROR`, et la règle s'applique au niveau au-dessus : l'erreur remonte jusqu'au premier `&&` ou `\|\|` qui la teste, ou jusqu'au sommet. `NO` n'arrête jamais rien. Un étage n'est pas jugé seul : seul le pipeline entier l'est, à sa fin. | 2026-12-28 |
 | 08-D41 | Q31 | **Le bord d'un bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet qui exécute le bloc récupère son statut et décide (`adopt`, `fail()`, `context.error(…)`, ou l'ignorer), selon sa fiche. Ignorer un statut ne cache pas ce qui a été affiché ; une cmdlet ne peut pas ignorer Ctrl+C. Dans le code Java d'un bloc, seules les règles de Java s'appliquent. | 2026-12-28 |
 | 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C arrête toujours. | 2026-12-28 |
-| 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne. Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
+| 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne ; `&` met en arrière-plan l'instruction (le pipeline) qui le précède et termine la chaîne comme `;` (08-D6, précisé revue 11 : `A && B &` met `B` seul en arrière-plan). Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
 | 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
 | 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
+| 08-D46 | Q6 | **Le tableau du §5.2 est validé**, mis à jour avec 08-D31, 08-D39 et 08-D45. **08-D6 est gardé** contre la lecture que suggérait 08-D43 : `&` met en arrière-plan l'instruction (le pipeline) qui le précède, et termine la chaîne comme `;` ; `A && B &` lance `A` au premier plan puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan. Le message d'aide de `&` signale l'écart avec bash. | 2026-12-28 |
