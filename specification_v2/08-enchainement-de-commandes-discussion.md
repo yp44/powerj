@@ -1754,7 +1754,7 @@ qui ne sont plus possibles deviennent des cas d'erreur.
 
 ### Questions nées de la revue 1
 
-**Q23 — Groupe en arrière-plan.** 🗣️ Avec 08-D4 (un groupe partage l'état du shell) et 08-D6 (`(A && B) &` met le
+**Q23 — Groupe en arrière-plan.** ✅ Avec 08-D4 (un groupe partage l'état du shell) et 08-D6 (`(A && B) &` met le
 groupe en arrière-plan), un `cd` ou une affectation dans un groupe en arrière-plan changerait l'état du shell **à un
 moment quelconque**, pendant que tu tapes autre chose. Et la feature 39 n'accepte `&` que sur des commandes natives.
 - a) **Un groupe en arrière-plan ne contient que des commandes natives** (vérifié à la lecture de la ligne) :
@@ -1763,6 +1763,22 @@ moment quelconque**, pendant que tu tapes autre chose. Et la feature 39 n'accept
   il peut alors contenir des cmdlets, ce qui suppose l'arrière-plan pour autre chose que des natifs (feature 39).
 
 *Recommandation : a)* pour la v2 ; b) pourra venir avec la feature 39 si on ouvre l'arrière-plan aux cmdlets.
+
+✅ Décidé (08-D59), revue 11 : **b)**. Recommandation changée : a) rendait impossible l'idiome le plus courant,
+`(cd build && make) &`. c) (partager l'état mais interdire de le modifier, comme les blocs d'arrière-plan, 08-D24)
+le refusait aussi.
+
+- **Bash** (vérifié) : tout ce qui part en arrière-plan est une copie du shell (`fork`) ; `cd /usr &` et `x=1 &`
+  restent sans effet sur le shell ; `(cd /usr; pwd) &` affiche `/usr` dans le groupe, le shell reste où il est. La
+  sortie va au terminal ; suivi par `jobs`, `fg`, `wait`, `$!`.
+- **PowerShell 7** (documenté, non vérifié ici) : `pipeline &` crée un job dans un processus séparé ; les variables
+  passent par `$using:` ; le job démarre dans le répertoire courant (depuis 7.0) ; la sortie est gardée et lue avec
+  `Receive-Job`, sous forme d'objets sérialisés.
+- **powerj** : une copie de l'état, dans le même processus, comme `$( … )` (pas de processus à lancer, pas de
+  sérialisation). Au premier plan, un groupe partage l'état (08-D4) ; en arrière-plan, il travaille sur une copie,
+  parce qu'il tourne en même temps que l'utilisateur. Une affectation y est perdue à la fin, comme en bash. Le groupe
+  peut contenir des cmdlets, dont la sortie s'affiche dans le terminal en texte, comme celle d'un natif en
+  arrière-plan ; une cmdlet seule (`ls -r / &`), que la v1 refuse, est autorisée aussi, par cohérence.
 
 **Q24 — Reformulation de la règle de `&&`.** ✅ Décidé (08-D53), revue 11 : la phrase est retirée de la règle de
 `&&` ; l'invariant est posé une fois au §6.4, étendu à l'erreur bloquante, à l'arrêt par l'aval et à Ctrl+C. Remplacer « ne coupe pas ce qui a déjà été émis en aval » par un
@@ -2135,3 +2151,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`, condition évaluée, 08-D25). Lire un fichier en entier avant de le réécrire se fait avec `collect`. Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
 | 08-D57 | Q12 | **Un groupe qui contient `&&`, `\|\|` ou `;` ne peut pas recevoir de pipe** (erreur de syntaxe, comme PowerShell) ; `A \| (B \| C)` reste permis. Le message propose la réécriture qui fait entrer dans le groupe tout ce qui est à sa gauche : `X \| (B \|\| C) \| Y` → `(X \| B \|\| C) \| Y`. En fin de ligne, `A \| B \|\| C` suffit. | 2026-12-28 |
 | 08-D58 | Q13 | **Un groupe à gauche d'un `\|` est arrêté en entier quand l'aval ne veut plus d'objets** : dans `(A && B) \| first 1`, `A` est arrêté (tube fermé, arrêt forcé après `$powerj.killGracePeriod` pour un natif), `B` ne s'exécute pas, et le pipeline réussit avec le statut de `first` (08-D49, 08-D51, 08-D54). Avec `--drain`, le groupe va au bout et son statut compte (08-D50). | 2026-12-28 |
+| 08-D59 | Q23 | **Ce qui part en arrière-plan (`&`) travaille sur une copie de l'état du shell**, comme `$( … )` et comme bash : `(cd build && make) &` ne change pas le répertoire du shell ; une affectation y est perdue à la fin. Un groupe en arrière-plan peut contenir des cmdlets, et une cmdlet seule peut être mise en arrière-plan ; leur sortie s'affiche dans le terminal en texte. À reporter dans la feature 39. | 2026-12-28 |
