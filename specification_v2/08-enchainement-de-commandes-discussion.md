@@ -1432,8 +1432,10 @@ commande (cmdlet intégrée, 08-D23) transforme une condition Java en succès ou
   §6.2.
 - **Q2c** ✅ — remplacée par Q28.
 
-**Q3 — Une erreur non bloquante fait-elle échouer l'instruction ?** 🟡 Décidé (08-D8) : le comportement par
-défaut se règle dans `$powerj`. Reste la question du succès :
+**Q3 — Une erreur non bloquante fait-elle échouer l'instruction ?** ✅ Décidé (08-D8, puis 08-D39, revue 11) :
+**b)**. Une erreur affichée (`CONTINUE`) fait échouer l'instruction, dont l'issue est `ERROR` ; `SILENT` ne l'affiche
+pas, la garde dans `$?.errors`, et l'instruction réussit ; `STOP` en fait une erreur bloquante (§4.18). Texte
+d'origine :
 - a) **Comme PowerShell** : toute erreur signalée fait échouer, même avec `--on-error silent` (vérifié :
   `-ErrorAction SilentlyContinue` et `Ignore` laissent `$?` faux). Argument : une erreur cachée reste une erreur.
 - b) **Une erreur affichée fait échouer** ; `silent` signifie « erreurs ignorées », donc succès ; `stop` en fait une
