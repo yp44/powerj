@@ -1592,7 +1592,7 @@ même si `$ok` vaut `false`. On lit « si `$ok`, alors `mvn` » quand on vient d
 
 *Recommandation : a).*
 
-**Q12 — Groupe à droite d'un `|`.** 🗣️ Ta réponse fixe la sémantique : dans `A | (B || C)`, seul `B` lit le flux, et
+**Q12 — Groupe à droite d'un `|`.** ✅ Ta réponse fixe la sémantique : dans `A | (B || C)`, seul `B` lit le flux, et
 `C` s'exécute si `B` échoue, sans rien recevoir (08-D9). Restent deux options :
 - a) **Permis**, avec cette sémantique ; quand `B` se termine, `A` est arrêté (comme FR-68b), sans quoi `A` resterait
   bloqué.
@@ -1601,6 +1601,29 @@ même si `$ok` vaut `false`. On lit « si `$ok`, alors `mvn` » quand on vient d
 
 *Recommandation : c)*, faute de cas d'usage (`ls | (where { … } || "rien")` ne marche pas : `where` n'échoue pas
 quand il ne trouve rien), et l'ajouter plus tard ne cassera rien. As-tu un cas d'usage pour a) ?
+
+✅ Décidé (08-D57), revue 11 : **c), refusé en v2.**
+
+- **La contrainte** : un flux n'a qu'un lecteur ; seul `B` lit (08-D9), et `C` ne reçoit rien. **Bash** donne la même
+  entrée à toutes les commandes du groupe, avec un résultat qui dépend de la façon dont chaque programme lit
+  (vérifié : `printf '1\n2\n3\n' | { head -n1; cat; }` → `cat` ne reçoit rien, `head` a avalé le tampon ;
+  `{ read l; cat; }` → `cat` reçoit 2 et 3). L'idiome `ps aux | { read header; echo "$header"; grep java; }` ne marche
+  qu'avec `read`. **PowerShell** refuse (`Expressions are only allowed as the first element of a pipeline`) et traite
+  un flux avec un bloc (`& { begin { } process { } end { } }`), ce que powerj fait avec `map { … }`, `where { … }`.
+- **En fin de ligne, le groupe n'apporte rien** : `A | (B || C)` équivaut à `A | B || C` (`|` est prioritaire sur
+  `||`, 08-D43), puisque `C` ne reçoit rien. Exemple de la revue 11 :
+  `ls --files | (touch --error-if-already-exists { $_.absolutePath() + ".bak" } || "The file already exists")` —
+  `touch` affiche lui-même chaque erreur et continue ; le message du repli s'affiche une fois, à la fin, sans nommer
+  le fichier ; la même ligne sans parenthèses fait la même chose. Pour un message par fichier, on traite chaque objet
+  dans un bloc (`map { Try.orElse(…) }`).
+- **Au milieu d'un pipeline**, la réécriture fait entrer dans le groupe tout ce qui est à sa gauche :
+  `X | (B || C) | Y` s'écrit `(X | B || C) | Y` ; `(A || B) | (C || D) | E` s'écrit `((A || B) | C || D) | E`. Même
+  résultat, sauf que le repli s'applique aussi quand le début échoue (`pipefail`), ce qui va plutôt dans le bon sens.
+  Le refus ne fait donc perdre aucun cas d'usage, et l'autoriser plus tard ne cassera rien.
+- **La règle** : un groupe qui contient `&&`, `||` ou `;` ne peut pas recevoir de pipe ; `A | (B | C)` reste permis.
+  Le message propose la réécriture : `a group with &&, || or ; cannot receive a pipe: write (X | B || C) | Y`.
+- **Piège commun** (§6.4) : si `B` émet une partie de sa sortie puis échoue, l'étage suivant reçoit ce début, puis la
+  sortie de `C`. Pour une vraie valeur de repli sans mélange : une valeur (`Try.orElse`).
 
 **Q13 — Groupe à gauche arrêté par l'aval.** 🗣️ Dans `(A && B) | first 1`, une fois `first` servi, tout le groupe
 est arrêté : `B` ne s'exécute pas, et le pipeline réussit.
@@ -2097,3 +2120,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D54 | Q29 | **Les règles de circulation du §6.4 sont retenues** : ordre d'émission conservé ; étages simultanés, instructions d'une chaîne ou d'un groupe successives ; file bornée dans le `\|` (le tampon propre d'une cmdlet comme `sort` relève d'elle) ; fin du flux signalée par le moteur (`begin`, `process` par objet, `end` quand la file est fermée et vide) ; redirection transparente ; erreurs hors du pipe sauf `2>&1` ; frontière natif / objets ; affectation qui attend la fin de son instruction. **`System.err` et `System.out` sont aiguillés** vers la destination de l'étage en cours, pour que `2>` marche même avec du code qui y écrit directement. | 2026-12-28 |
 | 08-D55 | Q9 | **Un groupe `( … )` contient une ligne complète** (instructions reliées par `&&`, `\|\|`, `;`, `&`). **Une parenthèse dont tout le contenu est une seule expression Java est une parenthèse Java** (`($a && $b)`, `($n + 1) * 2`) ; sinon c'est un groupe (`(ls && pwd)`, `(ls)`, `(ls).size()`), comme pour `$( … )` (FR-83). Piège documenté : `($ok && mvn package)` exécute toujours `mvn` ; on écrit `if { $ok } --then { (mvn package) }`. | 2026-12-28 |
 | 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`, condition évaluée, 08-D25). Lire un fichier en entier avant de le réécrire se fait avec `collect`. Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
+| 08-D57 | Q12 | **Un groupe qui contient `&&`, `\|\|` ou `;` ne peut pas recevoir de pipe** (erreur de syntaxe, comme PowerShell) ; `A \| (B \| C)` reste permis. Le message propose la réécriture qui fait entrer dans le groupe tout ce qui est à sa gauche : `X \| (B \|\| C) \| Y` → `(X \| B \|\| C) \| Y`. En fin de ligne, `A \| B \|\| C` suffit. | 2026-12-28 |
