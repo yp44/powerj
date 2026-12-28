@@ -1546,9 +1546,27 @@ les étages ; ce qui a déjà été émis et affiché reste affiché ; le pipeli
 - **Q17d — fichier d'un étage arrêté par l'aval** : dans `git log > log.txt | first 5`, `log.txt` ne contient que ce
   que `git` a émis avant d'être arrêté. *Recommandation : oui, et le documenter.*
 
-**Q18 — Négation.** 🗣️ Pas de `! cmd` comme en bash : `!` en début de ligne reste l'expansion d'historique
-(feature 13) ; pour Java, `if { !… }` ; pour une commande, `cmd || …`.
-*Recommandation : ne rien ajouter.*
+**Q18 — Négation.** ✅ Décidé (08-D44), revue 11. Pas de `! cmd` comme en bash : `!` en début de ligne reste
+l'expansion d'historique (feature 13).
+
+Ta proposition : une option `if --not --condition { Files.exists(…) }`, et une cmdlet
+`not { Files.exists(…) } && "File doesn't exist"`. Ni l'une ni l'autre n'est retenue :
+
+- **pour une condition Java**, le `!` de Java suffit : `if { !Files.exists(p) } --then { … }`. `--not` ferait la même
+  chose avec un mot de plus, et `if --not { !Files.exists(p) }` deviendrait une double négation ;
+- **pour une commande**, `--else` seul est la négation : `if { (grep -q TODO f) } --else { "aucun TODO" }` ;
+- **une cmdlet `not`** n'aurait d'intérêt que définie sur les trois issues (08-D31) : `SUCCESS` → `NO`,
+  `NO` → `SUCCESS`, **`ERROR` reste `ERROR`**. Le `!` de bash inverse tout : `! commande_inexistante` réussit, une
+  faute de frappe devient un « oui ». Mais `not { (grep -q TODO f) } && "clean"` fait exactement ce que fait
+  `if { (grep -q TODO f) } --else { "clean" }` : une troisième façon de dire la même chose. Elle pourra venir plus
+  tard si l'usage la demande, avec cette table.
+
+**Le piège à documenter : `||` n'est pas une négation.** Il réagit à `NO` **et** à `ERROR` :
+
+```text
+if { Files.exists(p) } || "absent"              # affiche « absent » aussi si la condition plante
+if { Files.exists(p) } --else { "absent" }      # seulement si le fichier est absent (08-D29 : un plantage n'exécute aucune branche)
+```
 
 **Q19 — Ctrl+C.** 🗣️ Ctrl+C annule l'instruction en cours et toutes celles qui restent, quel que soit leur
 connecteur (`A || B` : `B` ne s'exécute pas comme repli) ; `$?` est le statut `Cancelled`. C'est aussi ce que fait
@@ -1899,3 +1917,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D41 | Q31 | **Le bord d'un bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet qui exécute le bloc récupère son statut et décide (`adopt`, `fail()`, `context.error(…)`, ou l'ignorer), selon sa fiche. Ignorer un statut ne cache pas ce qui a été affiché ; une cmdlet ne peut pas ignorer Ctrl+C. Dans le code Java d'un bloc, seules les règles de Java s'appliquent. | 2026-12-28 |
 | 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C arrête toujours. | 2026-12-28 |
 | 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne. Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
+| 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
