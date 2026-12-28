@@ -1373,31 +1373,47 @@ Points ouverts :
 - **Pas de rejeu** : un objet consommé ne revient jamais ; un repli ne reçoit jamais d'objet du pipe (08-D9).
 - **Arrêt par l'aval** : quand un étage ne veut plus d'objets (`first`, fin d'un natif), tout ce qui est à sa gauche,
   groupe compris, est arrêté ; ce qui restait à exécuter dans le groupe ne s'exécute pas ; rien de cela n'est un
-  échec (Q13).
+  échec (Q13, 08-D49, 08-D51). Un natif qui ne se termine pas une fois son tube fermé est arrêté de force après
+  `$powerj.killGracePeriod` (08-D49). Avec `--drain`, l'amont n'est pas arrêté : le moteur lit et jette le reste, et
+  le code de l'amont compte (08-D50).
 - **Erreur bloquante** dans un étage : tous les étages du pipeline sont arrêtés, l'aval ne termine pas sur ce qu'il a
   reçu ; le pipeline échoue avec le statut de cet étage (08-D52).
 - **Piège documenté** : dans `(A || B) | C`, `C` voit la sortie partielle de `A` puis celle de `B`.
 
-Règles que je propose d'ajouter (revue 2, Q29) :
+Règles ajoutées (revue 2, Q29 ; ✅ décidées par 08-D54, revue 11, avec les corrections de la revue 11) :
 
 - **Ordre** : les objets d'un étage arrivent à l'étage suivant dans l'ordre où ils ont été émis ; dans un groupe, les
   instructions s'exécutent l'une après l'autre, donc tous les objets de `A` précèdent ceux de `B` dans
   `(A && B) | C`.
 - **Concurrence** : les étages d'un pipeline tournent en même temps (un virtual thread chacun) ; les
   instructions d'une chaîne ou d'un groupe, jamais.
-- **Contre-pression** : entre deux étages, la queue est bornée ; un étage lent ralentit celui qui le précède au lieu
-  de laisser la mémoire grossir (`ls -r / | sort` ne remplit pas la mémoire avant que `sort` ne lise).
+- **Contre-pression** : la file d'attente bornée est **dans le `|`**, entre les deux étages ; un étage lent freine
+  celui qui le précède au lieu de laisser la file grossir (`ls -r / | where { lent }`). Ce qu'une cmdlet garde
+  elle-même relève de cette cmdlet : `sort` lit tout ce qui arrive, et c'est son propre tampon qui grossit, puisqu'il
+  doit tout recevoir avant de trier.
 - **Fin du flux** : un étage apprend que son entrée est finie quand **tout** ce qui est à sa gauche est fini, groupe
-  compris ; il est alors terminé (appel de `end` pour une cmdlet) une seule fois.
+  compris ; il est alors terminé (appel de `end` pour une cmdlet) une seule fois. La cmdlet n'a rien à deviner : le
+  moteur appelle `begin` une fois, `process` pour chaque objet, puis `end` quand la file d'entrée est **fermée et
+  vide**. La file est fermée après le `end` d'une cmdlet de gauche, à la fin de fichier de la sortie d'un natif (la
+  lecture rend -1), ou après la fin de la **dernière** instruction d'un groupe. `sort` accumule dans `process`, trie
+  et émet dans `end`.
 - **Une redirection est transparente** : `> f` après un étage copie dans `f`, sans transformation, ce que l'étage
   produit (forme affichée des objets, octets d'un natif) ; l'étage suivant reçoit exactement ce qu'il recevrait sans
   elle (08-D11).
 - **Les erreurs ne passent pas dans le pipe** : une erreur non bloquante part sur stderr aussitôt, entre les lignes de
-  sortie, et non à l'étage suivant ; seul `2>&1` l'y envoie (Q17).
+  sortie, et non à l'étage suivant ; seul `2>&1` l'y envoie (Q17 ; sa forme pour une cmdlet : feature 29). Une erreur
+  de cmdlet (`context.error(…)`) est aussi gardée dans `$?.errors` ; sous `SILENT`, elle n'est que gardée (08-D39).
+- **`System.err` et `System.out` sont aiguillés** : une cmdlet tourne dans le processus de powerj, où `System.err` est
+  unique pour toute la JVM ; sans précaution, `ma-cmdlet 2> erreurs.txt` ne capterait pas ce qu'elle y écrit, et deux
+  étages simultanés mélangeraient leurs écritures. L'API demande d'écrire avec `context.error(…)` et sur les flux que
+  donne le contexte, jamais sur `System.err` ; en filet de sécurité, powerj remplace au démarrage `System.err` et
+  `System.out` par des flux qui aiguillent chaque écriture vers la destination de l'étage en cours (la même
+  `ScopedValue` que pour `$?`, 08-D47). `2>` marche ainsi même avec une bibliothèque Java qui écrit sur `System.err`.
 - **Frontière natif / objets** : d'un natif vers une cmdlet, des lignes `String` ; d'un natif vers un natif, des
   octets ; d'une cmdlet vers un natif, le texte des objets (feature 36).
 - **Fin de ligne** : les objets qui sortent du dernier étage sont affichés (feature 23) ou capturés par l'affectation,
-  qui attend la fin de la ligne pour constituer sa valeur (FR-31).
+  qui attend la fin de **son instruction** pour constituer sa valeur (FR-31 ; `$x = A && B` n'affecte que `A`,
+  08-D5).
 
 ## 7. Questions
 
@@ -1782,7 +1798,9 @@ pour les scripts par 08-D17 : un script ne dépend plus de la configuration de c
 *Recommandation : oui aux quatre points.*
 
 **Q29 — Règles de circulation ajoutées au §6.4** (ordre, concurrence, contre-pression, fin du flux, erreurs hors du
-pipe, frontière natif / objets, fin de ligne). 🗣️ Te conviennent-elles ? En vois-tu d'autres ?
+pipe, frontière natif / objets, fin de ligne). ✅ Décidé (08-D54), revue 11, avec trois corrections (exemple de
+contre-pression, affectation qui attend la fin de son instruction, `--drain` et arrêt forcé dans l'arrêt par l'aval),
+l'explication de la fin du flux et l'aiguillage de `System.err` / `System.out`. Te conviennent-elles ? En vois-tu d'autres ?
 *Recommandation : oui.*
 
 ### Questions nées de la revue 5
@@ -2060,3 +2078,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D51 | Q27c | **Un étage arrêté par l'aval (08-D49) ne compte pas comme un échec, que `pipefail` vaille `true` ou `false`.** Avec `--drain` (08-D50), l'amont n'est pas arrêté par l'aval : son code compte. | 2026-12-28 |
 | 08-D52 | Q14 | **Une erreur bloquante dans un étage (groupe compris) arrête tous les étages du pipeline** ; l'aval ne termine pas sur ce qu'il a reçu (`sort`, `count` n'affichent rien) ; ce qui a déjà été affiché reste affiché ; le pipeline finit en `ERROR` avec le statut de cet étage. Un natif au code non nul n'est pas une erreur bloquante : l'aval reçoit la fin du flux, puis `pipefail` décide. | 2026-12-28 |
 | 08-D53 | Q24 | **Un objet émis ne se retire jamais**, invariant posé une seule fois (§6.4) à la place de la phrase « `&&` ne coupe pas ce qui a déjà été émis en aval » : ni un échec, ni un repli, ni une erreur bloquante, ni un arrêt par l'aval, ni Ctrl+C ne reprend ce qui a déjà été affiché ou transmis à l'étage suivant. | 2026-12-28 |
+| 08-D54 | Q29 | **Les règles de circulation du §6.4 sont retenues** : ordre d'émission conservé ; étages simultanés, instructions d'une chaîne ou d'un groupe successives ; file bornée dans le `\|` (le tampon propre d'une cmdlet comme `sort` relève d'elle) ; fin du flux signalée par le moteur (`begin`, `process` par objet, `end` quand la file est fermée et vide) ; redirection transparente ; erreurs hors du pipe sauf `2>&1` ; frontière natif / objets ; affectation qui attend la fin de son instruction. **`System.err` et `System.out` sont aiguillés** vers la destination de l'étage en cours, pour que `2>` marche même avec du code qui y écrit directement. | 2026-12-28 |
