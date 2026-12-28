@@ -1423,14 +1423,14 @@ Rappel : `$a = A || B && C` se lit `(($a = A) || B) && C` (08-D5) ; `$a = (A || 
 
 ### Succès
 
-**Q2 — Règle d'or et commande de test.** 🟡 Décidé (08-D1) : la valeur d'une expression ne compte jamais ; une
-commande (cmdlet intégrée, 08-D23) transforme une condition Java en succès ou échec. Restent :
+**Q2 — Règle d'or et commande de test.** ✅ Décidé (08-D1, 08-D19, 08-D20) : la valeur d'une expression ne compte jamais ; une
+commande (cmdlet intégrée, 08-D23) transforme une condition Java en succès ou échec. Sous-questions :
 - **Q2a — le nom** : `if` ou `test` ? Avec `--then` et `--else` (Q28), la commande est un vrai si/alors/sinon, et
   `if` est le bon nom (§4.7). *Recommandation changée : `if`.* ✅ Retenu avec Q28 (08-D19).
 - **Q2b — `(if { c } && B) || C`** : on documente que ce n'est pas un si/alors/sinon (`C` s'exécute aussi quand `B`
   échoue), et que `--then` / `--else` le sont ? *Recommandation : oui.* ✅ Décidé (08-D20), revue 8 : documenté au
   §6.2.
-- **Q2c** — remplacée par Q28.
+- **Q2c** ✅ — remplacée par Q28.
 
 **Q3 — Une erreur non bloquante fait-elle échouer l'instruction ?** 🟡 Décidé (08-D8) : le comportement par
 défaut se règle dans `$powerj`. Reste la question du succès :
@@ -1445,7 +1445,7 @@ défaut se règle dans `$powerj`. Reste la question du succès :
 moyen explicite de dire « ces erreurs ne comptent pas » (`ls -r --on-error silent && echo ok`). Avec a), il n'y a
 aucun moyen de faire réussir `ls -r` sur un disque qui contient un dossier interdit.
 
-**Q4 — Succès d'un pipeline.** 🗣️ Tableau complet au §5.1.
+**Q4 — Succès d'un pipeline.** ✅ Devenue Q27a, décidée par 08-D38 (`pipefail` à `true` par défaut). Tableau complet au §5.1.
 - a) **Le dernier étage** (ta proposition, bash par défaut) : cas 7, 14 et 15 réussissent.
 - b) **Tous les étages** (`pipefail`), sauf un étage arrêté par l'aval (Q5) : cas 7, 14 et 15 échouent.
 
@@ -1612,14 +1612,14 @@ et `&&` suffit à arrêter une chaîne.
 
 ### Questions nées de la revue 2
 
-**Q27 — Le réglage `$powerj.pipefail`.** 🟡 Décidé (08-D12) : le réglage existe, affecté dans le profil ou en
+**Q27 — Le réglage `$powerj.pipefail`.** 🟡 Décidé (08-D12, 08-D17, 08-D38), reste Q27c : le réglage existe, affecté dans le profil ou en
 direct (08-D18) ; `false` = code de la commande la plus à droite, `true` = code de la commande en
 erreur la plus à droite. Ma réserve (la même ligne a deux sens selon la configuration de celui qui l'exécute) est levée
 pour les scripts par 08-D17 : un script ne dépend plus de la configuration de celui qui l'exécute. Restent :
 - **Q27a — valeur par défaut** ✅ Décidé (08-D38) : **`true`**. Avec `pg_dump prod | gzip > b.gz && rm ancienne.gz`,
   un `pg_dump` en échec fait échouer le pipeline, et l'ancienne sauvegarde n'est pas supprimée (§4.2). L'inconvénient
   classique (`cmd | head`) ne se pose pas : un étage arrêté par l'aval ne compte pas (Q5). Q4 devient cette question.
-- **Q27b — `config.properties` s'applique-t-il aux scripts ?** (reformulée, revue 5) « Le réglage de l'utilisateur »,
+- **Q27b — `config.properties` s'applique-t-il aux scripts ?** ✅ Décidé (08-D17) : non, comme bash. (reformulée, revue 5) « Le réglage de l'utilisateur »,
   c'est la valeur que **celui qui exécute** a mise dans son `~/.powerj/config.properties` (chargée dans
   `$powerj.pipefail` au démarrage). Scénario : Alice écrit `sauvegarde.pj`, qui contient
   `pg_dump prod | gzip > b.gz && rm ancienne.gz`, et le teste avec `pipefail=true` ; Bob a `pipefail=false` dans son
@@ -1772,16 +1772,16 @@ démarrage » dans 08-D8 et 08-D12 se lit « affecté dans le profil ou en direc
 
 **Q36 — `if` et `while` comme cmdlets, éventuellement dans un module `controles` ?** ✅ Décidé (08-D21, 08-D23),
 revues 8 et 9 ; d) remplacée par Q39. Analyse aux §4.12 et §4.14.
-- **Q36a** — ~~`if` reste une commande interne~~ (revue 9) **`if` est une cmdlet intégrée**, fournie d'office et
+- **Q36a** ✅ — ~~`if` reste une commande interne~~ (revue 9) **`if` est une cmdlet intégrée**, fournie d'office et
   toujours chargée comme `ls` et `where`, pas une cmdlet d'un module optionnel (08-D23). ✅
-- **Q36b** — pas de `while` général dans le cœur en v2 ; les deux usages réels sont couverts par le pipeline
+- **Q36b** ✅ — pas de `while` général dans le cœur en v2 ; les deux usages réels sont couverts par le pipeline
   (`IntStream.range(0, 10) | map { … }`) et par une cmdlet `retry` (ou `wait-until`) avec `--timeout` et
   `--interval`, à spécifier dans la fiche des cmdlets. *Recommandation : oui.* ✅ Si tu veux quand même `while`, il faut répondre aux sept points
   du §4.12 (sortie de boucle, écriture de variables, statut, erreurs, sortie, Ctrl+C, fonctions), et amender D-05.
-- **Q36c** — l'API d'extension (feature 64) permet à une cmdlet d'appeler un bloc plusieurs fois, donc un module tiers
+- **Q36c** ✅ — l'API d'extension (feature 64) permet à une cmdlet d'appeler un bloc plusieurs fois, donc un module tiers
   peut écrire un `while` ; le cœur n'offre pas de `break` en v2. *Recommandation : oui*, à reporter dans la feature 64. ✅
   (Revue 9 : c'est déjà le cas en v1, `where` et `map` le font pour chaque objet, §4.14.)
-- **Q36d** — remplacée par **Q39** (revue 9) : la question ne porte pas seulement sur les variables, mais sur tout
+- **Q36d** ✅ — remplacée par **Q39** (revue 9) : la question ne porte pas seulement sur les variables, mais sur tout
   l'état du shell qu'un bloc peut changer.
 
 ### Questions nées de la revue 8
@@ -1791,8 +1791,8 @@ nommées dans `$?` ; voir le §4.16, qui complète cette question. Analyse au §
 afficher, sans déclencher `err`, `onError` ni l'arrêt à la première erreur, comme `grep` sans correspondance.
 Seule une condition qui lève une exception ou ne rend pas un `boolean` est une erreur (bloquante, affichée). La règle
 du §6.2 est complétée : « une erreur entraîne un échec ; un échec n'est pas forcément une erreur ».
-- **Q37a** — d'accord avec cette règle ? *Recommandation : oui.*
-- **Q37b** — code 2 pour une condition en erreur (comme `grep` et `test`), au lieu de 1 ? *Recommandation : oui* ;
+- **Q37a** ✅ — d'accord avec cette règle ? *Recommandation : oui.*
+- **Q37b** ✅ — code 2 pour une condition en erreur (comme `grep` et `test`), au lieu de 1 ? *Recommandation : oui* ;
   c'est la seule exception à « 0 ou 1 » hors des natifs, et elle distingue « non » de « je n'ai pas pu répondre ».
 
 **Q38 — Renommer et scinder la cmdlet `range`** (à reporter dans la fiche 50). ✅ Décidé (08-D30), revue 10, avec le
