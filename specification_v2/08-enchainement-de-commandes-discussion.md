@@ -1560,12 +1560,28 @@ internes et affectation couvertes. La proposition du §6.3 te convient-elle (nom
 
 ### Groupes
 
-**Q9 — Contenu d'un groupe `( … )`.** 🗣️ Ta matrice et ta réponse sur `cd` supposent qu'un groupe contient une
+**Q9 — Contenu d'un groupe `( … )`.** ✅ Ta matrice et ta réponse sur `cd` supposent qu'un groupe contient une
 liste d'instructions (`;`, `&&`, `||`), et non plus un seul pipeline comme en v1. Reste à lever l'ambiguïté avec les
 parenthèses d'expression : je propose la règle du sous-shell (feature 11) : **si tout le contenu est une seule
 expression, c'est une expression** (`($a && $b)` est un et logique) ; sinon, une liste d'instructions
 (`($ok && mvn package)`, puisque `mvn` est une commande).
 *Recommandation : oui.*
+
+✅ Décidé (08-D55), revue 11. Ce n'est pas une règle nouvelle : l'analyseur choisit déjà, pour chaque ligne, entre
+Java et commande ; on applique le même choix à l'intérieur des parenthèses, comme le sous-shell `$( … )` (FR-83).
+
+| Écrit | Contenu | Lu comme |
+|---|---|---|
+| `($a && $b)` | une expression | Java : un booléen |
+| `($n + 1) * 2` | une expression | Java : un calcul |
+| `(ls && pwd)` | deux commandes | groupe |
+| `(ls)` | une commande | groupe |
+| `(ls).size()` | une commande | groupe utilisé comme valeur (Q11) |
+
+**Piège à documenter** : `($ok && mvn package)` est un groupe, puisque `mvn package` est une commande. `$ok` y est
+une instruction, qui réussit toujours (sa valeur ne décide jamais du succès, 08-D1) : **`mvn` s'exécute toujours**,
+même si `$ok` vaut `false`. On lit « si `$ok`, alors `mvn` » quand on vient de Java, et on se trompe. La bonne
+écriture : `if { $ok } --then { (mvn package) }`.
 
 **Q10 — État d'un groupe.** ✅ Décidé (08-D4).
 
@@ -2079,3 +2095,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D52 | Q14 | **Une erreur bloquante dans un étage (groupe compris) arrête tous les étages du pipeline** ; l'aval ne termine pas sur ce qu'il a reçu (`sort`, `count` n'affichent rien) ; ce qui a déjà été affiché reste affiché ; le pipeline finit en `ERROR` avec le statut de cet étage. Un natif au code non nul n'est pas une erreur bloquante : l'aval reçoit la fin du flux, puis `pipefail` décide. | 2026-12-28 |
 | 08-D53 | Q24 | **Un objet émis ne se retire jamais**, invariant posé une seule fois (§6.4) à la place de la phrase « `&&` ne coupe pas ce qui a déjà été émis en aval » : ni un échec, ni un repli, ni une erreur bloquante, ni un arrêt par l'aval, ni Ctrl+C ne reprend ce qui a déjà été affiché ou transmis à l'étage suivant. | 2026-12-28 |
 | 08-D54 | Q29 | **Les règles de circulation du §6.4 sont retenues** : ordre d'émission conservé ; étages simultanés, instructions d'une chaîne ou d'un groupe successives ; file bornée dans le `\|` (le tampon propre d'une cmdlet comme `sort` relève d'elle) ; fin du flux signalée par le moteur (`begin`, `process` par objet, `end` quand la file est fermée et vide) ; redirection transparente ; erreurs hors du pipe sauf `2>&1` ; frontière natif / objets ; affectation qui attend la fin de son instruction. **`System.err` et `System.out` sont aiguillés** vers la destination de l'étage en cours, pour que `2>` marche même avec du code qui y écrit directement. | 2026-12-28 |
+| 08-D55 | Q9 | **Un groupe `( … )` contient une ligne complète** (instructions reliées par `&&`, `\|\|`, `;`, `&`). **Une parenthèse dont tout le contenu est une seule expression Java est une parenthèse Java** (`($a && $b)`, `($n + 1) * 2`) ; sinon c'est un groupe (`(ls && pwd)`, `(ls)`, `(ls).size()`), comme pour `$( … )` (FR-83). Piège documenté : `($ok && mvn package)` exécute toujours `mvn` ; on écrit `if { $ok } --then { (mvn package) }`. | 2026-12-28 |
