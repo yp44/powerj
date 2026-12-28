@@ -1572,9 +1572,20 @@ quand il ne trouve rien), et l'ajouter plus tard ne cassera rien. As-tu un cas d
 est arrêté : `B` ne s'exécute pas, et le pipeline réussit.
 *Recommandation : oui.*
 
-**Q14 — Erreur bloquante dans un pipeline.** 🗣️ Une erreur bloquante dans un étage (groupe compris) arrête **tous**
+**Q14 — Erreur bloquante dans un pipeline.** ✅ Décidé (08-D52), revue 11 : Une erreur bloquante dans un étage (groupe compris) arrête **tous**
 les étages ; ce qui a déjà été émis et affiché reste affiché ; le pipeline échoue avec le statut de cet étage.
 *Recommandation : oui.*
+
+Exemple : dans `ls -r | map { Files.size($_.path) } | sort`, `map` plante au 50e fichier. **a) tout arrêter**
+(retenu, comme PowerShell) : `ls` s'arrête, `sort` s'arrête **sans rien afficher**, le pipeline finit en `ERROR` avec
+le statut de `map`. **b) une fin de flux** (bash, quand un processus meurt au milieu) : `sort` recevrait « fin des
+données » et afficherait les 49 tailles triées, comme si c'était le résultat complet. Écarté : un résultat partiel qui
+ressemble à un résultat complet (`sort`, `count`, `sum`) est pire qu'aucun résultat.
+
+Hors de cette règle : un natif qui rend un code non nul n'est pas une erreur bloquante ; comme en bash, l'étage
+suivant reçoit « fin des données » et termine normalement, puis `pipefail` décide du statut (08-D38). Un étage arrêté
+par l'aval n'est pas en erreur (08-D49). Arrêter un natif se fait comme en 08-D49 : fermer le tube, puis arrêt forcé
+après `$powerj.killGracePeriod`.
 
 ### Autres connecteurs et constructions
 
@@ -2044,3 +2055,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D49 | Q5 | **Un étage qui se termine après que l'étage suivant s'est terminé n'est jamais en échec à cause de son code de sortie** (toutes plateformes, quel que soit le code : 141, 1, autre). Vers une cmdlet, après `stopInput()`, powerj ferme son bout du tube. Un producteur qui ne se termine pas une fois le tube fermé est arrêté de force après `$powerj.killGracePeriod`. | 2026-12-28 |
 | 08-D50 | Q5 | **Option commune `--drain`**, gérée par le moteur comme `--on-error` : quand la cmdlet appelle `stopInput()`, le moteur continue de lire l'amont et jette le reste au lieu de fermer le tube ; l'amont va au bout, et son code compte (il n'est plus « arrêté par l'aval »). `myCommand \| first 5 --drain`. Équivalent de `Select-Object -First 5 -Wait` en PowerShell. À reporter dans la feature des options communes et dans FR-68b. | 2026-12-28 |
 | 08-D51 | Q27c | **Un étage arrêté par l'aval (08-D49) ne compte pas comme un échec, que `pipefail` vaille `true` ou `false`.** Avec `--drain` (08-D50), l'amont n'est pas arrêté par l'aval : son code compte. | 2026-12-28 |
+| 08-D52 | Q14 | **Une erreur bloquante dans un étage (groupe compris) arrête tous les étages du pipeline** ; l'aval ne termine pas sur ce qu'il a reçu (`sort`, `count` n'affichent rien) ; ce qui a déjà été affiché reste affiché ; le pipeline finit en `ERROR` avec le statut de cet étage. Un natif au code non nul n'est pas une erreur bloquante : l'aval reçoit la fin du flux, puis `pipefail` décide. | 2026-12-28 |
