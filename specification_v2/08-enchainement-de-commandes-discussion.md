@@ -1619,7 +1619,7 @@ enum `CONTINUE`, `SILENT`, `STOP`, sans effet sur les natifs ; affecté dans le 
 *Recommandation : oui, enum, et non pour les natifs* : un code non nul n'est pas toujours une panne (`grep`, `diff`),
 et `&&` suffit à arrêter une chaîne.
 
-**Q26 — Erreur de syntaxe dans un script.** 🗣️ Bash exécute les lignes qui précèdent l'erreur, puis s'arrête
+**Q26 — Erreur de syntaxe dans un script.** ✅ Décidé (08-D45), revue 11 : a) pour un fichier et `-c`, b) pour stdin. Bash exécute les lignes qui précèdent l'erreur, puis s'arrête
 (vérifié) ; PowerShell analyse tout le fichier d'abord et n'exécute **rien** (vérifié).
 - a) Comme PowerShell : un script dont la ligne 50 a une faute de frappe n'exécute pas les 49 premières.
 - b) Comme bash : ligne par ligne. Argument : des commandes lues **au fur et à mesure** sur stdin
@@ -1627,6 +1627,25 @@ et `&&` suffit à arrêter une chaîne.
 
 *Recommandation : a) pour un fichier, b) pour stdin*, à trancher avec la feature 09 (mode non interactif) ; le profil
 (feature 07) garde sa règle.
+
+Ce qui est retenu (revue 11) :
+
+- **Un fichier ou `-c` : tout est analysé avant d'exécuter.** Une erreur de syntaxe n'exécute **rien** ; le message
+  donne la position (`deploy.pj:50:14: syntax: ")" expected`), le code de sortie est 2 (celui de bash pour une erreur
+  de syntaxe, et celui d'`ERROR`, 08-D31). Un script à moitié exécuté est le pire cas : bash aurait déjà exécuté les
+  lignes 1 à 49, dont un `rm` ou un `git push`. C'est aussi ce que font `javac`, Python et PowerShell.
+  `exitOnError` n'intervient pas : aucune instruction n'a été exécutée.
+- **Stdin au fil de l'eau** (`générateur | powerj`) : instruction par instruction, comme bash ; une erreur de syntaxe
+  s'affiche avec son numéro de ligne, puis la lecture s'arrête, code 2.
+- **Ce que l'analyse vérifie** : la structure seulement (parenthèses, accolades et guillemets fermés, connecteur sans
+  instruction devant lui, 08-D43, expression Java mal formée). **Pas** une commande inconnue (résolue à l'exécution ;
+  une ligne précédente peut l'avoir rendue disponible), ni une option invalide, ni les types Java (vérifiés à
+  l'appel) : ces erreurs arrivent à l'exécution, où `exitOnError` les traite.
+- **Condition** : l'analyse ne dépend jamais de l'état à l'exécution. Pas d'alias qui change la syntaxe (la raison
+  pour laquelle bash analyse ligne par ligne), pas de syntaxe qui dépend de la commande appelée.
+- **Le profil** suit la même règle : une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, mais le shell
+  s'ouvre quand même, avec le message, pour qu'on puisse le corriger.
+- **`powerj --check script.pj`** analyse sans exécuter, comme `bash -n` : utile en CI ou dans un éditeur.
 
 ### Questions nées de la revue 2
 
@@ -1918,3 +1937,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C arrête toujours. | 2026-12-28 |
 | 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne. Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
 | 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
+| 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
