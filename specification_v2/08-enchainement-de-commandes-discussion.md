@@ -543,7 +543,7 @@ chaque statut **calcule** un code (sans le stocker, pour garder 08-D3), selon un
 | Statut | `code` |
 |---|---|
 | `Native` | son code de sortie ; 0 s'il a été arrêté par l'aval |
-| `Cmdlet`, `Builtin`, `Java`, `Condition` | 0 en cas de succès, 1 en cas d'échec (comme les commandes internes de bash) |
+| `Cmdlet`, `Builtin`, `Java`, `Condition` | ~~0 en cas de succès, 1 en cas d'échec~~ remplacé par 08-D48 : 0 en cas de succès, 1 pour `NO`, 2 (ou le code de `Error`) pour `ERROR` |
 | `Pipeline` | `pipefail` à `false` : le code du dernier étage ; à `true` : celui de l'étage en échec le plus à droite, 0 s'il n'y en a pas |
 | `Started` | 0 |
 | `Cancelled` | 130 (128 + SIGINT, comme bash) |
@@ -1750,10 +1750,28 @@ chaque instruction en `ERROR` non testée par `&&` ou `||`, jamais sur `NO`. L'e
 et remonte les groupes jusqu'au premier `&&` ou `||` qui la teste ; le bord d'un bloc arrête la remontée et la cmdlet
 décide. Le sens 2) (un natif en échec arrête les autres étages) n'est pas retenu. Au prompt, seule la ligne s'arrête.
 
-**Q32 — Un code entier pour toute instruction.** 🗣️ Chaque statut calcule un `code` (table du §4.11), sans le
+**Q32 — Un code entier pour toute instruction.** ✅ Chaque statut calcule un `code` (table du §4.11), sans le
 stocker ; `success` vaut `code == 0` ; le code d'un pipeline suit `$powerj.pipefail` ; le code de sortie de
 `powerj -c` et d'un script est le `code` de la dernière instruction exécutée (ou celui d'`exit n`). Le code ne
 remplace pas le détail du statut (exception, erreurs). *Recommandation : oui.*
+
+✅ Décidé (08-D48), revue 11, avec la table mise à jour selon les trois issues (08-D31) :
+
+| Statut | Code |
+|---|---|
+| succès (toute sorte) | 0 |
+| natif | son code de sortie ; 0 s'il a été arrêté par l'aval |
+| cmdlet : `fail()` / `fail(n)` | 1 / `n` (`NO`) |
+| cmdlet, commande interne, expression Java en erreur | 2, ou le code choisi par la cmdlet dans `Error` (08-D32) |
+| condition fausse sans branche | 1 (`NO`) |
+| condition qui plante | 2 (08-D29) |
+| pipeline | selon `pipefail`, `true` par défaut (08-D38) |
+| arrière-plan démarré (`Started`) | 0 |
+| Ctrl+C (`Cancelled`) | 130 |
+| erreur de syntaxe | 2 (08-D45) |
+
+**Code de sortie d'un script ou de `powerj -c`** : terminé normalement, le code de sa dernière instruction exécutée ;
+`exit n`, `n` ; arrêté par `exitOnError`, le code de l'instruction fautive (08-D42) ; erreur de syntaxe, 2.
 
 **Q33 — Quelles clés de `config.properties` s'appliquent aux scripts ?** ✅ Décidé (08-D17), revue 7 : comme bash,
 une exécution non interactive ne lit **aucun fichier qui change le sens ou le déroulement** d'une ligne ; le script
@@ -1975,3 +1993,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
 | 08-D46 | Q6 | **Le tableau du §5.2 est validé**, mis à jour avec 08-D31, 08-D39 et 08-D45. **08-D6 est gardé** contre la lecture que suggérait 08-D43 : `&` met en arrière-plan l'instruction (le pipeline) qui le précède, et termine la chaîne comme `;` ; `A && B &` lance `A` au premier plan puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan. Le message d'aide de `&` signale l'écart avec bash. | 2026-12-28 |
 | 08-D47 | Q20 | **`$?` est le statut de la dernière instruction terminée** (comme bash) : figé au statut de l'instruction précédente dans un pipeline ; statut de l'opérande de gauche après `&&` ou `\|\|` ; statut de la condition dans une branche de `if`. **Dans un bloc, `$?` est local** : il démarre au statut du dehors et suit les groupes exécutés dans ce bloc, sans rien rendre visible au dehors (réalisation : `ScopedValue`, une case par exécution de bloc). L'esquisse du §6.3 reçoit `outcome()` (08-D31). | 2026-12-28 |
+| 08-D48 | Q32 | **Toute instruction a un code entier, calculé à partir de son statut** (jamais stocké) : 0 succès ; natif, son code (0 s'il a été arrêté par l'aval) ; `NO` 1 (ou `n` avec `fail(n)`) ; `ERROR` 2 (ou le code de `Error`) ; pipeline selon `pipefail` ; `Started` 0 ; `Cancelled` 130 ; erreur de syntaxe 2. **Code de sortie d'un script ou de `powerj -c`** : celui de sa dernière instruction exécutée, `n` avec `exit n`, celui de l'instruction fautive s'il est arrêté par `exitOnError`, 2 pour une erreur de syntaxe. Le code ne remplace pas le détail du statut. | 2026-12-28 |
