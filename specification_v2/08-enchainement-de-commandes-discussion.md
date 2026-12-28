@@ -1458,7 +1458,8 @@ vraiment `C` (`pg_dump | gzip && rm`), et l'exception de l'arrêt par l'aval rè
 Le prix est le cas 18 (`^grep` sans correspondance). Explication détaillée de `pipefail` au §4.2 ; un réglage
 pour choisir est discuté en Q27.
 
-**Q5 — Reconnaître un étage « arrêté par l'aval ».** 🗣️ Pour une cmdlet, c'est `stopInput()` (FR-68b). Entre deux
+**Q5 — Reconnaître un étage « arrêté par l'aval ».** ✅ Décidé (08-D49, 08-D50), revue 11 : a), un délai avant
+l'arrêt forcé, et l'option commune `--drain`. Pour une cmdlet, c'est `stopInput()` (FR-68b). Entre deux
 natifs, les octets passent par des pipes du système (`ProcessBuilder.startPipeline`) : sous Linux et macOS, le
 producteur meurt de SIGPIPE (code 141) ; sous Windows, il n'y a pas de signal et son code est quelconque.
 - a) **Règle générale** : un étage qui se termine **après** l'étage suivant n'est jamais en échec à cause de son code
@@ -1467,6 +1468,51 @@ producteur meurt de SIGPIPE (code 141) ; sous Windows, il n'y a pas de signal et
 - c) Le shell fait lui-même passer les octets entre natifs pour savoir qui a fermé (coût en performance).
 
 *Recommandation : a).*
+
+Ce qui est retenu (revue 11) :
+
+- **Comment ça marche.** Entre deux natifs (`git log | head -5`), les octets passent par un tube du noyau, sans
+  powerj. Sous Linux et macOS, quand `head` se termine, la prochaine écriture de `git` lui vaut `SIGPIPE`, qui le tue
+  avec le code 141. Avec `pipefail`, bash prend cela pour un échec (vérifié : `set -o pipefail; yes | head -1` → 141).
+  Ce n'est même pas fiable sous Unix : un programme qui ignore `SIGPIPE` reçoit une erreur d'écriture et rend le code
+  qu'il veut (Python affiche `BrokenPipeError` et rend 1, vérifié). Sous Windows, il n'y a pas de signaux :
+  l'écriture échoue (`ERROR_NO_DATA`) et chaque programme réagit à sa façon. Aucun code n'est reconnaissable.
+- **a) l'ordre de fin (08-D49)** : un étage qui se termine **après** que l'étage suivant s'est terminé n'est jamais en
+  échec à cause de son code de sortie. Personne ne lisait plus ce qu'il écrivait ; powerj connaît l'ordre de fin,
+  puisqu'il attend chaque processus. La règle marche partout et règle le piège de `pipefail` (`yes | head -1`
+  réussit). b) est faux dès qu'un programme gère `SIGPIPE` lui-même, et ne dit rien sous Windows ; c) ferait passer
+  chaque octet par la JVM (`tar | gzip`), alors que le noyau sait le faire sans copie.
+- **Vers une cmdlet** (`git log | first 3`), powerj lit lui-même la sortie du natif : après `stopInput()`, il ferme
+  son bout du tube ; `git` reçoit `SIGPIPE` (ou une erreur d'écriture) à sa prochaine écriture et se termine ; son
+  code est ignoré. Le pipeline réussit avec le statut de `first`.
+- **Un producteur qui n'écrit plus** ne reçoit jamais `SIGPIPE` (bash : `sleep 100 | head -1` dure 100 secondes). Une
+  fois le tube fermé, powerj lui laisse `$powerj.killGracePeriod` pour se terminer, puis l'arrête de force
+  (`Process.destroy`) : la ligne ne reste pas bloquée sur un producteur dont personne ne veut plus.
+
+**Laisser l'amont aller au bout : `--drain` (08-D50).** Ton cas : `myCommand | first 5`, où `myCommand` calcule et
+génère des fichiers (et son propre `error.log`) ; on ne veut voir que les 5 premières lignes, mais `myCommand` doit
+aller au bout. Avec a) seule, il serait interrompu en plein travail.
+
+- **Bash** n'a pas d'option : `head -5` le tue par `SIGPIPE`. On contourne avec un consommateur qui lit tout :
+  `myCommand | sed -n '1,5p'`, ou `myCommand | { head -5; cat > /dev/null; }`. Il faut connaître `SIGPIPE` pour y
+  penser.
+- **PowerShell** a prévu le cas : `Select-Object -First 5 -Wait` (depuis PowerShell 3.0, documenté, non vérifié ici)
+  laisse l'amont aller au bout, garde les 5 premiers objets et jette le reste.
+- **powerj** : une **option commune, gérée par le moteur**, sur le modèle de `--on-error` :
+
+  ```text
+  myCommand | first 5 --drain
+  myCommand > all.log | first 5 --drain      # en plus, le journal complet (08-D37)
+  ```
+
+  `first` reçoit ses 5 lignes et appelle `stopInput()` comme d'habitude ; avec `--drain`, le moteur **continue de
+  lire** l'amont et jette le reste au lieu de fermer le tube. Les 5 lignes s'affichent tout de suite, puis la ligne
+  attend la fin de `myCommand`. Toute cmdlet qui appelle `stopInput()` en profite (`first`, `section`, une cmdlet
+  tierce) sans rien implémenter. **L'amont n'est plus « arrêté par l'aval » : son code compte** ; avec `pipefail`, si
+  `myCommand` échoue, le pipeline échoue, ce qu'on veut puisqu'on l'a laissé finir. Ctrl+C arrête tout, comme
+  toujours. Le nom dit ce qui se passe ; `--wait` (PowerShell) est moins précis, et powerj l'emploie ailleurs.
+- **Écarté** : considérer qu'un étage redirigé vers un fichier (`myCommand > all.log | first 5`) n'est jamais
+  arrêté. Cela contredirait Q17d, et ferait se comporter `> void |` autrement que l'absence de redirection (08-D37).
 
 **Q6 — Statut des constructions composées.** ✅ Décidé (08-D7, puis 08-D46, revue 11) : `&&`, `||` et groupe ; le
 reste du tableau du §5.2 est validé, mis à jour avec 08-D31, 08-D39 et 08-D45. Une contradiction relevée en revue 11 :
@@ -1994,3 +2040,5 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D46 | Q6 | **Le tableau du §5.2 est validé**, mis à jour avec 08-D31, 08-D39 et 08-D45. **08-D6 est gardé** contre la lecture que suggérait 08-D43 : `&` met en arrière-plan l'instruction (le pipeline) qui le précède, et termine la chaîne comme `;` ; `A && B &` lance `A` au premier plan puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan. Le message d'aide de `&` signale l'écart avec bash. | 2026-12-28 |
 | 08-D47 | Q20 | **`$?` est le statut de la dernière instruction terminée** (comme bash) : figé au statut de l'instruction précédente dans un pipeline ; statut de l'opérande de gauche après `&&` ou `\|\|` ; statut de la condition dans une branche de `if`. **Dans un bloc, `$?` est local** : il démarre au statut du dehors et suit les groupes exécutés dans ce bloc, sans rien rendre visible au dehors (réalisation : `ScopedValue`, une case par exécution de bloc). L'esquisse du §6.3 reçoit `outcome()` (08-D31). | 2026-12-28 |
 | 08-D48 | Q32 | **Toute instruction a un code entier, calculé à partir de son statut** (jamais stocké) : 0 succès ; natif, son code (0 s'il a été arrêté par l'aval) ; `NO` 1 (ou `n` avec `fail(n)`) ; `ERROR` 2 (ou le code de `Error`) ; pipeline selon `pipefail` ; `Started` 0 ; `Cancelled` 130 ; erreur de syntaxe 2. **Code de sortie d'un script ou de `powerj -c`** : celui de sa dernière instruction exécutée, `n` avec `exit n`, celui de l'instruction fautive s'il est arrêté par `exitOnError`, 2 pour une erreur de syntaxe. Le code ne remplace pas le détail du statut. | 2026-12-28 |
+| 08-D49 | Q5 | **Un étage qui se termine après que l'étage suivant s'est terminé n'est jamais en échec à cause de son code de sortie** (toutes plateformes, quel que soit le code : 141, 1, autre). Vers une cmdlet, après `stopInput()`, powerj ferme son bout du tube. Un producteur qui ne se termine pas une fois le tube fermé est arrêté de force après `$powerj.killGracePeriod`. | 2026-12-28 |
+| 08-D50 | Q5 | **Option commune `--drain`**, gérée par le moteur comme `--on-error` : quand la cmdlet appelle `stopInput()`, le moteur continue de lire l'amont et jette le reste au lieu de fermer le tube ; l'amont va au bout, et son code compte (il n'est plus « arrêté par l'aval »). `myCommand \| first 5 --drain`. Équivalent de `Select-Object -First 5 -Wait` en PowerShell. À reporter dans la feature des options communes et dans FR-68b. | 2026-12-28 |
