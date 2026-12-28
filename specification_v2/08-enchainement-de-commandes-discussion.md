@@ -1625,9 +1625,22 @@ quand il ne trouve rien), et l'ajouter plus tard ne cassera rien. As-tu un cas d
 - **Piège commun** (§6.4) : si `B` émet une partie de sa sortie puis échoue, l'étage suivant reçoit ce début, puis la
   sortie de `C`. Pour une vraie valeur de repli sans mélange : une valeur (`Try.orElse`).
 
-**Q13 — Groupe à gauche arrêté par l'aval.** 🗣️ Dans `(A && B) | first 1`, une fois `first` servi, tout le groupe
+**Q13 — Groupe à gauche arrêté par l'aval.** ✅ Décidé (08-D58, qui reprend 08-D49, 08-D50, 08-D51 et 08-D54), revue 11 : Dans `(A && B) | first 1`, une fois `first` servi, tout le groupe
 est arrêté : `B` ne s'exécute pas, et le pipeline réussit.
 *Recommandation : oui.*
+
+Déroulé de `(A && B) | first 1` :
+
+1. `A` émet son premier objet, `first` le reçoit et appelle `stopInput()`.
+2. Le groupe est arrêté : une cmdlet est arrêtée ; un natif voit son tube fermé, puis est arrêté de force après
+   `$powerj.killGracePeriod` s'il ne se termine pas (08-D49).
+3. **`B` ne s'exécute pas**, même si `A` n'a pas échoué : c'est le groupe entier qui est arrêté, pas seulement `A`
+   (règle d'arrêt par l'aval du §6.4, validée par 08-D54).
+4. Le pipeline **réussit**, avec le statut de `first` : un étage arrêté par l'aval n'est pas un échec, que `pipefail`
+   vaille `true` ou `false` (08-D49, 08-D51).
+
+Avec `(A && B) | first 1 --drain` (08-D50), le groupe va au bout : `A` se termine, `B` s'exécute, leur sortie au-delà
+du premier objet est lue et jetée, et le statut du groupe compte.
 
 **Q14 — Erreur bloquante dans un pipeline.** ✅ Décidé (08-D52), revue 11 : Une erreur bloquante dans un étage (groupe compris) arrête **tous**
 les étages ; ce qui a déjà été émis et affiché reste affiché ; le pipeline échoue avec le statut de cet étage.
@@ -2121,3 +2134,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D55 | Q9 | **Un groupe `( … )` contient une ligne complète** (instructions reliées par `&&`, `\|\|`, `;`, `&`). **Une parenthèse dont tout le contenu est une seule expression Java est une parenthèse Java** (`($a && $b)`, `($n + 1) * 2`) ; sinon c'est un groupe (`(ls && pwd)`, `(ls)`, `(ls).size()`), comme pour `$( … )` (FR-83). Piège documenté : `($ok && mvn package)` exécute toujours `mvn` ; on écrit `if { $ok } --then { (mvn package) }`. | 2026-12-28 |
 | 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`, condition évaluée, 08-D25). Lire un fichier en entier avant de le réécrire se fait avec `collect`. Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
 | 08-D57 | Q12 | **Un groupe qui contient `&&`, `\|\|` ou `;` ne peut pas recevoir de pipe** (erreur de syntaxe, comme PowerShell) ; `A \| (B \| C)` reste permis. Le message propose la réécriture qui fait entrer dans le groupe tout ce qui est à sa gauche : `X \| (B \|\| C) \| Y` → `(X \| B \|\| C) \| Y`. En fin de ligne, `A \| B \|\| C` suffit. | 2026-12-28 |
+| 08-D58 | Q13 | **Un groupe à gauche d'un `\|` est arrêté en entier quand l'aval ne veut plus d'objets** : dans `(A && B) \| first 1`, `A` est arrêté (tube fermé, arrêt forcé après `$powerj.killGracePeriod` pour un natif), `B` ne s'exécute pas, et le pipeline réussit avec le statut de `first` (08-D49, 08-D51, 08-D54). Avec `--drain`, le groupe va au bout et son statut compte (08-D50). | 2026-12-28 |
