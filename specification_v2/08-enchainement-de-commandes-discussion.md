@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 10 intégrées (2026-12-23) |
+| **Statut** | 🗣️ En discussion — revues 1 à 11 intégrées (2026-12-23) |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
@@ -1041,6 +1041,126 @@ pour une ligne inutile. **Piège à documenter pour un utilisateur de bash** : e
 ne transmet **rien** à `grep`, puisque la sortie part dans `/dev/null` au lieu du pipe ; en powerj, `grep` reçoit
 tout. Pour ne rien transmettre à l'étage suivant, on retire le `|`.
 
+### 4.18 `onError` et `exitOnError` : deux réglages, deux moments (revue 11)
+
+**Deux réglages, car ils n'agissent pas au même niveau** (08-D39). `onError` décide **à l'intérieur** d'une commande
+(une cmdlet rencontre une erreur non bloquante : elle continue ou elle s'arrête ?). `exitOnError` décide **entre** les
+instructions (une instruction s'est terminée en erreur : passe-t-on à la suivante ?). Exemple : `ls -r /data` parcourt
+1 000 fichiers dont 3 illisibles, puis une ligne suit.
+
+- `onError = CONTINUE`, `exitOnError = true` : `ls` liste tout ce qu'il peut, affiche les 3 erreurs, **puis** le
+  script s'arrête. On finit le travail, puis on s'arrête.
+- `onError = STOP` : `ls` s'arrête **au premier** fichier illisible ; le reste du listage est perdu.
+- `onError = CONTINUE`, `exitOnError = false` : `ls` liste tout, et le script continue.
+
+PowerShell n'a qu'un réglage : `$ErrorActionPreference = 'Stop'` fait les deux à la fois, et on ne peut pas dire
+« finis le listage, puis arrête le script ». Les fusionner ferait perdre cette distinction.
+
+| Réglage | Moment | Valeurs | Défaut | Priorité |
+|---|---|---|---|---|
+| `$powerj.onError` | à **chaque erreur non bloquante**, pendant une commande | enum `CONTINUE`, `SILENT`, `STOP` | `CONTINUE` | `--on-error` sur la commande l'emporte |
+| `$powerj.exitOnError` | à la **fin de chaque instruction** en `ERROR` non testée | `boolean` | `false` | aucun réglage par commande : on écrit `\|\| …` |
+
+Les deux sont des réglages de sens (08-D18) : affectés dans `profile.pj` en interactif, dans l'en-tête d'un script
+sinon (08-D17).
+
+**La décision appartient au moteur, jamais à la cmdlet.** Une cmdlet ne fait que **signaler** : `context.error(…)`
+pour une erreur non bloquante, une exception pour une erreur bloquante, `context.fail()` pour un « non » (08-D32).
+Aucune cmdlet ne lit `onError` ni `exitOnError` : toutes se comportent de la même façon, cmdlets tierces comprises.
+
+**Les trois valeurs d'`onError`** :
+
+- `CONTINUE` : l'erreur s'affiche, la commande continue ; l'instruction finit en `ERROR`.
+- `SILENT` : l'erreur ne s'affiche pas ; elle est gardée dans `$?.errors` ; l'instruction **n'échoue pas** à cause
+  d'elle. C'est la règle du §6.2 (une instruction échoue si elle **a affiché** une erreur) : `SILENT` veut dire
+  « j'accepte ces erreurs ».
+- `STOP` : la première erreur non bloquante devient bloquante ; elle s'affiche, arrête le pipeline (Q14), et
+  l'instruction finit en `ERROR`.
+
+`onError` est lu **au démarrage de chaque commande** : le changer pendant qu'un pipeline tourne ne change rien aux
+commandes déjà lancées.
+
+**Ce qui produit `ERROR`, selon la commande** :
+
+| Commande | Ce qui produit `ERROR` | `onError` |
+|---|---|---|
+| expression Java | une exception qui en sort (bloquante, code 2) ; jamais la valeur (règle d'or). `Try.orElse` attrape l'exception : rien ne sort, donc pas d'erreur. | sans objet |
+| cmdlet | une erreur affichée, non bloquante ou bloquante ; `fail()` donne `NO` | décide pour chaque erreur non bloquante |
+| natif | un code non nul (le message est le stderr de la commande ; powerj n'ajoute rien, sauf pour 126, 127 et les signaux, 08-D34) | sans objet : powerj ne voit pas à l'intérieur d'un natif |
+
+`if`, `map`, `where`, `retry` sont des cmdlets comme les autres : le moteur ne sait rien d'elles (voir « le bord d'un
+bloc » ci-dessous).
+
+**Comment l'erreur se combine et remonte (08-D40).** Trois niveaux : l'**étage** (une commande ou un groupe entre deux
+`|`), l'**instruction** (un pipeline, d'un étage ou plus, avec son éventuelle affectation), la **ligne** (des
+instructions reliées par `&&`, `||`, `;`, `&` ou un retour à la ligne). Un groupe `( … )` contient une ligne complète
+et produit un seul statut, ce qui lui permet d'être un étage d'un pipeline parent.
+
+| Construction | Statut | Ce que juge `exitOnError` |
+|---|---|---|
+| étage | — | rien : un étage n'est pas une instruction |
+| instruction (pipeline) | selon `pipefail` (08-D38) ; un étage arrêté par l'aval ne compte pas | elle-même, à sa fin |
+| `&&`, `\|\|` | 08-D7 | l'opérande de gauche est **testé** ; le dernier ne l'est pas (règle de bash) |
+| `;`, retour à la ligne | celui de la dernière instruction exécutée | chaque instruction |
+| groupe `( … )` | celui de sa dernière instruction exécutée | une erreur arrête la ligne du groupe ; le groupe finit en `ERROR`, et la règle s'applique au niveau au-dessus |
+| arrière-plan `&` | celui de la tâche, à sa fin | jamais (comme bash) |
+| affectation `$x = cmd` | celui de `cmd` | comme une instruction (comme `x=$(false)` en bash) |
+
+La règle tient en une phrase : **une instruction en `ERROR` qui n'est pas testée arrête la ligne qui la contient.**
+Si cette ligne est celle d'un groupe, le groupe finit en `ERROR` ; il est un étage d'une instruction du niveau
+au-dessus, où la même règle s'applique. L'erreur remonte jusqu'à un `&&` ou un `||` qui la teste, ou jusqu'au sommet,
+comme une exception Java remonte jusqu'au premier `catch`. `NO` n'arrête jamais rien.
+
+C'est là que powerj fait mieux que bash :
+
+```text
+$powerj.exitOnError = true
+(cd /build; mvn install; cp target/app.jar /dist) || "Build failed"
+```
+
+En bash, `set -e` est **désactivé** dans tout ce qui se trouve à gauche d'un `||` : si `cd` échoue, `mvn install`
+s'exécute quand même, dans le mauvais répertoire (un piège connu). En powerj, `cd` en erreur arrête le groupe, qui
+finit en `ERROR` ; le `||` le teste : `Build failed` s'affiche et le script continue.
+
+**Le bord d'un bloc (08-D41).** Une cmdlet reçoit un **bloc** `{ … }` ; ce bloc contient du Java, qui peut contenir un
+groupe (`{ (mvn install) }`). **Le bord du bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet
+exécute le bloc (`evaluate` ou `run`, 08-D25), récupère son statut, puis décide avec l'API commune :
+
+- `adopt(run)` : elle reprend le statut, et l'erreur continue de remonter (les branches de `if`) ;
+- `fail()` : elle répond « non » (une condition fausse) ;
+- `context.error(…)` : une erreur non bloquante, traitée par `onError` (`map` et `where`, pour un objet, 08-D26) ;
+- elle ignore le statut, et recommence (`retry`, dont seul l'abandon final est une erreur).
+
+Ce choix est décrit dans la fiche de chaque cmdlet, pas dans le moteur. Deux limites :
+
+- **ignorer un statut ne cache pas ce qui a déjà été affiché** : les lignes `[ERROR]` de `mvn` ou le message d'une
+  cmdlet se voient au moment où ils se produisent ; ignorer veut dire « je n'échoue pas à cause de ça ». Pour
+  masquer, on redirige (`> void`, 08-D36) ou on utilise `onError = SILENT` ;
+- **une cmdlet ne peut pas ignorer Ctrl+C** : l'annulation traverse le bloc et la cmdlet, quoi qu'elle décide.
+
+Le code Java d'un bloc suit les règles de Java : une exception interrompt le bloc ; il n'y a pas d'« instruction
+suivante » à empêcher, donc `exitOnError` n'agit pas **dans** le Java, seulement dans les groupes qu'il contient.
+
+**Le reste (08-D42)** :
+
+- **au prompt**, `exitOnError` arrête **la ligne**, jamais le shell (en bash, `set -e` en interactif ferme le terminal
+  à la première faute de frappe) ;
+- **le code de sortie d'un script** arrêté est celui de l'instruction qui l'a arrêté ;
+- **pour ignorer une ligne précise** : `cmd || true` (une expression Java réussit toujours : la valeur ne décide
+  jamais du succès) ;
+- **les handlers `err` (Q21) s'exécutent avant l'arrêt** : l'erreur s'affiche, le handler s'exécute, puis le script
+  s'arrête ;
+- **les blocs d'arrière-plan** (prompt, titre, handlers de fin de tâche) ne sont pas dans le déroulement du script :
+  une erreur y est affichée, sans effet sur le script ;
+- **Ctrl+C** n'est pas une erreur : il arrête toujours la ligne ou le script, quel que soit le réglage.
+
+**Mise en œuvre dans le moteur.** Pendant une commande, à chaque `context.error(…)`, le moteur consulte la politique
+de la commande (`--on-error`, sinon `onError` relevé à son démarrage) : il affiche l'erreur et continue, la garde sans
+l'afficher, ou lève une erreur bloquante. À la fin de chaque instruction, si l'issue est `ERROR`, que l'instruction
+n'est pas testée et qu'`exitOnError` vaut `true`, il lève un signal interne qui remonte les groupes jusqu'au premier
+contexte qui teste, ou jusqu'au sommet : il termine alors le script (avec le code de l'instruction) ou abandonne la
+ligne au prompt.
+
 ## 5. Comparatifs bash / PowerShell 7 / powerj
 
 ✓ = succès, ✗ = échec. « Ta règle » = « un pipeline est en succès si le dernier élément exécuté est en succès »
@@ -1467,7 +1587,9 @@ moment quelconque**, pendant que tu tapes autre chose. Et la feature 39 n'accept
 invariant unique, valable pour tous les connecteurs : **un objet émis ne se retire jamais** (§4.3, §6.4).
 *Recommandation : oui.*
 
-**Q25 — Le réglage des erreurs non bloquantes (08-D8).**
+**Q25 — Le réglage des erreurs non bloquantes (08-D8).** ✅ Décidé par 08-D39 (revue 11, §4.18) : `$powerj.onError`,
+enum `CONTINUE`, `SILENT`, `STOP`, sans effet sur les natifs ; affecté dans le profil ou l'en-tête du script
+(08-D18), pas dans `config.properties`. Texte d'origine :
 - **Nom** : `$powerj.onError`, valeurs `stop`, `continue`, `silent` (celles de `--on-error`), lu au démarrage dans
   `config.properties` (clé `on-error`), modifiable en direct (`$powerj.onError = "stop"`) ? C'est l'équivalent de
   `$ErrorActionPreference` en PowerShell. `--on-error` sur une commande l'emporte sur lui.
@@ -1548,14 +1670,12 @@ pipe, frontière natif / objets, fin de ligne). 🗣️ Te conviennent-elles ? E
   point) ; je ne le propose pas : l'indexation suffit et ressemble à Java.
   *Recommandation : l'indexation seule.*
 
-**Q31 — « Quitter à la première erreur ».** 🗣️ Trois sens possibles (§4.11) :
-- 1) une erreur non bloquante d'une cmdlet arrête le pipeline : existe déjà, `$powerj.onError = stop` ;
-- 2) un étage natif en échec arrête aussitôt les autres étages du pipeline ;
-- 3) **le script s'arrête à la première instruction en échec** non testée par `&&` ou `||` (`set -e` de bash), par
-  un réglage `$powerj.exitOnError` (nom à choisir), `false` par défaut.
-
-Lequel voulais-tu ? *Recommandation : 3)* ; 2) apporte peu (§4.11). Au prompt, 3) n'arrêterait que la ligne
-(c'est déjà le cas : les instructions qui suivent un échec ne s'exécutent que par `;`).
+**Q31 — « Quitter à la première erreur ».** ✅ Décidé (08-D39 à 08-D42), revue 11. Analyse au §4.18. Deux
+réglages, qui agissent à deux moments : `$powerj.onError` (enum `CONTINUE`, `SILENT`, `STOP`, défaut `CONTINUE`) à
+chaque erreur non bloquante pendant une commande ; `$powerj.exitOnError` (`boolean`, défaut `false`) à la fin de
+chaque instruction en `ERROR` non testée par `&&` ou `||`, jamais sur `NO`. L'erreur arrête la ligne qui la contient
+et remonte les groupes jusqu'au premier `&&` ou `||` qui la teste ; le bord d'un bloc arrête la remontée et la cmdlet
+décide. Le sens 2) (un natif en échec arrête les autres étages) n'est pas retenu. Au prompt, seule la ligne s'arrête.
 
 **Q32 — Un code entier pour toute instruction.** 🗣️ Chaque statut calcule un `code` (table du §4.11), sans le
 stocker ; `success` vaut `code == 0` ; le code d'un pipeline suit `$powerj.pipefail` ; le code de sortie de
@@ -1773,3 +1893,7 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D36 | Q43 | **`void` est une cible de redirection qui jette la sortie**, sur tous les systèmes : `> void`, `>> void`, `2> void`, `> void 2>&1`. Puits (§4.17) : `ProcessBuilder.Redirect.DISCARD` quand la sortie d'un natif ne va nulle part ailleurs (le système jette les octets, powerj ne les lit pas) ; `OutputStream.nullOutputStream()` quand powerj lit le flux de toute façon et que `void` n'en reçoit qu'une copie (`mvn clean install > void \| grep ERROR`, octets d'une cmdlet) ; les objets d'une cmdlet sont ignorés avant mise en forme. `./void` désigne un fichier nommé `void` ; `/dev/null` reste un chemin ordinaire, sans traduction. La redirection ne change pas le statut. À reporter avec les redirections. | 2026-12-24 |
 | 08-D37 | Q43 | **Une redirection avant un `\|` est un `tee`, `void` compris** (08-D11 sans exception) : l'étage suivant reçoit toujours toute la sortie. `mvn clean install > alllogs.txt \| grep ERROR` garde le journal complet ; `> void \|` est permis, sans effet, sans refus ni avertissement. À documenter comme piège pour les utilisateurs de bash (où `> /dev/null \|` ne transmet rien). | 2026-12-27 |
 | 08-D38 | Q27a | **`$powerj.pipefail` vaut `true` par défaut** : un pipeline échoue si l'un de ses étages échoue (hors étage arrêté par l'aval, Q5) ; son code est celui de la commande en erreur la plus à droite. Bash et zsh valent `false` par défaut : un utilisateur qui veut leur comportement écrit `$powerj.pipefail = false` (profil ou en-tête de script). | 2026-12-27 |
+| 08-D39 | Q31, Q25 | **Deux réglages** : `$powerj.onError` (enum `CONTINUE`, `SILENT`, `STOP` ; défaut `CONTINUE` ; `--on-error` l'emporte ; lu au démarrage de chaque commande) décide à chaque erreur non bloquante d'une cmdlet ; `$powerj.exitOnError` (`boolean`, défaut `false`) décide à la fin de chaque instruction. `SILENT` : erreur non affichée, gardée dans `$?.errors`, l'instruction n'échoue pas à cause d'elle. `STOP` : la première erreur non bloquante devient bloquante. `onError` est sans effet sur les natifs et les expressions Java. La décision appartient au moteur : une cmdlet signale (`context.error`, exception, `fail()`), elle ne lit aucun des deux réglages. | 2026-12-28 |
+| 08-D40 | Q31 | **Une instruction en `ERROR` qui n'est pas testée arrête la ligne qui la contient** (si `exitOnError` vaut `true`). Est testé l'opérande de gauche d'un `&&` ou d'un `\|\|` ; le dernier opérande ne l'est pas. Une ligne de groupe arrêtée met le groupe en `ERROR`, et la règle s'applique au niveau au-dessus : l'erreur remonte jusqu'au premier `&&` ou `\|\|` qui la teste, ou jusqu'au sommet. `NO` n'arrête jamais rien. Un étage n'est pas jugé seul : seul le pipeline entier l'est, à sa fin. | 2026-12-28 |
+| 08-D41 | Q31 | **Le bord d'un bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet qui exécute le bloc récupère son statut et décide (`adopt`, `fail()`, `context.error(…)`, ou l'ignorer), selon sa fiche. Ignorer un statut ne cache pas ce qui a été affiché ; une cmdlet ne peut pas ignorer Ctrl+C. Dans le code Java d'un bloc, seules les règles de Java s'appliquent. | 2026-12-28 |
+| 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C arrête toujours. | 2026-12-28 |
