@@ -1367,13 +1367,15 @@ Points ouverts :
 
 - **Streaming** : un objet émis passe à l'étage suivant aussitôt ; un groupe placé dans un pipe ne rassemble pas sa
   sortie (Q11).
-- **Un objet émis ne se retire jamais** : ni par un échec plus loin dans la chaîne, ni par un repli (Q24).
+- **Un objet émis ne se retire jamais** (08-D53) : ni un échec, ni un repli, ni une erreur bloquante, ni un arrêt par
+  l'aval, ni Ctrl+C ne reprend ce qui a déjà été affiché ou transmis à l'étage suivant. C'est ce qui rend le
+  streaming possible : powerj ne garde jamais d'objets en réserve « au cas où ».
 - **Pas de rejeu** : un objet consommé ne revient jamais ; un repli ne reçoit jamais d'objet du pipe (08-D9).
 - **Arrêt par l'aval** : quand un étage ne veut plus d'objets (`first`, fin d'un natif), tout ce qui est à sa gauche,
   groupe compris, est arrêté ; ce qui restait à exécuter dans le groupe ne s'exécute pas ; rien de cela n'est un
   échec (Q13).
-- **Erreur bloquante** dans un étage : tous les étages du pipeline sont arrêtés ; le pipeline échoue avec le statut de
-  cet étage (Q14).
+- **Erreur bloquante** dans un étage : tous les étages du pipeline sont arrêtés, l'aval ne termine pas sur ce qu'il a
+  reçu ; le pipeline échoue avec le statut de cet étage (08-D52).
 - **Piège documenté** : dans `(A || B) | C`, `C` voit la sortie partielle de `A` puis celle de `B`.
 
 Règles que je propose d'ajouter (revue 2, Q29) :
@@ -1694,7 +1696,8 @@ moment quelconque**, pendant que tu tapes autre chose. Et la feature 39 n'accept
 
 *Recommandation : a)* pour la v2 ; b) pourra venir avec la feature 39 si on ouvre l'arrière-plan aux cmdlets.
 
-**Q24 — Reformulation de la règle de `&&`.** 🗣️ Remplacer « ne coupe pas ce qui a déjà été émis en aval » par un
+**Q24 — Reformulation de la règle de `&&`.** ✅ Décidé (08-D53), revue 11 : la phrase est retirée de la règle de
+`&&` ; l'invariant est posé une fois au §6.4, étendu à l'erreur bloquante, à l'arrêt par l'aval et à Ctrl+C. Remplacer « ne coupe pas ce qui a déjà été émis en aval » par un
 invariant unique, valable pour tous les connecteurs : **un objet émis ne se retire jamais** (§4.3, §6.4).
 *Recommandation : oui.*
 
@@ -2056,3 +2059,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D50 | Q5 | **Option commune `--drain`**, gérée par le moteur comme `--on-error` : quand la cmdlet appelle `stopInput()`, le moteur continue de lire l'amont et jette le reste au lieu de fermer le tube ; l'amont va au bout, et son code compte (il n'est plus « arrêté par l'aval »). `myCommand \| first 5 --drain`. Équivalent de `Select-Object -First 5 -Wait` en PowerShell. À reporter dans la feature des options communes et dans FR-68b. | 2026-12-28 |
 | 08-D51 | Q27c | **Un étage arrêté par l'aval (08-D49) ne compte pas comme un échec, que `pipefail` vaille `true` ou `false`.** Avec `--drain` (08-D50), l'amont n'est pas arrêté par l'aval : son code compte. | 2026-12-28 |
 | 08-D52 | Q14 | **Une erreur bloquante dans un étage (groupe compris) arrête tous les étages du pipeline** ; l'aval ne termine pas sur ce qu'il a reçu (`sort`, `count` n'affichent rien) ; ce qui a déjà été affiché reste affiché ; le pipeline finit en `ERROR` avec le statut de cet étage. Un natif au code non nul n'est pas une erreur bloquante : l'aval reçoit la fin du flux, puis `pipefail` décide. | 2026-12-28 |
+| 08-D53 | Q24 | **Un objet émis ne se retire jamais**, invariant posé une seule fois (§6.4) à la place de la phrase « `&&` ne coupe pas ce qui a déjà été émis en aval » : ni un échec, ni un repli, ni une erreur bloquante, ni un arrêt par l'aval, ni Ctrl+C ne reprend ce qui a déjà été affiché ou transmis à l'étage suivant. | 2026-12-28 |
