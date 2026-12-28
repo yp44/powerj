@@ -1730,7 +1730,7 @@ Ce qui est retenu (revue 11) :
 
 ### Questions nées de la revue 2
 
-**Q27 — Le réglage `$powerj.pipefail`.** 🟡 Décidé (08-D12, 08-D17, 08-D38), reste Q27c : le réglage existe, affecté dans le profil ou en
+**Q27 — Le réglage `$powerj.pipefail`.** ✅ Décidé (08-D12, 08-D17, 08-D38, 08-D51) : le réglage existe, affecté dans le profil ou en
 direct (08-D18) ; `false` = code de la commande la plus à droite, `true` = code de la commande en
 erreur la plus à droite. Ma réserve (la même ligne a deux sens selon la configuration de celui qui l'exécute) est levée
 pour les scripts par 08-D17 : un script ne dépend plus de la configuration de celui qui l'exécute. Restent :
@@ -1754,7 +1754,8 @@ pour les scripts par 08-D17 : un script ne dépend plus de la configuration de c
   `$powerj.pipefail`, y compris une valeur changée en direct : c'est le but de `source`.
   *Recommandation : b).* Même question pour `$powerj.onError` (Q25). La règle générale est proposée en Q33.
   ✅ **Décidé (08-D17)** : b). Un script part des valeurs par défaut et règle lui-même ce dont il a besoin.
-- **Q27c — arrêt par l'aval** : l'exception de Q5 vaut dans les deux modes. *Recommandation : oui.*
+- **Q27c — arrêt par l'aval** ✅ Décidé (08-D51), revue 11 : l'exception de Q5 (08-D49) vaut dans les deux modes de
+  `pipefail` ; avec `--drain` (08-D50), l'amont n'est pas arrêté par l'aval et son code compte.
 
 **Q28 — `if` avec `--then` et `--else`.** ✅ Décidé (08-D19), revue 7 : oui aux quatre points. Analyse au §4.7.
 - Forme : `if { condition } [--then { … }] [--else { … }]`, la condition étant aussi `--condition` / `-c` ; les
@@ -2042,3 +2043,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D48 | Q32 | **Toute instruction a un code entier, calculé à partir de son statut** (jamais stocké) : 0 succès ; natif, son code (0 s'il a été arrêté par l'aval) ; `NO` 1 (ou `n` avec `fail(n)`) ; `ERROR` 2 (ou le code de `Error`) ; pipeline selon `pipefail` ; `Started` 0 ; `Cancelled` 130 ; erreur de syntaxe 2. **Code de sortie d'un script ou de `powerj -c`** : celui de sa dernière instruction exécutée, `n` avec `exit n`, celui de l'instruction fautive s'il est arrêté par `exitOnError`, 2 pour une erreur de syntaxe. Le code ne remplace pas le détail du statut. | 2026-12-28 |
 | 08-D49 | Q5 | **Un étage qui se termine après que l'étage suivant s'est terminé n'est jamais en échec à cause de son code de sortie** (toutes plateformes, quel que soit le code : 141, 1, autre). Vers une cmdlet, après `stopInput()`, powerj ferme son bout du tube. Un producteur qui ne se termine pas une fois le tube fermé est arrêté de force après `$powerj.killGracePeriod`. | 2026-12-28 |
 | 08-D50 | Q5 | **Option commune `--drain`**, gérée par le moteur comme `--on-error` : quand la cmdlet appelle `stopInput()`, le moteur continue de lire l'amont et jette le reste au lieu de fermer le tube ; l'amont va au bout, et son code compte (il n'est plus « arrêté par l'aval »). `myCommand \| first 5 --drain`. Équivalent de `Select-Object -First 5 -Wait` en PowerShell. À reporter dans la feature des options communes et dans FR-68b. | 2026-12-28 |
+| 08-D51 | Q27c | **Un étage arrêté par l'aval (08-D49) ne compte pas comme un échec, que `pipefail` vaille `true` ou `false`.** Avec `--drain` (08-D50), l'amont n'est pas arrêté par l'aval : son code compte. | 2026-12-28 |
