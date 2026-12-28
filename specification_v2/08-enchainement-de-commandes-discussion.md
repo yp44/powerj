@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 11 intégrées (2026-12-23) |
+| **Statut** | 🗣️ En discussion — revues 1 à 11 intégrées (2026-12-28) |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
