@@ -1328,6 +1328,8 @@ public sealed interface ExecutionStatus {
     /** Code entier, calculé selon la table du §4.11 (Q32). */
     int code();
     default boolean success() { return code() == 0; }
+    /** SUCCESS, NO ou ERROR (08-D31) : ce que regardent l'affichage, exitOnError, err et onError. */
+    Outcome outcome();
 
     /** Commande native. */
     record Native(String command, int exitCode, boolean stoppedByDownstream) implements ExecutionStatus {
@@ -1578,9 +1580,37 @@ connecteur (`A || B` : `B` ne s'exécute pas comme repli) ; `$?` est le statut `
 bash au prompt.
 *Recommandation : oui (feature 03).*
 
-**Q20 — `$?` lu pendant une instruction.** 🗣️ Dans `A && where { … $? … }`, ou dans un bloc d'étage, `$?` est le
-statut de l'instruction **précédente**, figé pendant toute l'instruction en cours.
-*Recommandation : oui.*
+**Q20 — `$?` lu pendant une instruction.** ✅ Décidé (08-D47), revue 11. **`$?` est le statut de la dernière
+instruction terminée**, comme dans bash, zsh et dash (vérifié : `false || echo $?` → 1 ;
+`(exit 3) && true || echo $?` → 3 ; `false; true | echo $?` → 1) ; fish (`$status`) et PowerShell 7 font de même.
+
+- **Dans un pipeline**, `$?` est figé au statut de l'instruction précédente : le pipeline en cours n'est pas terminé.
+  `A; B | where { $?.success }` lit le statut de `A` pour chaque objet.
+- **Après `&&` ou `||`**, c'est le statut de l'opérande de gauche, qui vient de se terminer :
+  `A || "A a échoué : code " + $?.code`.
+- **Dans une branche de `if`**, c'est le statut de la condition (08-D34).
+- **Dans un bloc, `$?` est local** : il démarre au statut du dehors (les trois règles ci-dessus) et suit les groupes
+  exécutés dans ce bloc : `ls *.txt | map { (grep -q TODO $_.path); $?.success }` donne `true` ou `false` pour chaque
+  fichier. Rien n'est visible au dehors : la cmdlet récupère le statut du bloc (08-D41). Un `$?` global ferait courir
+  deux étages, ou deux exécutions parallèles du même bloc, l'un sur le statut de l'autre.
+
+**Réalisation.** `$?` est une variable automatique en lecture seule (D-12), pas une propriété de `$powerj` : le moteur
+la cherche dans le **contexte d'exécution** du code qui la lit. Chaque exécution d'un bloc reçoit sa propre case, qui
+contient au départ une référence vers le statut du dehors. Comme un `ExecutionStatus` est immuable (08-D3), copier
+revient à copier une référence, et un groupe ne modifie pas un statut : il remplace la référence dans la case du bloc.
+En Java, c'est le rôle de `ScopedValue` (finalisé en Java 25, la version du projet) :
+
+```java
+static final ScopedValue<StatusCell> STATUS = ScopedValue.newInstance();
+// à chaque exécution d'un bloc :
+ScopedValue.where(STATUS, new StatusCell(outerStatus)).run(() -> block.body(current));
+// lire $? : STATUS.get().value() ; un groupe dans le bloc : STATUS.get().set(groupStatus)
+```
+
+La liaison ne vaut que pendant l'exécution du bloc, sur le thread qui l'exécute (threads virtuels compris), et rien
+ne reste après, contrairement à un `ThreadLocal`. Le sous-shell `$( … )` de la v1 (FR-83) suit déjà ce principe : il
+copie `$?` au démarrage et enregistre le sien pendant qu'il tourne. Les blocs d'arrière-plan (prompt, titre) lisent
+`p.status` dans `PromptContext` (08-D22).
 
 **Q21 — Handlers `err` (feature 10).** 🗣️ Une ligne échoue quand sa dernière instruction exécutée a échoué, sauf si
 un `&&` ou un `||` après elle l'a testée ; les handlers reçoivent le statut. Une valeur `false` ne fait jamais
@@ -1944,3 +1974,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
 | 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
 | 08-D46 | Q6 | **Le tableau du §5.2 est validé**, mis à jour avec 08-D31, 08-D39 et 08-D45. **08-D6 est gardé** contre la lecture que suggérait 08-D43 : `&` met en arrière-plan l'instruction (le pipeline) qui le précède, et termine la chaîne comme `;` ; `A && B &` lance `A` au premier plan puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan. Le message d'aide de `&` signale l'écart avec bash. | 2026-12-28 |
+| 08-D47 | Q20 | **`$?` est le statut de la dernière instruction terminée** (comme bash) : figé au statut de l'instruction précédente dans un pipeline ; statut de l'opérande de gauche après `&&` ou `\|\|` ; statut de la condition dans une branche de `if`. **Dans un bloc, `$?` est local** : il démarre au statut du dehors et suit les groupes exécutés dans ce bloc, sans rien rendre visible au dehors (réalisation : `ScopedValue`, une case par exécution de bloc). L'esquisse du §6.3 reçoit `outcome()` (08-D31). | 2026-12-28 |
