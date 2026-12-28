@@ -1408,7 +1408,8 @@ document est supprimé.
 
 ### Grammaire
 
-**Q1 — Priorité et associativité.** 🗣️ Du plus fort au plus faible : `( … )`, `|` (et redirections), affectation,
+**Q1 — Priorité et associativité.** ✅ Décidé (08-D43), revue 11, avec les deux points sur les erreurs de syntaxe.
+Rappel : `$a = A || B && C` se lit `(($a = A) || B) && C` (08-D5) ; `$a = (A || B && C)` capte toute la chaîne. Du plus fort au plus faible : `( … )`, `|` (et redirections), affectation,
 `&&` = `||` (de gauche à droite), puis `;` = `&` = saut de ligne.
 - **Pourquoi cet ordre** : c'est celui de bash, de zsh et de PowerShell 7, donc aucune surprise ; et il fait du
   pipeline l'unité que les connecteurs combinent, ce qui est la lecture naturelle de `A | B && C`.
@@ -1897,3 +1898,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D40 | Q31 | **Une instruction en `ERROR` qui n'est pas testée arrête la ligne qui la contient** (si `exitOnError` vaut `true`). Est testé l'opérande de gauche d'un `&&` ou d'un `\|\|` ; le dernier opérande ne l'est pas. Une ligne de groupe arrêtée met le groupe en `ERROR`, et la règle s'applique au niveau au-dessus : l'erreur remonte jusqu'au premier `&&` ou `\|\|` qui la teste, ou jusqu'au sommet. `NO` n'arrête jamais rien. Un étage n'est pas jugé seul : seul le pipeline entier l'est, à sa fin. | 2026-12-28 |
 | 08-D41 | Q31 | **Le bord d'un bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet qui exécute le bloc récupère son statut et décide (`adopt`, `fail()`, `context.error(…)`, ou l'ignorer), selon sa fiche. Ignorer un statut ne cache pas ce qui a été affiché ; une cmdlet ne peut pas ignorer Ctrl+C. Dans le code Java d'un bloc, seules les règles de Java s'appliquent. | 2026-12-28 |
 | 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C arrête toujours. | 2026-12-28 |
+| 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne. Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
