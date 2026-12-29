@@ -2390,6 +2390,13 @@ regroupement (08-D4) ; `(A | B | C) || D` exécute `D` si le groupe finit en éc
 Bash : chaque étage est un sous-shell, `cd` et `exit` y sont sans effet sur le shell. PowerShell (documenté, non
 vérifié ici) : tout tourne dans le même espace, `exit` dans un étage termine le script.
 
+**Q60 — Une commande `export` pour sortir une variable d'un `$( … )` ?** ✅ Décidé (08-D85) : non. Le nom tromperait
+(en bash, `export` met une variable dans l'environnement des processus enfants, il ne la fait jamais remonter d'un
+sous-shell) ; une porte de sortie casserait la garantie de `$( … )`, et, `&` partageant la même copie, écrirait une
+variable du parent à un moment quelconque (ce qu'évite 08-D59). Le besoin est couvert : la sortie comme valeur
+(`$version = $(cd build && mvn -q …)`), un objet pour plusieurs valeurs (`$r = $( … ; [version: $v, ok: $?.success] )`),
+ou `( … )` quand tout doit changer le shell. Pourra venir plus tard, sous un autre nom, si un vrai cas l'exige.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2478,3 +2485,4 @@ vérifié ici) : tout tourne dans le même espace, `exit` dans un étage termine
 | 08-D82 | Q57 | **`$( … )` est un groupe isolé** : permis partout où `( … )` l'est (premier étage, après un `\|`, argument, affectation, arrière-plan), avec les mêmes règles (08-D7, 08-D55 à 08-D58) ; seule différence, il travaille sur une copie **non profonde** de l'état (variables, répertoire courant, environnement, réglages) : les références sont copiées, pas les objets ; réaffecter une variable dedans ne se voit pas après, modifier l'objet qu'elle désigne, si. `exit n` dedans termine le sous-shell, pas le shell. Sa sortie n'est jamais exécutée comme une commande (écart avec bash). Remplace FR-83 (v1). | 2026-12-29 |
 | 08-D83 | Q58 | **L'état du shell est copié par valeur, les objets de l'utilisateur sont partagés** : `$( … )` et `&` copient le répertoire courant, l'environnement, les liaisons des variables et les réglages de `$powerj` ; un objet mis dans une variable est partagé. Précise 08-D59 et 08-D82. | 2026-12-29 |
 | 08-D84 | Q59 | **`cd` et `exit` dans un étage d'un pipeline agissent sur le shell** (un groupe est le même shell, 08-D4) : `cd` change le répertoire sans toucher les étages déjà lancés ; `exit n` arrête tous les étages puis termine le shell avec le code `n`. `$( … )` pour un étage sans effet sur le shell. | 2026-12-29 |
+| 08-D85 | Q60 | **Pas de commande `export` en v2** pour faire sortir une variable d'un `$( … )` : la sortie comme valeur, un objet pour plusieurs valeurs, ou `( … )` couvrent le besoin. | 2026-12-29 |
