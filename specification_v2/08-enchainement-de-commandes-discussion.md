@@ -1377,7 +1377,7 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 | Cmdlet, commande interne | aucune erreur affichée ni levée (08-D39 : une erreur `SILENT` ne compte pas), et pas de `fail()` |
 | Expression Java | aucune exception ; la valeur ne compte pas, `false` compris |
 | `if { … }` | sans branche exécutée : la condition rend `true` ; sinon, celui de la branche exécutée (§4.7) ; une condition qui plante donne `ERROR`, sans branche (08-D29) |
-| Pipeline | `pipefail` à `true` (défaut, 08-D38) : tous les étages réussissent, sauf ceux arrêtés par l'aval (08-D49) ; sinon, statut de l'étage en `ERROR` le plus à droite, à défaut de l'étage en `NO` le plus à droite (08-D76) ; à `false` : le dernier étage |
+| Pipeline | `pipefail` à `true` (défaut, 08-D38) : tous les étages réussissent, sauf ceux arrêtés par l'aval (08-D49) ou à cause de l'erreur bloquante d'un autre étage (08-D86) ; sinon, statut de l'étage en `ERROR` le plus à droite, à défaut de l'étage en `NO` le plus à droite (08-D76) ; à `false` : le dernier étage |
 | Affectation `$x = P` | celui de `P` ; échec si l'affectation est refusée (D-12). En `NO` ou `ERROR`, `$x` reçoit ce que `P` a émis, même partiel, et `null` s'il n'a rien émis ; sur Ctrl+C, `$x` garde sa valeur d'avant (08-D77) |
 | `A && B` | celui de `A` si `A` échoue (`B` ne s'exécute pas), sinon celui de `B` (08-D7) |
 | `A \|\| B` | celui de `A` si `A` réussit, sinon celui de `B` (08-D7) |
@@ -2397,6 +2397,13 @@ variable du parent à un moment quelconque (ce qu'évite 08-D59). Le besoin est 
 (`$version = $(cd build && mvn -q …)`), un objet pour plusieurs valeurs (`$r = $( … ; [version: $v, ok: $?.success] )`),
 ou `( … )` quand tout doit changer le shell. Pourra venir plus tard, sous un autre nom, si un vrai cas l'exige.
 
+**Q61 — Les étages arrêtés par une erreur bloquante.** ✅ Décidé (08-D86) : 08-D52 donne au pipeline le statut de
+l'étage fautif, 08-D76 celui de l'`ERROR` la plus à droite. Dans `ls -r | map { Files.size($_.path) } | ^sort -n`,
+`map` plante, powerj arrête `^sort`, qui meurt d'un signal (143, `ERROR` par 08-D73) et deviendrait l'`ERROR` la plus
+à droite. Règle : **un étage arrêté par powerj parce qu'un autre étage a levé une erreur bloquante ne compte pas**,
+comme un étage arrêté par l'aval (08-D49) ; son statut reste dans `$?.stages`, il ne décide pas de l'issue. Le
+pipeline prend le statut de l'étage fautif.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2486,3 +2493,4 @@ ou `( … )` quand tout doit changer le shell. Pourra venir plus tard, sous un a
 | 08-D83 | Q58 | **L'état du shell est copié par valeur, les objets de l'utilisateur sont partagés** : `$( … )` et `&` copient le répertoire courant, l'environnement, les liaisons des variables et les réglages de `$powerj` ; un objet mis dans une variable est partagé. Précise 08-D59 et 08-D82. | 2026-12-29 |
 | 08-D84 | Q59 | **`cd` et `exit` dans un étage d'un pipeline agissent sur le shell** (un groupe est le même shell, 08-D4) : `cd` change le répertoire sans toucher les étages déjà lancés ; `exit n` arrête tous les étages puis termine le shell avec le code `n`. `$( … )` pour un étage sans effet sur le shell. | 2026-12-29 |
 | 08-D85 | Q60 | **Pas de commande `export` en v2** pour faire sortir une variable d'un `$( … )` : la sortie comme valeur, un objet pour plusieurs valeurs, ou `( … )` couvrent le besoin. | 2026-12-29 |
+| 08-D86 | Q61 | **Un étage arrêté par powerj à cause de l'erreur bloquante d'un autre étage ne compte pas** dans l'issue du pipeline (comme un étage arrêté par l'aval) ; son statut reste dans `$?.stages`. Le pipeline prend le statut de l'étage fautif (08-D52). | 2026-12-29 |
