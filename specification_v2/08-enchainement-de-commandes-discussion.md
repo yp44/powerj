@@ -1663,7 +1663,7 @@ après `$powerj.killGracePeriod`.
 
 **Q16 — Affectation et chaînes.** ✅ Décidé (08-D5).
 
-**Q17 — Redirections.** 🗣️ Tableau au §5.3, ta proposition discutée au §4.9.
+**Q17 — Redirections.** ✅ Tableau au §5.3, ta proposition discutée au §4.9.
 - **Q17a — portée d'une redirection finale** ✅ :
   - a) **Le pipeline qu'elle termine** (bash, PowerShell) : `A && B > f` redirige `B` seul ; `(A && B) > f` redirige
     les deux.
@@ -1707,8 +1707,14 @@ après `$powerj.killGracePeriod`.
      tout autre type est une erreur (`redirection target must be a String, a Path or a File`). Un chemin relatif se
      résout par rapport au répertoire courant du shell au démarrage du pipeline.
   5. La forme des erreurs d'une cmdlet dans `2>&1` reste à la feature 29.
-- **Q17d — fichier d'un étage arrêté par l'aval** : dans `git log > log.txt | first 5`, `log.txt` ne contient que ce
+- **Q17d — fichier d'un étage arrêté par l'aval** ✅ : dans `git log > log.txt | first 5`, `log.txt` ne contient que ce
   que `git` a émis avant d'être arrêté. *Recommandation : oui, et le documenter.*
+
+  ✅ Décidé (08-D62), revue 11 : oui, sans exception (08-D37 avait écarté qu'une redirection empêche l'arrêt par
+  l'aval). `log.txt` contient plus que 5 lignes (`git` écrit par blocs, le tube a un tampon), moins que le journal
+  complet, et une longueur qui varie d'une exécution à l'autre. Bash fait pareil : dans
+  `git log | tee log.txt | head -5`, `tee` meurt de `SIGPIPE` et `log.txt` reste incomplet. On documente le piège et
+  la solution : `git log > log.txt | first 5 --drain` (08-D50) laisse `git` aller au bout ; `log.txt` est complet.
 
 **Q18 — Négation.** ✅ Décidé (08-D44), revue 11. Pas de `! cmd` comme en bash : `!` en début de ligne reste
 l'expansion d'historique (feature 13).
@@ -2184,3 +2190,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D59 | Q23 | **Ce qui part en arrière-plan (`&`) travaille sur une copie de l'état du shell**, comme `$( … )` et comme bash : `(cd build && make) &` ne change pas le répertoire du shell ; une affectation y est perdue à la fin. Un groupe en arrière-plan peut contenir des cmdlets, et une cmdlet seule peut être mise en arrière-plan ; leur sortie s'affiche dans le terminal en texte. À reporter dans la feature 39. | 2026-12-28 |
 | 08-D60 | Q17a | **Une redirection porte sur le pipeline qu'elle termine** (comme bash et PowerShell, et comme le veut la priorité de 08-D43) : `A && B > f` redirige `B` seul ; `(A && B) > f` redirige les deux. | 2026-12-28 |
 | 08-D61 | Q17c | **`2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent.** `$x = A > f` : `f` reçoit le texte, `$x` les objets (à documenter, bash et PowerShell laissent la variable vide). **Les fichiers d'un pipeline sont ouverts avant le lancement de son premier étage** ; si l'un ne s'ouvre pas, aucun étage ne démarre. La cible est évaluée une fois, au démarrage de son pipeline (après les instructions qui le précèdent). Elle est une `String`, un `Path` ou un `File` (ou `void`) ; un chemin relatif se résout par rapport au répertoire courant du shell. | 2026-12-29 |
+| 08-D62 | Q17d | **Le fichier d'un étage arrêté par l'aval ne contient que ce que l'étage a écrit avant d'être arrêté** (`git log > log.txt \| first 5`), comme `tee` en bash. Documenté, avec la solution : `--drain` (08-D50) laisse l'étage aller au bout. | 2026-12-29 |
