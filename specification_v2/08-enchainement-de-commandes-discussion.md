@@ -190,8 +190,8 @@ Les points réglés par la revue 1 sont marqués **→ Réglé** ou **→ Répon
    complète sera rédigée une fois toutes les règles à plat.
 6. **Le groupe `( … )` change de nature.**
    - contenu et ambiguïté avec les parenthèses d'expression : **→ Réglé** (08-D55) ;
-   - état partagé : **→ Réglé**, un `cd` dans un groupe change le répertoire du shell ; seul `$( … )` travaille sur une
-     copie (08-D4) ;
+   - état partagé : **→ Réglé**, un `cd` dans un groupe change le répertoire du shell ; seuls `$( … )` et une tâche en
+     arrière-plan travaillent sur une copie (08-D4, 08-D59, 08-D82) ;
    - streaming ou collecte : **→ Réglé**, streaming (08-D56) ;
    - à droite d'un `|` : **→ Réglé**, refusé s'il contient `&&`, `||` ou `;` (08-D57) ;
    - en arrière-plan : **→ Réglé**, sur une copie de l'état (08-D59).
@@ -1952,7 +1952,8 @@ le refusait aussi.
 - **powerj** : une copie de l'état, dans le même processus, comme `$( … )` (pas de processus à lancer, pas de
   sérialisation). Au premier plan, un groupe partage l'état (08-D4) ; en arrière-plan, il travaille sur une copie,
   parce qu'il tourne en même temps que l'utilisateur. Une affectation y est perdue à la fin, comme en bash :
-  `$x = A &` est permis et sans effet (comme `> void |`, 08-D37). Le groupe
+  `$x = A &` est permis et sans effet (comme `> void |`, 08-D37). La copie est non profonde (08-D83) : un objet partagé
+  peut être modifié par la tâche pendant que le premier plan l'utilise (course documentée, comme 08-D24). Le groupe
   peut contenir des cmdlets, dont la sortie s'affiche dans le terminal en texte, comme celle d'un natif en
   arrière-plan ; une cmdlet seule (`ls -r / &`), que la v1 refuse, est autorisée aussi, par cohérence.
 
@@ -2355,6 +2356,10 @@ partage l'état ; en powerj, `( … )` partage (08-D4) et `$( … )` isole. Cons
   ```
 
   Une copie profonde serait coûteuse et souvent impossible (une connexion, un fichier ouvert ne se copient pas) ;
+- **l'état du shell est copié par valeur, les objets de l'utilisateur sont partagés** (08-D83) : le répertoire courant,
+  l'environnement, les liaisons des variables (quelle variable désigne quel objet) et les **réglages de `$powerj`**
+  sont copiés par le moteur ; un objet mis dans une variable (`$list`) est partagé. `$( $powerj.pipefail = false )`
+  ne change donc rien après, `$( $list.add("x") )` si ;
 - **au milieu d'un pipe, l'isolation protège** : un `( … )` qui écrit une variable pendant que d'autres étages tournent
   crée une course (08-D24) ; un `$( … )` écrit dans sa copie ;
 - **`exit n` dedans** termine le sous-shell avec le code `n`, pas le shell, comme `(exit 3)` en bash ;
@@ -2369,6 +2374,22 @@ l'interdire après un `|`. Elle reprenait le modèle de la v1 (FR-83) sans le re
 usages comme valeur (argument, affectation) sont couverts par la règle générale d'un groupe utilisé comme valeur
 (08-D56).
 
+**Q58 — Ce que copie `$( … )`.** ✅ Décidé (08-D83) : 08-D82 copiait « les réglages de `$powerj` » avec une copie non
+profonde, alors que `$powerj` désigne un objet, qui serait partagé. Règle : **l'état du shell est copié par valeur**
+(répertoire courant, environnement, liaisons des variables, réglages de `$powerj`) ; **les objets de l'utilisateur
+sont partagés**. Vaut pour `$( … )` et pour une tâche en arrière-plan (08-D59).
+
+**Q59 — `cd` ou `exit` comme étage d'un pipeline.** ✅ Décidé (08-D84) : `( … )` est le même shell, un simple
+regroupement (08-D4) ; `(A | B | C) || D` exécute `D` si le groupe finit en échec. Dans un étage :
+
+- **`cd`** change le répertoire du shell ; les étages déjà lancés ne sont pas touchés, ils ont résolu leurs chemins au
+  démarrage (08-D61) ;
+- **`exit n`** arrête tous les étages, comme une erreur bloquante (08-D52), puis termine le shell avec le code `n` ;
+- pour qu'un étage n'ait aucun effet sur le shell : `$( … )`.
+
+Bash : chaque étage est un sous-shell, `cd` et `exit` y sont sans effet sur le shell. PowerShell (documenté, non
+vérifié ici) : tout tourne dans le même espace, `exit` dans un étage termine le script.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2376,7 +2397,7 @@ usages comme valeur (argument, affectation) sont couverts par la règle généra
 | 08-D1 | Q2 | **La valeur d'une expression ne décide jamais du succès** (règle d'or) : `Files.exists(p) \|\| mkdir build` ne crée jamais le dossier. Pas de structure de contrôle (D-05) : une **commande** transforme une condition Java en succès ou échec, `if { Files.exists(p) } \|\| mkdir build` (nom : `if`, 08-D19 ; cmdlet intégrée, 08-D23). | 2026-12-19 |
 | 08-D2 | Q7 | **`$?` contient le statut d'exécution** (un objet), et `$?.success` le booléen : `$powerj.prompt` écrit `$?.success ? "" : "✗ "`. | 2026-12-19 |
 | 08-D3 | Q8 | **Le statut est conçu pour qu'aucun état incohérent ne soit possible.** Il garde la liste des erreurs d'une cmdlet, et couvre aussi les commandes internes et l'affectation. | 2026-12-19 |
-| 08-D4 | Q10 | **Un groupe `( … )` partage l'état du shell** : un `cd` dans un groupe change le répertoire courant du shell. Seul le sous-shell `$( … )` travaille sur une copie. | 2026-12-19 |
+| 08-D4 | Q10 | **Un groupe `( … )` partage l'état du shell** : un `cd` dans un groupe change le répertoire courant du shell. Seul le sous-shell `$( … )` travaille sur une copie (et une tâche en arrière-plan, 08-D59 ; copie non profonde, 08-D83). | 2026-12-19 |
 | 08-D5 | Q16 | **`$x = A && B` affecte la sortie de `A`, puis exécute `B`** ; `$x = (A && B)` affecte la sortie de `A` et celle de `B`. (PowerShell 7 affecte toute la chaîne.) | 2026-12-19 |
 | 08-D6 | Q15 | **`&` porte sur le pipeline qui le précède** : `A && B &` met `B` seul en arrière-plan ; `(A && B) &` met tout le groupe en arrière-plan. (Bash et PowerShell mettent toute la chaîne.) Suite : Q23, réglée par 08-D59 ; confirmé par 08-D46. | 2026-12-19 |
 | 08-D7 | Q6 | **Quand `B` ne s'exécute pas, `$?` est le statut de `A`** : `A(✗) && B` et `A(✓) \|\| B`. **Un groupe a le statut de sa dernière instruction exécutée** : `(A && B \| C)` réussit si `A` et `B \| C` réussissent. | 2026-12-19 |
@@ -2431,7 +2452,7 @@ usages comme valeur (argument, affectation) sont couverts par la règle généra
 | 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`). Une commande utilisée comme condition affiche sa sortie (08-D33). Lire un fichier en entier avant de le réécrire se fait avec `collect`. Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
 | 08-D57 | Q12 | **Un groupe qui contient `&&`, `\|\|` ou `;` ne peut pas recevoir de pipe** (erreur de syntaxe, comme PowerShell) ; `A \| (B \| C)` reste permis. Le message propose la réécriture qui fait entrer dans le groupe tout ce qui est à sa gauche : `X \| (B \|\| C) \| Y` → `(X \| B \|\| C) \| Y`. En fin de ligne, `A \| B \|\| C` suffit. | 2026-12-28 |
 | 08-D58 | Q13 | **Un groupe à gauche d'un `\|` est arrêté en entier quand l'aval ne veut plus d'objets** : dans `(A && B) \| first 1`, `A` est arrêté (tube fermé, arrêt forcé après `$powerj.killGracePeriod` pour un natif), `B` ne s'exécute pas, et le pipeline réussit avec le statut de `first` (08-D49, 08-D51, 08-D54). Avec `--drain`, le groupe va au bout et son statut compte (08-D50). | 2026-12-28 |
-| 08-D59 | Q23 | **Ce qui part en arrière-plan (`&`) travaille sur une copie de l'état du shell**, comme `$( … )` et comme bash : `(cd build && make) &` ne change pas le répertoire du shell ; une affectation y est perdue à la fin (`$x = A &` est permis et sans effet, comme `x=$(cmd) &` en bash ; précisé revue 11). Un groupe en arrière-plan peut contenir des cmdlets, et une cmdlet seule peut être mise en arrière-plan ; leur sortie s'affiche dans le terminal en texte. À reporter dans la feature 39. | 2026-12-28 |
+| 08-D59 | Q23 | **Ce qui part en arrière-plan (`&`) travaille sur une copie de l'état du shell**, comme `$( … )` et comme bash : `(cd build && make) &` ne change pas le répertoire du shell ; une affectation y est perdue à la fin (`$x = A &` est permis et sans effet, comme `x=$(cmd) &` en bash ; précisé revue 11). La copie est celle de `$( … )`, non profonde (08-D83) : un objet partagé peut être modifié par la tâche pendant que le premier plan l'utilise, ce qui est documenté comme en 08-D24. Un groupe en arrière-plan peut contenir des cmdlets, et une cmdlet seule peut être mise en arrière-plan ; leur sortie s'affiche dans le terminal en texte. À reporter dans la feature 39. | 2026-12-28 |
 | 08-D60 | Q17a | **Une redirection porte sur le pipeline qu'elle termine** (comme bash et PowerShell, et comme le veut la priorité de 08-D43) : `A && B > f` redirige `B` seul ; `(A && B) > f` redirige les deux. | 2026-12-28 |
 | 08-D61 | Q17c | **`2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent.** `$x = A > f` : `f` reçoit le texte, `$x` les objets (à documenter, bash et PowerShell laissent la variable vide). **Les fichiers d'un pipeline sont ouverts avant le lancement de son premier étage** ; si l'un ne s'ouvre pas, aucun étage ne démarre. La cible est évaluée une fois, au démarrage de son pipeline (après les instructions qui le précèdent). Elle est une `String`, un `Path` ou un `File` (ou `void`) ; un chemin relatif se résout par rapport au répertoire courant du shell. | 2026-12-29 |
 | 08-D62 | Q17d | **Le fichier d'un étage arrêté par l'aval ne contient que ce que l'étage a écrit avant d'être arrêté** (`git log > log.txt \| first 5`), comme `tee` en bash. Documenté, avec la solution : `--drain` (08-D50) laisse l'étage aller au bout. | 2026-12-29 |
@@ -2455,3 +2476,5 @@ usages comme valeur (argument, affectation) sont couverts par la règle généra
 | 08-D80 | Q55 | **`errors()` est une méthode de `ExecutionStatus`** : vide par défaut, les erreurs d'un `Cmdlet`, pour un `Pipeline` celles de tous ses étages dans l'ordre. Le détail par étage reste dans `$?.stages[i]` (comme `$PIPESTATUS`). | 2026-12-29 |
 | 08-D81 | Q56 | **Une classe, une méthode ou un champ Java introuvable est une `Error` de powerj** (comme `LinkageError` en Java) : `ERROR`, code 2, aucune branche dans une condition ; `Try.orElse` ne l'attrape pas. Précise 08-D28. À reporter dans la feature 22. | 2026-12-29 |
 | 08-D82 | Q57 | **`$( … )` est un groupe isolé** : permis partout où `( … )` l'est (premier étage, après un `\|`, argument, affectation, arrière-plan), avec les mêmes règles (08-D7, 08-D55 à 08-D58) ; seule différence, il travaille sur une copie **non profonde** de l'état (variables, répertoire courant, environnement, réglages) : les références sont copiées, pas les objets ; réaffecter une variable dedans ne se voit pas après, modifier l'objet qu'elle désigne, si. `exit n` dedans termine le sous-shell, pas le shell. Sa sortie n'est jamais exécutée comme une commande (écart avec bash). Remplace FR-83 (v1). | 2026-12-29 |
+| 08-D83 | Q58 | **L'état du shell est copié par valeur, les objets de l'utilisateur sont partagés** : `$( … )` et `&` copient le répertoire courant, l'environnement, les liaisons des variables et les réglages de `$powerj` ; un objet mis dans une variable est partagé. Précise 08-D59 et 08-D82. | 2026-12-29 |
+| 08-D84 | Q59 | **`cd` et `exit` dans un étage d'un pipeline agissent sur le shell** (un groupe est le même shell, 08-D4) : `cd` change le répertoire sans toucher les étages déjà lancés ; `exit n` arrête tous les étages puis termine le shell avec le code `n`. `$( … )` pour un étage sans effet sur le shell. | 2026-12-29 |
