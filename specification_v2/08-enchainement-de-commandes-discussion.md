@@ -761,7 +761,8 @@ du shell (variables, répertoire courant, environnement), et quand ? »** → Q3
   atomique ; un pipeline dont plusieurs étages écrivent la même variable a un résultat non défini, ce qui est
   documenté (comme en Java, où un compteur partagé entre threads demande un `AtomicInteger`). Les blocs exécutés en
   arrière-plan (titre, prompt, handlers `job-end`) ne peuvent pas changer l'état du shell : une affectation ou un
-  `cd` y est une erreur. L'aperçu s'arrête déjà sur une affectation, vérifiée au moment de l'appel (FR-66).
+  `cd` y est une erreur (**revue 11 : interdiction supprimée, 08-D90** ; on documente la course, et `$( … )` isole).
+  L'aperçu s'arrête déjà sur une affectation, vérifiée au moment de l'appel (FR-66).
 - c) **Seulement sur le thread de la ligne** (branches de `if`, essais de `retry`, étage unique), pas dans un étage
   parallèle. Plus sûr que b), mais la règle dépend de la façon dont la cmdlet exécute le bloc, ce que l'utilisateur
   ne voit pas.
@@ -2230,7 +2231,8 @@ b). Analyse au
 le permet déjà de fait.
 - a) jamais : un groupe dans un bloc travaille sur une copie ;
 - b) toujours, comme un groupe : écritures atomiques, résultat non défini si plusieurs étages écrivent la même
-  variable (documenté), interdit dans les blocs d'arrière-plan (titre, prompt, handlers `job-end`) ;
+  variable (documenté), interdit dans les blocs d'arrière-plan (titre, prompt, handlers `job-end`) — interdiction
+  supprimée par 08-D90 ;
 - c) seulement sur le thread de la ligne.
 
 *Recommandation : b)*, avec `{ $i = $i + 1 }` permis directement (sans groupe), puisque c'est la même chose que
@@ -2433,6 +2435,21 @@ perdu en silence. Règle : **un groupe `( … )` ou un sous-shell `$( … )` pla
 une expression Java** (08-D68 appliqué au premier étage du groupe). Message :
 `a group after | cannot start with a Java expression: it would not read the pipe; use map { … }`.
 
+**Q65 — Changer l'état du shell dans un bloc d'arrière-plan.** ✅ Décidé (08-D90) : **l'interdiction de 08-D24 est
+supprimée** ; c'est l'utilisateur qui choisit, et `$( … )` isole là où il le veut. Tous ces blocs ne tournent pas au
+même moment :
+
+| Bloc | Quand il tourne | Changer l'état du shell |
+|---|---|---|
+| prompt, transient prompt | entre deux lignes | sans risque (comme `PROMPT_COMMAND` en bash, qui tourne dans le shell) |
+| titre (01-D17) | en arrière-plan après le prompt, jusqu'à `titleTimeout` : il peut chevaucher la ligne suivante | course possible |
+| handlers `job-end` | sur leur propre thread, à n'importe quel moment | course possible |
+
+On documente, comme en 08-D24 : dans le titre et les handlers `job-end`, changer l'état du shell crée une course ; on
+écrit alors `$( … )` : `$powerj.title = { p -> $(cd $p.directory; git branch --show-current) }`. Écartées : une
+interdiction qui ne vaudrait qu'hors d'un `$( … )` (une règle spéciale), et une copie implicite pour tous ces blocs (un
+comportement caché ; un bloc se comporte partout de la même façon).
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2460,7 +2477,7 @@ une expression Java** (08-D68 appliqué au premier étage du groupe). Message :
 | 08-D21 | Q36a-c | **Pas de module `controles` ni de `while` dans le cœur en v2.** `if` reste fourni d'office (le modèle de succès en dépend ; cmdlet intégrée, 08-D23). On compte ou parcourt avec un flux Java et le pipeline (`IntStream.range(0, 10) \| map { … }`) ; on attend ou réessaie avec une cmdlet `retry` (`--timeout`, `--interval`), à spécifier dans la fiche des cmdlets. L'API d'extension permet à une cmdlet d'appeler un bloc plusieurs fois (feature 64) ; le cœur n'offre pas de `break`. | 2026-12-20 |
 | 08-D22 | Q7b | **`$last` et `$exit` sont supprimés**, sans équivalent dans `$?` : le record `Native` du statut garde seulement ce que le succès demande (commande, code, arrêt par l'aval), ni pid, ni arguments, ni durée. Le bloc du prompt lit le statut et la durée de la **dernière ligne** dans son `PromptContext` (`p.status`, `p.duration`), à reporter dans la fiche 01. | 2026-12-20 |
 | 08-D23 | Q36a | **`if` est une cmdlet intégrée**, fournie d'office et toujours chargée (comme `ls`, `where`), pas une commande interne ni une cmdlet d'un module optionnel. Elle n'utilise que l'API publique : statut d'un appel de bloc (Q40), blocs qui changent l'état du shell (Q39). | 2026-12-20 |
-| 08-D24 | Q39 | **Un bloc peut changer l'état du shell comme un groupe** (variables, répertoire courant, environnement) : c'est un morceau de ligne différé. `{ $i = $i + 1 }` est permis directement, comme `{ ($i = $i + 1) }`. Chaque écriture d'une variable est atomique ; quand plusieurs étages d'un pipeline écrivent la même variable, le résultat n'est pas défini, et c'est documenté (`AtomicInteger` pour un compteur partagé). Dans un bloc exécuté en arrière-plan (titre, prompt, transient prompt, handlers `job-end`), une affectation ou un `cd` est une erreur. L'aperçu s'arrête sur une affectation, vérifiée à l'appel (FR-66). À reporter dans la feature 22. | 2026-12-20 |
+| 08-D24 | Q39 | **Un bloc peut changer l'état du shell comme un groupe** (variables, répertoire courant, environnement) : c'est un morceau de ligne différé. `{ $i = $i + 1 }` est permis directement, comme `{ ($i = $i + 1) }`. Chaque écriture d'une variable est atomique ; quand plusieurs étages d'un pipeline écrivent la même variable, le résultat n'est pas défini, et c'est documenté (`AtomicInteger` pour un compteur partagé). ~~Dans un bloc exécuté en arrière-plan (titre, prompt, transient prompt, handlers `job-end`), une affectation ou un `cd` est une erreur.~~ Remplacé par 08-D90 : permis, la course est documentée. L'aperçu s'arrête sur une affectation, vérifiée à l'appel (FR-66). À reporter dans la feature 22. | 2026-12-20 |
 | 08-D25 | Q40a | (complété par 08-D74 : un troisième mode, tester, pour les conditions) **Deux modes d'exécution d'un bloc** : évaluer (valeur + statut : `map`, `where`, condition de `if` ; la sortie d'une commande qu'il exécute s'affiche, 08-D33) et exécuter à la place de la cmdlet (sortie au fil de l'eau, un natif en fin de ligne garde le terminal, statut : branches de `if`, `retry`, handlers). À reporter dans la feature 64. | 2026-12-23 |
 | 08-D26 | Q40b | (précisé par 08-D74 : vaut pour un bloc valeur, `evaluate` ; dans `where`, un bloc est une condition) **Un bloc qui échoue dans `map` ou `where`** (exception, ou natif en échec dans un groupe) est une erreur non bloquante pour cet objet. | 2026-12-23 |
 | 08-D27 | Q40d | (réalisé par `ScriptBlock.test`, 08-D74) **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (grep -q TODO f) }`, `where { (grep -q TODO $_.path) }`. | 2026-12-23 |
@@ -2526,3 +2543,4 @@ une expression Java** (08-D68 appliqué au premier étage du groupe). Message :
 | 08-D87 | Q62 | **Un groupe étage d'un pipeline à plusieurs étages a sa propre case `$?`**, comme un bloc (08-D47) ; un groupe seul sur sa ligne partage celui du shell. On garde `( … )` (même shell) et `$( … )` (isolé) : faire copier tout groupe rendrait inutiles les commandes des blocs (08-D24). | 2026-12-29 |
 | 08-D88 | Q63 | **`$( … )` est toujours un sous-shell, jamais une parenthèse Java** : 08-D55 ne vaut que pour `( … )`. `$( 1 + 2 )` émet `3` sur une copie de l'état. | 2026-12-29 |
 | 08-D89 | Q64 | **Un groupe ou un sous-shell placé après un `\|` ne peut pas commencer par une expression Java** : elle ne lirait pas le flux (08-D68 appliqué au premier étage du groupe). | 2026-12-29 |
+| 08-D90 | Q65 | **Plus d'interdiction d'affectation ni de `cd` dans un bloc d'arrière-plan** (remplace cette partie de 08-D24). Le prompt tourne entre deux lignes, sans risque ; le titre et les handlers `job-end` peuvent tourner pendant une ligne : y changer l'état du shell crée une course, documentée, et `$( … )` l'évite. À reporter dans les fiches 01 et 10. | 2026-12-29 |
