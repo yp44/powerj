@@ -1352,7 +1352,7 @@ first_stage = ( command | java_expression | group | subshell ) { redirection } ;
 stage       = ( command | group | subshell ) { redirection } ;  (* un groupe ici ne contient qu'un pipeline (08-D57) *)
 redirection = out_redirection | err_redirection ;  (* sur l'étage qui précède ; > et >> : copie, rien n'est retiré au pipe (08-D11) *)
 group       = "(" statements ")" ;   (* une seule expression Java → parenthèse Java ; sinon groupe (08-D55) *)
-subshell    = "$(" statements ")" ;  (* un groupe sur une copie de l'état : mêmes places et mêmes règles (08-D82) *)
+subshell    = "$(" statements ")" ;  (* toujours un sous-shell, jamais une parenthèse Java (08-D88) ; copie de l'état (08-D82) *)
 out_redirection = ( ">" | ">>" ) target ;
 err_redirection = ( "2>" | "2>>" ) target | "2>&1" ;
 target      = "void" | path ;          (* path : String, Path ou File, évalué au démarrage du pipeline (08-D36, 08-D61) *)
@@ -2341,7 +2341,8 @@ partage l'état ; en powerj, `( … )` partage (08-D4) et `$( … )` isole. Cons
 
 - **mêmes places** : premier étage, après un `|` (`echo aaa | $(grep "a")` affiche `aaa`), argument (une valeur,
   évaluée avant l'appel, §4.7), affectation (`$x = $(cd /tmp && ls)`), arrière-plan ;
-- **mêmes règles** : une seule expression Java est une parenthèse Java (08-D55) ; streaming dans un pipe, rassemblé
+- **mêmes règles, sauf 08-D55** : `$(` est toujours un sous-shell, même autour d'une seule expression Java (08-D88) ;
+  streaming dans un pipe, rassemblé
   seulement quand il sert de valeur (08-D56) ; après un `|`, un seul pipeline (08-D57) ; arrêt par l'aval du groupe
   entier (08-D58) ; statut de sa dernière instruction exécutée (08-D7) ; `exitOnError` et `err` comme pour un groupe
   (08-D40, 08-D65) ;
@@ -2418,6 +2419,13 @@ aucune branche de `if` ni aucun essai de `retry` ne pourrait plus changer le she
 (`--then { (cd build && mvn install) }` perdrait son `cd`), ce que 08-D24 a écarté. `( … )` regroupe dans le même
 shell, `$( … )` isole.
 
+**Q63 — `$( … )` autour d'une seule expression Java.** ✅ Décidé (08-D88) : **`$(` est toujours un sous-shell**, le `$`
+collé à la parenthèse le dit ; la règle de 08-D55 (une seule expression Java → parenthèse Java) ne vaut que pour
+`( … )`. Sans cela, `$( $list.add("x") )` n'isolerait rien, alors qu'on écrit `$` pour isoler ; or une expression peut
+appeler un bloc qui change le shell (08-D24). Rien n'est perdu : `$( 1 + 2 )` émet `3`, avec l'isolation en plus ; une
+parenthèse Java sans isolation s'écrit `( … )`. Pas d'ambiguïté d'analyse : `$(` est un mot à part, powerj ne définit
+pas de méthode nommée `$`, et `$name` désigne toujours une variable du shell.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2476,7 +2484,7 @@ shell, `$( … )` isole.
 | 08-D52 | Q14 | **Une erreur bloquante dans un étage (groupe compris) arrête tous les étages du pipeline** ; l'aval ne termine pas sur ce qu'il a reçu (`sort`, `count` n'affichent rien) ; ce qui a déjà été affiché reste affiché ; le pipeline finit en `ERROR` avec le statut de cet étage. Un natif au code non nul n'est pas une erreur bloquante : l'aval reçoit la fin du flux, puis `pipefail` décide. | 2026-12-28 |
 | 08-D53 | Q24 | **Un objet émis ne se retire jamais**, invariant posé une seule fois (§6.4) à la place de la phrase « `&&` ne coupe pas ce qui a déjà été émis en aval » : ni un échec, ni un repli, ni une erreur bloquante, ni un arrêt par l'aval, ni Ctrl+C ne reprend ce qui a déjà été affiché ou transmis à l'étage suivant. | 2026-12-28 |
 | 08-D54 | Q29 | **Les règles de circulation du §6.4 sont retenues** : ordre d'émission conservé ; étages simultanés, instructions d'une chaîne ou d'un groupe successives ; file bornée dans le `\|` (le tampon propre d'une cmdlet comme `sort` relève d'elle) ; fin du flux signalée par le moteur (`begin`, `process` par objet, `end` quand la file est fermée et vide) ; redirection transparente ; erreurs hors du pipe sauf `2>&1` ; frontière natif / objets ; affectation qui attend la fin de son instruction. **`System.err` et `System.out` sont aiguillés** vers la destination de l'étage en cours, pour que `2>` marche même avec du code qui y écrit directement. | 2026-12-28 |
-| 08-D55 | Q9 | **Un groupe `( … )` contient une ligne complète** (instructions reliées par `&&`, `\|\|`, `;`, `&`). **Une parenthèse dont tout le contenu est une seule expression Java est une parenthèse Java** (`($a && $b)`, `($n + 1) * 2`) ; sinon c'est un groupe (`(ls && pwd)`, `(ls)`, `(ls).size()`), comme pour `$( … )` (FR-83). Piège documenté : `($ok && mvn package)` exécute toujours `mvn` ; on écrit `if { $ok } --then { (mvn package) }`. | 2026-12-28 |
+| 08-D55 | Q9 | (ne vaut pas pour `$( … )`, toujours un sous-shell, 08-D88) **Un groupe `( … )` contient une ligne complète** (instructions reliées par `&&`, `\|\|`, `;`, `&`). **Une parenthèse dont tout le contenu est une seule expression Java est une parenthèse Java** (`($a && $b)`, `($n + 1) * 2`) ; sinon c'est un groupe (`(ls && pwd)`, `(ls)`, `(ls).size()`), comme pour `$( … )` (FR-83). Piège documenté : `($ok && mvn package)` exécute toujours `mvn` ; on écrit `if { $ok } --then { (mvn package) }`. | 2026-12-28 |
 | 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`). Une commande utilisée comme condition affiche sa sortie (08-D33). Lire un fichier en entier avant de le réécrire se fait avec `collect`. Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
 | 08-D57 | Q12 | **Un groupe qui contient `&&`, `\|\|` ou `;` ne peut pas recevoir de pipe** (erreur de syntaxe, comme PowerShell) ; `A \| (B \| C)` reste permis. Le message propose la réécriture qui fait entrer dans le groupe tout ce qui est à sa gauche : `X \| (B \|\| C) \| Y` → `(X \| B \|\| C) \| Y`. En fin de ligne, `A \| B \|\| C` suffit. | 2026-12-28 |
 | 08-D58 | Q13 | **Un groupe à gauche d'un `\|` est arrêté en entier quand l'aval ne veut plus d'objets** : dans `(A && B) \| first 1`, `A` est arrêté (tube fermé, arrêt forcé après `$powerj.killGracePeriod` pour un natif), `B` ne s'exécute pas, et le pipeline réussit avec le statut de `first` (08-D49, 08-D51, 08-D54). Avec `--drain`, le groupe va au bout et son statut compte (08-D50). | 2026-12-28 |
@@ -2503,9 +2511,10 @@ shell, `$( … )` isole.
 | 08-D79 | Q54 | **Un lancement qui échoue (126, 127) donne un `Native` fabriqué par le moteur** ; un `Native` vient toujours du moteur, jamais d'une cmdlet. Une redirection qui ne s'ouvre pas donne un `Builtin`, `ERROR`, code 2. | 2026-12-29 |
 | 08-D80 | Q55 | **`errors()` est une méthode de `ExecutionStatus`** : vide par défaut, les erreurs d'un `Cmdlet`, pour un `Pipeline` celles de tous ses étages dans l'ordre. Le détail par étage reste dans `$?.stages[i]` (comme `$PIPESTATUS`). | 2026-12-29 |
 | 08-D81 | Q56 | **Une classe, une méthode ou un champ Java introuvable est une `Error` de powerj** (comme `LinkageError` en Java) : `ERROR`, code 2, aucune branche dans une condition ; `Try.orElse` ne l'attrape pas. Précise 08-D28. À reporter dans la feature 22. | 2026-12-29 |
-| 08-D82 | Q57 | **`$( … )` est un groupe isolé** : permis partout où `( … )` l'est (premier étage, après un `\|`, argument, affectation, arrière-plan), avec les mêmes règles (08-D7, 08-D55 à 08-D58) ; seule différence, il travaille sur une copie **non profonde** de l'état (variables, répertoire courant, environnement, réglages) : les références sont copiées, pas les objets ; réaffecter une variable dedans ne se voit pas après, modifier l'objet qu'elle désigne, si. `exit n` dedans termine le sous-shell, pas le shell. Sa sortie n'est jamais exécutée comme une commande (écart avec bash). Remplace FR-83 (v1). | 2026-12-29 |
+| 08-D82 | Q57 | **`$( … )` est un groupe isolé** : permis partout où `( … )` l'est (premier étage, après un `\|`, argument, affectation, arrière-plan), avec les mêmes règles (08-D7, 08-D56 à 08-D58 ; pas 08-D55, voir 08-D88) ; seule différence, il travaille sur une copie **non profonde** de l'état (variables, répertoire courant, environnement, réglages) : les références sont copiées, pas les objets ; réaffecter une variable dedans ne se voit pas après, modifier l'objet qu'elle désigne, si. `exit n` dedans termine le sous-shell, pas le shell. Sa sortie n'est jamais exécutée comme une commande (écart avec bash). Remplace FR-83 (v1). | 2026-12-29 |
 | 08-D83 | Q58 | **L'état du shell est copié par valeur, les objets de l'utilisateur sont partagés** : `$( … )` et `&` copient le répertoire courant, l'environnement, les liaisons des variables et les réglages de `$powerj` ; un objet mis dans une variable est partagé. Précise 08-D59 et 08-D82. | 2026-12-29 |
 | 08-D84 | Q59 | **`cd` et `exit` dans un étage d'un pipeline agissent sur le shell** (un groupe est le même shell, 08-D4) : `cd` change le répertoire sans toucher les étages déjà lancés ; `exit n` arrête tous les étages puis termine le shell avec le code `n`. `$( … )` pour un étage sans effet sur le shell. | 2026-12-29 |
 | 08-D85 | Q60 | **Pas de commande `export` en v2** pour faire sortir une variable d'un `$( … )` : la sortie comme valeur, un objet pour plusieurs valeurs, ou `( … )` couvrent le besoin. | 2026-12-29 |
 | 08-D86 | Q61 | **Un étage arrêté par powerj à cause de l'erreur bloquante d'un autre étage ne compte pas** dans l'issue du pipeline (comme un étage arrêté par l'aval) ; son statut reste dans `$?.stages`. Le pipeline prend le statut de l'étage fautif (08-D52). | 2026-12-29 |
 | 08-D87 | Q62 | **Un groupe étage d'un pipeline à plusieurs étages a sa propre case `$?`**, comme un bloc (08-D47) ; un groupe seul sur sa ligne partage celui du shell. On garde `( … )` (même shell) et `$( … )` (isolé) : faire copier tout groupe rendrait inutiles les commandes des blocs (08-D24). | 2026-12-29 |
+| 08-D88 | Q63 | **`$( … )` est toujours un sous-shell, jamais une parenthèse Java** : 08-D55 ne vaut que pour `( … )`. `$( 1 + 2 )` émet `3` sur une copie de l'état. | 2026-12-29 |
