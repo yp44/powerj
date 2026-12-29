@@ -530,7 +530,7 @@ la valeur du `config.properties` de celui qui l'exécute (**revue 7** : c'est d�
 
 **« Quitter un pipeline à la première erreur. »** La phrase peut vouloir dire trois choses différentes :
 
-1. **Une erreur non bloquante d'une cmdlet arrête le pipeline** : c'est `$powerj.onError = stop` (08-D8, Q25).
+1. **Une erreur non bloquante d'une cmdlet arrête le pipeline** : c'est `$powerj.onError = OnError.STOP` (08-D8, Q25, 08-D94).
 2. **Un étage natif qui échoue arrête aussitôt les autres étages du pipeline**, au lieu de les laisser finir leur
    entrée. Dans `A | B`, si `B` échoue, `A` est déjà arrêté (son aval a disparu) ; si `A` échoue, `B` reçoit la fin
    de son entrée et finit normalement. Il ne reste donc que le cas d'un étage du milieu ou d'un étage qui échoue sans
@@ -989,7 +989,8 @@ public sealed interface CmdletResult {
 }
 ```
 
-Le nom `Outcome` est réservé à l'enum de `$?.outcome` (`SUCCESS`, `NO`, `ERROR`, `CANCELLED` ; 08-D66, 08-D67).
+Le nom `Outcome` est réservé à l'enum de `$?.outcome` (`SUCCESS`, `NO`, `ERROR`, `CANCELLED` ; 08-D66, 08-D67),
+importée par défaut : `if { $?.outcome == Outcome.NO } --then { … }` (08-D94).
 
 Les codes 126 à 255 sont réservés au shell (une cmdlet ne peut pas se faire passer pour un Ctrl+C). Une cmdlet crée
 rarement l'objet elle-même : sans rien faire, elle réussit ; une erreur signalée donne `Error` ; `context.fail()`
@@ -1122,7 +1123,7 @@ PowerShell n'a qu'un réglage : `$ErrorActionPreference = 'Stop'` fait les deux 
 
 | Réglage | Moment | Valeurs | Défaut | Priorité |
 |---|---|---|---|---|
-| `$powerj.onError` | à **chaque erreur non bloquante**, pendant une commande | enum `CONTINUE`, `SILENT`, `STOP` | `CONTINUE` | `--on-error` sur la commande l'emporte |
+| `$powerj.onError` | à **chaque erreur non bloquante**, pendant une commande | enum `OnError` : `CONTINUE`, `SILENT`, `STOP` (08-D94) | `CONTINUE` | `--on-error` sur la commande l'emporte |
 | `$powerj.exitOnError` | à la **fin de chaque instruction** en `ERROR` non testée | `boolean` | `false` | aucun réglage par commande : on écrit `\|\| …` |
 
 Les deux sont des réglages de sens (08-D18) : affectés dans `profile.pj` en interactif, dans l'en-tête d'un script
@@ -1199,7 +1200,7 @@ Ce choix est décrit dans la fiche de chaque cmdlet, pas dans le moteur. Deux li
 
 - **ignorer un statut ne cache pas ce qui a déjà été affiché** : les lignes `[ERROR]` de `mvn` ou le message d'une
   cmdlet se voient au moment où ils se produisent ; ignorer veut dire « je n'échoue pas à cause de ça ». Pour
-  masquer, on redirige (`> void`, 08-D36) ou on utilise `onError = SILENT` ;
+  masquer, on redirige (`> void`, 08-D36) ou on utilise `$powerj.onError = OnError.SILENT` (ou `--on-error silent` sur la commande, 08-D94) ;
 - **une cmdlet ne peut pas ignorer Ctrl+C** : l'annulation traverse le bloc et la cmdlet, quoi qu'elle décide.
 
 Le code Java d'un bloc suit les règles de Java : une exception interrompt le bloc ; il n'y a pas d'« instruction
@@ -2482,6 +2483,14 @@ accepter un argument qui peut échouer : `cmd (find-x || "défaut")`. Trois pré
   l'instruction prend ensuite le statut de l'argument, une erreur qui remonte du groupe, qui ne le redéclenche pas
   (08-D65).
 
+**Q69 — Comment on écrit une valeur d'enum.** ✅ Décidé (08-D94) : les exemples se contredisaient
+(`$powerj.onError = stop`, `onError = SILENT`, `--on-error silent`), et l'enum de `onError` n'avait pas de nom. Deux
+enums **nommées et importées par défaut**, comme `Ansi` et `Try` : **`OnError`** (`CONTINUE`, `SILENT`, `STOP`) et
+**`Outcome`** (`SUCCESS`, `NO`, `ERROR`, `CANCELLED`). On écrit du Java ordinaire, que la complétion propose :
+`$powerj.onError = OnError.SILENT`, `if { $?.outcome == Outcome.NO } --then { … }`. L'option garde un mot en
+minuscules, `--on-error silent`, comme les options en ligne de commande (`--color always`) ; sa forme exacte relève de
+la feature 20.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2579,3 +2588,4 @@ accepter un argument qui peut échouer : `cmd (find-x || "défaut")`. Trois pré
 | 08-D91 | Q66 | **`exit n` dans une copie de l'état termine la copie** : dans un `$( … )`, le sous-shell ; dans une tâche `&`, la tâche, dont la fin est signalée avec le code `n` ; le shell continue (comme bash). | 2026-12-29 |
 | 08-D92 | Q67 | **Tout groupe a sa propre case `$?`**, comme un bloc : étage, valeur, argument ou seul sur sa ligne (où rien ne change : après, `$?` vaut le statut du groupe). Remplace la distinction de 08-D87. | 2026-12-29 |
 | 08-D93 | Q68 | **Un argument qui n'est pas en `SUCCESS` empêche la commande de s'exécuter** ; l'instruction prend son statut (comme une redirection qui ne s'ouvre pas, 08-D61). Écart voulu avec bash. Différent de l'affectation (08-D77), voulu : une commande peut faire des dégâts, une affectation non. Vaut aussi pour la cible d'une redirection calculée par un groupe. `err` ne se déclenche qu'une fois, pour l'erreur dans l'argument (08-D65). | 2026-12-29 |
+| 08-D94 | Q69 | **Deux enums importées par défaut : `OnError` (`CONTINUE`, `SILENT`, `STOP`) et `Outcome` (`SUCCESS`, `NO`, `ERROR`, `CANCELLED`)** : `$powerj.onError = OnError.SILENT`, `$?.outcome == Outcome.NO`. L'option s'écrit en minuscules : `--on-error silent` (feature 20). | 2026-12-29 |
