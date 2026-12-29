@@ -553,7 +553,7 @@ chaque statut **calcule** un code (sans le stocker, pour garder 08-D3), selon un
 |---|---|
 | `Native` | son code de sortie ; 0 s'il a été arrêté par l'aval |
 | `Cmdlet`, `Builtin`, `Java` | ~~0 en cas de succès, 1 en cas d'échec~~ remplacé par 08-D48 : 0 en cas de succès, 1 pour `NO`, 2 (ou le code de `Error`) pour `ERROR` |
-| `Pipeline` | `pipefail` à `false` : le code du dernier étage ; à `true` : celui de l'étage en échec le plus à droite, 0 s'il n'y en a pas |
+| `Pipeline` | `pipefail` à `false` : le code du dernier étage ; à `true` : celui de l'étage en `ERROR` le plus à droite, sinon de l'étage en `NO` le plus à droite, 0 s'il n'y en a pas (08-D76) |
 | `Background` | 0 |
 | `Cancelled` | 130 (128 + SIGINT, comme bash) |
 | `SyntaxError` | 2 (comme bash) |
@@ -782,12 +782,12 @@ toujours chargé comme `ls` et `where`, ne pose pas ce problème.
 
 Q40 couvre plus que « rendre un statut ». Il y a trois besoins distincts.
 
-**1. Évaluer, ou exécuter à la place de la cmdlet.** `map` et `where` **évaluent** leur bloc : ils veulent une
-valeur. `if` et `retry` **exécutent** le leur : ils veulent que la commande se déroule. Si `if` évaluait
+**1. Évaluer, ou exécuter à la place de la cmdlet.** `map` **évalue** son bloc : il veut une valeur ; `where` et la
+condition de `if` le **testent** (revue 11, 08-D74). `if` et `retry` **exécutent** le leur : ils veulent que la commande se déroule. Si `if` évaluait
 `--then { (mvn clean install) }`, la valeur du groupe serait la sortie **collectée** de `mvn` : rien ne s'afficherait
 pendant le build, tout arriverait à la fin, la sortie entière resterait en mémoire, et `--then { (vim f) }` ne
 marcherait pas (`vim` n'aurait pas le terminal). Bash et PowerShell exécutent le corps d'un `if` à la place de
-l'instruction. D'où deux modes :
+l'instruction. D'où trois modes (le troisième, tester, ajouté par 08-D74) :
 
 | Mode | Pour | La sortie du bloc | La cmdlet reçoit |
 |---|---|---|---|
@@ -1152,7 +1152,7 @@ et produit un seul statut, ce qui lui permet d'être un étage d'un pipeline par
 | Construction | Statut | Ce que juge `exitOnError` |
 |---|---|---|
 | étage | — | rien : un étage n'est pas une instruction |
-| instruction (pipeline) | selon `pipefail` (08-D38) ; un étage arrêté par l'aval ne compte pas | elle-même, à sa fin |
+| instruction (pipeline) | selon `pipefail` (08-D38) ; à `true`, l'`ERROR` la plus à droite l'emporte sur un `NO` (08-D76) ; un étage arrêté par l'aval ne compte pas | elle-même, à sa fin |
 | `&&`, `\|\|` | 08-D7 | l'opérande de gauche est **testé** ; le dernier ne l'est pas (règle de bash) |
 | `;`, retour à la ligne | celui de la dernière instruction exécutée | chaque instruction |
 | groupe `( … )` | celui de sa dernière instruction exécutée | une erreur arrête la ligne du groupe ; le groupe finit en `ERROR`, et la règle s'applique au niveau au-dessus |
@@ -1177,7 +1177,7 @@ finit en `ERROR` ; le `||` le teste : `Build failed` s'affiche et le script cont
 
 **Le bord d'un bloc (08-D41).** Une cmdlet reçoit un **bloc** `{ … }` ; ce bloc contient du Java, qui peut contenir un
 groupe (`{ (mvn install) }`). **Le bord du bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet
-exécute le bloc (`evaluate` ou `run`, 08-D25), récupère son statut, puis décide avec l'API commune :
+exécute le bloc (`test`, `evaluate` ou `run`, 08-D25, 08-D74), récupère son statut, puis décide avec l'API commune :
 
 - `adopt(run)` : elle reprend le statut, et l'erreur continue de remonter (les branches de `if`) ;
 - `fail()` : elle répond « non » (une condition fausse) ;
@@ -1365,8 +1365,8 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 | Cmdlet, commande interne | aucune erreur affichée ni levée (08-D39 : une erreur `SILENT` ne compte pas), et pas de `fail()` |
 | Expression Java | aucune exception ; la valeur ne compte pas, `false` compris |
 | `if { … }` | sans branche exécutée : la condition rend `true` ; sinon, celui de la branche exécutée (§4.7) ; une condition qui plante donne `ERROR`, sans branche (08-D29) |
-| Pipeline | `pipefail` à `true` (défaut, 08-D38) : tous les étages réussissent, sauf ceux arrêtés par l'aval (08-D49) ; à `false` : le dernier étage |
-| Affectation `$x = P` | celui de `P` ; échec si l'affectation est refusée (D-12) |
+| Pipeline | `pipefail` à `true` (défaut, 08-D38) : tous les étages réussissent, sauf ceux arrêtés par l'aval (08-D49) ; sinon, statut de l'étage en `ERROR` le plus à droite, à défaut de l'étage en `NO` le plus à droite (08-D76) ; à `false` : le dernier étage |
+| Affectation `$x = P` | celui de `P` ; échec si l'affectation est refusée (D-12). En `NO` ou `ERROR`, `$x` reçoit ce que `P` a émis, même partiel ; sur Ctrl+C, `$x` garde sa valeur d'avant (08-D77) |
 | `A && B` | celui de `A` si `A` échoue (`B` ne s'exécute pas), sinon celui de `B` (08-D7) |
 | `A \|\| B` | celui de `A` si `A` réussit, sinon celui de `B` (08-D7) |
 | `A ; B` | celui de `B` |
@@ -1406,7 +1406,8 @@ public sealed interface ExecutionStatus {
     record Builtin(String command, Throwable error) implements ExecutionStatus { … }
     /** Expression Java (appel, new, valeur…) : ERROR, code 2, si une exception en sort ; la valeur ne compte pas. */
     record Java(Throwable exception) implements ExecutionStatus { … }
-    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS ; issue selon pipefail (08-D38). */
+    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS ; issue selon pipefail (08-D38) :
+     *  à true, l'étage en ERROR le plus à droite, sinon l'étage en NO le plus à droite (08-D76). */
     record Pipeline(List<ExecutionStatus> stages) implements ExecutionStatus { … }
     /** Lancement en arrière-plan : SUCCESS, code 0 ; la fin du job est signalée à part (feature 39). */
     record Background(int job, long pid) implements ExecutionStatus { … }
@@ -2068,7 +2069,7 @@ remplace pas le détail du statut (exception, erreurs). *Recommandation : oui.*
 | cmdlet, commande interne, expression Java en erreur | 2, ou le code choisi par la cmdlet dans `Error` (08-D32) |
 | condition fausse sans branche | 1 (`NO`) |
 | condition qui plante | 2 (08-D29) |
-| pipeline | selon `pipefail`, `true` par défaut (08-D38) |
+| pipeline | selon `pipefail`, `true` par défaut (08-D38) ; à `true`, l'`ERROR` la plus à droite l'emporte sur un `NO` (08-D76) |
 | arrière-plan démarré (`Background`) | 0 |
 | Ctrl+C (`Cancelled`) | 130 |
 | erreur de syntaxe | 2 (08-D45) |
@@ -2213,7 +2214,7 @@ le permet déjà de fait.
 `{ ($i = $i + 1) }`. À reporter dans la feature 22.
 
 **Q40 — Ce qu'une cmdlet fait d'un bloc.** ✅ Décidé (08-D25 à 08-D27, 08-D29), revue 10. Analyse aux §4.14 et §4.15.
-- **Q40a** ✅ — deux modes d'exécution d'un bloc : **évaluer** (valeur + statut ; la sortie d'une commande exécutée s'affiche à l'écran, 08-D33)
+- **Q40a** ✅ — deux modes d'exécution d'un bloc (trois depuis 08-D74 : tester, évaluer, exécuter) : **évaluer** (valeur + statut ; la sortie d'une commande exécutée s'affiche à l'écran, 08-D33)
   et **exécuter à la place** de la cmdlet (la sortie part au fil de l'eau, un natif en fin de ligne garde le terminal ;
   la cmdlet reçoit le statut). Noms à fixer dans la feature 64.
 - **Q40b** ✅ — `map` et `where` traitent un bloc qui échoue (exception, ou natif en échec dans un groupe) comme une
@@ -2276,6 +2277,17 @@ lancées sur la ligne ou avant, comme en bash ; on les arrête avec `kill`, ou a
 qu'elle appelle : `ScriptBlock.test` rend `TRUE`, `FALSE` ou `ERROR` (§4.15). La règle suit ce que le bloc
 représente (condition, valeur, exécuté), pas la cmdlet.
 
+**Q51 — L'issue d'un pipeline qui mélange `NO` et `ERROR`.** ✅ Décidé (08-D76) : `NO` n'est pas une erreur. Avec
+`pipefail` à `true`, le pipeline prend le statut de l'étage en `ERROR` le plus à droite ; s'il n'y en a pas, celui de
+l'étage en `NO` le plus à droite. Dans `A | B`, `A` en `ERROR` et `B` en `NO` : le pipeline est en `ERROR`, avec le
+code de `A`, et déclenche `err` et `exitOnError` s'il n'est pas testé. Avec `pipefail` à `false`, le dernier étage
+décide. Bash n'a pas ce cas : il ne connaît pas `NO`.
+
+**Q52 — Ce que reçoit `$x` quand `$x = A` échoue.** ✅ Décidé (08-D77) : en `NO` ou en `ERROR`, `$x` reçoit ce que `A`
+a émis, même partiel (un objet émis ne se retire jamais, 08-D53 ; bash : `x=$(false)` affecte une chaîne vide). Sur
+Ctrl+C, la ligne est abandonnée et `$x` garde sa valeur d'avant, comme en bash. `$?` dit dans tous les cas ce qui s'est
+passé.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2296,15 +2308,15 @@ représente (condition, valeur, exécuté), pas la cmdlet.
 | 08-D14 | Q30b | **Une clé absente donne `null`.** Une option pour un autre comportement : Q34. À reporter dans la feature 22. | 2026-12-20 |
 | 08-D15 | Q30c | **Une clé qu'on ne peut pas écrire après un point se lit par l'indexation** : `$_["first-name"]`, `$_["date de naissance"]`, `$_[2024]` (pas de `$_."first-name"`). À reporter dans la feature 22. | 2026-12-20 |
 | 08-D16 | Q34 | **Pas d'option pour le comportement d'une clé absente en v2** : elle donne toujours `null`. Un mode strict, posé par la session ou le script, pourra venir plus tard. | 2026-12-20 |
-| 08-D17 | Q33, Q27b | **Comme bash, une exécution non interactive (`powerj -c`, `powerj script.pj`) ne lit aucun fichier qui change le sens ou le déroulement d'une ligne** : `$powerj.pipefail`, `$powerj.onError` et l'arrêt à la première erreur partent de leur valeur par défaut, et le script les règle dans son en-tête. `source` exécute dans la session et voit ses valeurs. Où l'utilisateur interactif les règle : Q35. | 2026-12-20 |
-| 08-D18 | Q35 | **Les clés de sens (`pipefail`, `onError`, arrêt à la première erreur) ne sont pas des clés de `config.properties`** : ce sont des propriétés de `$powerj`. L'utilisateur interactif les affecte dans `profile.pj` (`$powerj.pipefail = false`), exécuté seulement en interactif (07-D4), comme un `set -o pipefail` dans `.bashrc`. `config.properties` ne garde que ce qu'il faut connaître avant le profil (`profile.hintDelay`, et ce que la feature 65 ajoutera) et se lit dans tous les modes. | 2026-12-20 |
+| 08-D17 | Q33, Q27b | **Comme bash, une exécution non interactive (`powerj -c`, `powerj script.pj`) ne lit aucun fichier qui change le sens ou le déroulement d'une ligne** : `$powerj.pipefail`, `$powerj.onError` et l'arrêt à la première erreur (`$powerj.exitOnError`, 08-D39) partent de leur valeur par défaut, et le script les règle dans son en-tête. `source` exécute dans la session et voit ses valeurs. Où l'utilisateur interactif les règle : Q35. | 2026-12-20 |
+| 08-D18 | Q35 | **Les clés de sens (`pipefail`, `onError`, arrêt à la première erreur, nommé `exitOnError` par 08-D39) ne sont pas des clés de `config.properties`** : ce sont des propriétés de `$powerj`. L'utilisateur interactif les affecte dans `profile.pj` (`$powerj.pipefail = false`), exécuté seulement en interactif (07-D4), comme un `set -o pipefail` dans `.bashrc`. `config.properties` ne garde que ce qu'il faut connaître avant le profil (`profile.hintDelay`, et ce que la feature 65 ajoutera) et se lit dans tous les modes. | 2026-12-20 |
 | 08-D19 | Q28, Q2a | **La commande s'appelle `if` (une cmdlet intégrée, 08-D23) : `if { condition } [--then { … }] [--else { … }]`** (condition aussi par `--condition` / `-c`). Les branches sont des **blocs**, qui peuvent contenir un groupe (`--then { (cd build && mvn clean install) }`) ; un groupe en argument reste une valeur, évaluée avant l'appel. Statut : celui de la branche exécutée, ou celui de la condition si aucune ne l'est. Sortie : celle de la branche, qui passe dans le pipe. `if` est la **seule** commande de contrôle : pas de boucle (D-05). | 2026-12-20 |
 | 08-D20 | Q2b | **On documente que `(if { c } && B) \|\| C` n'est pas un si/alors/sinon** : `C` s'exécute aussi quand `B` échoue (piège SC2015 de bash) ; le si/alors/sinon s'écrit avec `--then` et `--else` (§6.2). | 2026-12-20 |
 | 08-D21 | Q36a-c | **Pas de module `controles` ni de `while` dans le cœur en v2.** `if` reste fourni d'office (le modèle de succès en dépend ; cmdlet intégrée, 08-D23). On compte ou parcourt avec un flux Java et le pipeline (`IntStream.range(0, 10) \| map { … }`) ; on attend ou réessaie avec une cmdlet `retry` (`--timeout`, `--interval`), à spécifier dans la fiche des cmdlets. L'API d'extension permet à une cmdlet d'appeler un bloc plusieurs fois (feature 64) ; le cœur n'offre pas de `break`. | 2026-12-20 |
 | 08-D22 | Q7b | **`$last` et `$exit` sont supprimés**, sans équivalent dans `$?` : le record `Native` du statut garde seulement ce que le succès demande (commande, code, arrêt par l'aval), ni pid, ni arguments, ni durée. Le bloc du prompt lit le statut et la durée de la **dernière ligne** dans son `PromptContext` (`p.status`, `p.duration`), à reporter dans la fiche 01. | 2026-12-20 |
 | 08-D23 | Q36a | **`if` est une cmdlet intégrée**, fournie d'office et toujours chargée (comme `ls`, `where`), pas une commande interne ni une cmdlet d'un module optionnel. Elle n'utilise que l'API publique : statut d'un appel de bloc (Q40), blocs qui changent l'état du shell (Q39). | 2026-12-20 |
 | 08-D24 | Q39 | **Un bloc peut changer l'état du shell comme un groupe** (variables, répertoire courant, environnement) : c'est un morceau de ligne différé. `{ $i = $i + 1 }` est permis directement, comme `{ ($i = $i + 1) }`. Chaque écriture d'une variable est atomique ; quand plusieurs étages d'un pipeline écrivent la même variable, le résultat n'est pas défini, et c'est documenté (`AtomicInteger` pour un compteur partagé). Dans un bloc exécuté en arrière-plan (titre, prompt, transient prompt, handlers `job-end`), une affectation ou un `cd` est une erreur. L'aperçu s'arrête sur une affectation, vérifiée à l'appel (FR-66). À reporter dans la feature 22. | 2026-12-20 |
-| 08-D25 | Q40a | **Deux modes d'exécution d'un bloc** : évaluer (valeur + statut : `map`, `where`, condition de `if` ; la sortie d'une commande qu'il exécute s'affiche, 08-D33) et exécuter à la place de la cmdlet (sortie au fil de l'eau, un natif en fin de ligne garde le terminal, statut : branches de `if`, `retry`, handlers). À reporter dans la feature 64. | 2026-12-23 |
+| 08-D25 | Q40a | (complété par 08-D74 : un troisième mode, tester, pour les conditions) **Deux modes d'exécution d'un bloc** : évaluer (valeur + statut : `map`, `where`, condition de `if` ; la sortie d'une commande qu'il exécute s'affiche, 08-D33) et exécuter à la place de la cmdlet (sortie au fil de l'eau, un natif en fin de ligne garde le terminal, statut : branches de `if`, `retry`, handlers). À reporter dans la feature 64. | 2026-12-23 |
 | 08-D26 | Q40b | (précisé par 08-D74 : vaut pour un bloc valeur, `evaluate` ; dans `where`, un bloc est une condition) **Un bloc qui échoue dans `map` ou `where`** (exception, ou natif en échec dans un groupe) est une erreur non bloquante pour cet objet. | 2026-12-23 |
 | 08-D27 | Q40d | (réalisé par `ScriptBlock.test`, 08-D74) **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (grep -q TODO f) }`, `where { (grep -q TODO $_.path) }`. | 2026-12-23 |
 | 08-D28 | Q41 | **Pas d'option `--else-on-crash` sur `if`.** Le repli d'une condition qui plante s'écrit dans la condition : en Java ordinaire, ou avec **`Try.orElse(bloc, valeurDeRepli)`**, méthode d'une classe `Try` importée par défaut (comme `Ansi`), qui rend la valeur de repli si le bloc lève une exception. Une annulation (Ctrl+C) n'est jamais attrapée ; l'exception attrapée n'est ni affichée ni comptée comme une erreur. Utilisable partout où il y a une expression. À reporter dans la feature 22. | 2026-12-23 |
@@ -2355,3 +2367,5 @@ représente (condition, valeur, exécuté), pas la cmdlet.
 | 08-D73 | Q49 | **Pour un natif, le code ne dit pas l'issue** : hors condition, tout code non nul est `ERROR`, 1 compris ; dans une condition, 1 à 125 sont `NO` (08-D34). Sans effet pour l'opérande de gauche d'un `&&` ou d'un `\|\|` ; une ligne non testée s'arrête sous `exitOnError`. Le tableau du §4.16 est corrigé. | 2026-12-29 |
 | 08-D74 | Q50 | **`ScriptBlock.test(current)` rend `TRUE`, `FALSE` ou `ERROR`** : la méthode des conditions (`if`, `where`, `section`). Le moteur y applique les règles d'une condition : valeur Java `true` / `false` ; pour un bloc réduit à un groupe, 0 / 1 à 125 / 126, 127, signal ; exception ou valeur non booléenne → `ERROR` ; sortie du groupe affichée (08-D33). Trois règles selon ce que le bloc représente : condition (`test`), valeur (`evaluate`, 08-D26), exécuté (`run`, 08-D41). À reporter dans la feature 64. | 2026-12-29 |
 | 08-D75 | Q50 | **Esquisse de l'API des blocs complétée** : `ScriptBlock` n'a que trois méthodes, une par sorte de bloc (`test`, `evaluate`, `run`) ; `invoke`, la méthode de la v1, est retirée (doublon d'`evaluate`). `CmdletContext` liste `error(…)`, `fail()`, `fail(int code)` et `adopt(run)` ; une erreur bloquante est une exception levée par la cmdlet, dont le type est à nommer dans la feature 64. | 2026-12-29 |
+| 08-D76 | Q51 | **Avec `pipefail` à `true`, un pipeline prend le statut de l'étage en `ERROR` le plus à droite, sinon de l'étage en `NO` le plus à droite** (`NO` n'est pas une erreur) ; son code est celui de cet étage. Avec `pipefail` à `false`, le dernier étage décide. | 2026-12-29 |
+| 08-D77 | Q52 | **`$x = A` affecte ce que `A` a émis, même partiel, quand `A` finit en `NO` ou en `ERROR`** (08-D53) ; sur Ctrl+C, la ligne est abandonnée et `$x` garde sa valeur d'avant. `$?` dit ce qui s'est passé. | 2026-12-29 |
