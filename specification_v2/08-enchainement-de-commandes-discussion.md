@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 11 intégrées, relecture de cohérence faite (2026-12-29) ; restent Q0, Q8 (noms du §6.3) et Q22 |
+| **Statut** | 🗣️ En discussion — revues 1 à 11 intégrées, relecture de cohérence faite (2026-12-29) ; restent Q0 et Q22 |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
@@ -411,6 +411,10 @@ rendue par la condition, et le succès est cette valeur. Avec le comportement du
 c'est le statut de `if` quand aucune branche ne s'exécute. Quand une branche s'exécute, `$?` est directement le statut
 de la branche (pas d'enveloppe). Voir §6.3.
 
+**Revue 11 : `Condition` est supprimé (08-D70).** `if` est une cmdlet comme les autres (08-D21, §4.18) : une condition
+fausse se dit avec `fail()` (`No`), une condition qui plante est une erreur (`Error`), une branche se reprend avec
+`adopt` (08-D29). Le statut de `if` est donc un record `Cmdlet`, comme pour `map` ou `retry`.
+
 ### 4.9 Une redirection à la fin porte-t-elle sur tous les étages ? (revue 2)
 
 Ta proposition : `A && B | C || D | E > /tmp/03.txt` envoie toute la ligne dans `03.txt` ; et une redirection peut
@@ -545,7 +549,7 @@ chaque statut **calcule** un code (sans le stocker, pour garder 08-D3), selon un
 | Statut | `code` |
 |---|---|
 | `Native` | son code de sortie ; 0 s'il a été arrêté par l'aval |
-| `Cmdlet`, `Builtin`, `Java`, `Condition` | ~~0 en cas de succès, 1 en cas d'échec~~ remplacé par 08-D48 : 0 en cas de succès, 1 pour `NO`, 2 (ou le code de `Error`) pour `ERROR` |
+| `Cmdlet`, `Builtin`, `Java` | ~~0 en cas de succès, 1 en cas d'échec~~ remplacé par 08-D48 : 0 en cas de succès, 1 pour `NO`, 2 (ou le code de `Error`) pour `ERROR` |
 | `Pipeline` | `pipefail` à `false` : le code du dernier étage ; à `true` : celui de l'étage en échec le plus à droite, 0 s'il n'y en a pas |
 | `Background` | 0 |
 | `Cancelled` | 130 (128 + SIGINT, comme bash) |
@@ -1340,31 +1344,31 @@ stocké à côté d'eux :
 
 ```java
 public sealed interface ExecutionStatus {
-    /** Code entier, calculé selon la table du §4.11 (Q32). */
+    /** Code entier, calculé à partir des champs (08-D48), jamais stocké. */
     int code();
-    default boolean success() { return code() == 0; }
     /** SUCCESS, NO, ERROR ou CANCELLED (08-D31, 08-D67) : ce que regardent l'affichage, exitOnError, err et onError. */
     Outcome outcome();
+    default boolean success() { return outcome() == Outcome.SUCCESS; }
 
-    /** Commande native. */
-    record Native(String command, int exitCode, boolean stoppedByDownstream) implements ExecutionStatus {
-        public boolean success() { return exitCode == 0 || stoppedByDownstream; }
-    }
-    /** Cmdlet : les erreurs non bloquantes affichées, et l'erreur bloquante éventuelle. */
-    record Cmdlet(String command, List<PjError> errors, Throwable blockingError) implements ExecutionStatus { … }
-    /** Commande interne (cd, exit, import…) et affectation refusée. */
+    /** Commande native. asCondition : exécutée comme condition, 1 à 125 donnent NO (08-D34) ;
+     *  sinon tout code non nul donne ERROR (§4.18). Arrêtée par l'aval : SUCCESS, code 0 (08-D49). */
+    record Native(String command, int exitCode, boolean stoppedByDownstream, boolean asCondition)
+            implements ExecutionStatus { … }
+    /** Cmdlet, if, map, where et retry compris (le moteur ne les distingue pas, §4.18).
+     *  result : l'issue fixée par le moteur — Success, No(code) par fail(), Error(message, code) pour une erreur
+     *  affichée ou bloquante (08-D32) ; errors : toutes les erreurs non bloquantes, SILENT comprises (08-D39). */
+    record Cmdlet(String command, CmdletResult result, List<PjError> errors) implements ExecutionStatus { … }
+    /** Commande interne (cd, exit, import…) et affectation refusée : ERROR, code 2, si error n'est pas null. */
     record Builtin(String command, Throwable error) implements ExecutionStatus { … }
-    /** Expression Java (appel, new, valeur…). */
+    /** Expression Java (appel, new, valeur…) : ERROR, code 2, si une exception en sort ; la valeur ne compte pas. */
     record Java(Throwable exception) implements ExecutionStatus { … }
-    /** `if` quand aucune branche ne s'exécute : la valeur de la condition (§4.8). */
-    record Condition(boolean value) implements ExecutionStatus {
-        public boolean success() { return value; }
-    }
-    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS. */
+    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS ; issue selon pipefail (08-D38). */
     record Pipeline(List<ExecutionStatus> stages) implements ExecutionStatus { … }
-    /** Lancement en arrière-plan. */
+    /** Lancement en arrière-plan : SUCCESS, code 0 ; la fin du job est signalée à part (feature 39). */
     record Background(int job, long pid) implements ExecutionStatus { … }
+    /** Ctrl+C : CANCELLED, code 130 (08-D63). */
     record Cancelled() implements ExecutionStatus { … }
+    /** Ligne ou script qui ne s'analyse pas : ERROR, code 2 ; rien ne s'exécute (08-D45). */
     record SyntaxError(String message, int line, int column) implements ExecutionStatus { … }
 }
 ```
@@ -1372,7 +1376,9 @@ public sealed interface ExecutionStatus {
 Points ouverts :
 
 - une affectation qui réussit n'a pas de record propre : `$?` est le statut de sa valeur (08-D10) ;
-- `if` qui exécute une branche n'a pas de record propre : `$?` est le statut de la branche ;
+- `if` n'a pas de record propre (08-D70) : sans branche exécutée, `$?` est un `Cmdlet` (`No` par `fail()` quand la
+  condition est fausse, `Error` quand elle plante, 08-D29) ; avec une branche, `$?` est le statut de la branche
+  (`adopt`, pas d'enveloppe, 08-D19) ;
 - `$?.success` doit marcher alors que `success()` n'est pas un composant de record : la feature 22 (accès aux
   propriétés) devra accepter une méthode sans argument du même nom ;
 - `$? ? …` est une erreur (booléens stricts) : le message pointera vers `$?.success` ;
@@ -1571,8 +1577,9 @@ message d'aide de `&` le signalera. Ce qu'on peut mettre en arrière-plan : Q23.
 
 **Q8 — Forme du statut.** ✅ Décidé (08-D3) : sans état incohérent, erreurs des cmdlets incluses, commandes
 internes et affectation couvertes. Noms des records ✅ décidés (08-D69), revue 11 : `Native`, `Cmdlet`, `Builtin`,
-`Java`, `Condition` (ex-`Test`, §4.8), `Pipeline`, `Background` (ex-`Started`, qui ne disait pas l'arrière-plan),
-`Cancelled`, `SyntaxError`. Les champs restent à mettre à jour avec 08-D29, 08-D31, 08-D32, 08-D39. 🟡
+`Java`, `Pipeline`, `Background` (ex-`Started`, qui ne disait pas l'arrière-plan), `Cancelled`, `SyntaxError` ;
+`Condition` (ex-`Test`) est supprimé : `if` est une cmdlet, son statut est un `Cmdlet` (08-D70). Champs mis à jour
+avec 08-D29, 08-D31, 08-D32, 08-D34, 08-D39 (§6.3).
 
 ### Groupes
 
@@ -2278,4 +2285,5 @@ dit : `a Java expression can only start a pipeline: use map { … }`.
 | 08-D66 | Q44 | **`Outcome` est l'enum de `$?.outcome`** ; le type que rend une cmdlet (08-D32) s'appelle `CmdletResult`. | 2026-12-29 |
 | 08-D67 | Q45 | **Une quatrième issue, `CANCELLED`**, pour Ctrl+C (code 130) : ni `NO` ni `ERROR` ; elle ne déclenche ni `err` ni `exitOnError`, seulement les handlers `int` (08-D63). | 2026-12-29 |
 | 08-D68 | Q46 | **Une expression Java n'est permise qu'en premier étage d'un pipeline** : elle ne lit pas le pipe ; au-delà, on passe par `map { … }`. | 2026-12-29 |
-| 08-D69 | Q8 | **Noms des records de `ExecutionStatus`** : `Native`, `Cmdlet`, `Builtin`, `Java`, `Condition`, `Pipeline`, `Background` (ex-`Started` : le nom doit dire l'arrière-plan ; `Job` écarté, confondu avec l'objet job de la feature 39), `Cancelled`, `SyntaxError`. | 2026-12-29 |
+| 08-D69 | Q8 | **Noms des records de `ExecutionStatus`** : `Native`, `Cmdlet`, `Builtin`, `Java`, `Condition` (supprimé par 08-D70), `Pipeline`, `Background` (ex-`Started` : le nom doit dire l'arrière-plan ; `Job` écarté, confondu avec l'objet job de la feature 39), `Cancelled`, `SyntaxError`. | 2026-12-29 |
+| 08-D70 | Q8 | **Le record `Condition` est supprimé** : `if` est une cmdlet, son statut est un `Cmdlet` (`No` par `fail()`, `Error` si la condition plante, statut de la branche par `adopt`). Champs de l'esquisse (§6.3) : `Native` gagne `asCondition` (1 à 125 donnent `NO` dans une condition, `ERROR` ailleurs) ; `Cmdlet` porte un `CmdletResult` et toutes ses erreurs non bloquantes, `SILENT` comprises ; `success()` se calcule depuis `outcome()`. | 2026-12-29 |
