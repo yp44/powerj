@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | 🗣️ En discussion — revues 1 à 11 intégrées, relecture de cohérence faite (2026-12-29) ; restent Q0 et Q22 |
+| **Statut** | 🗣️ En discussion — revues 1 à 11 intégrées, relecture de cohérence faite (2026-12-29) ; revue 12 en cours (points en attente : « Revue 12 — où on en est », avant le journal) ; restent Q0, Q22 et Q77 |
 | **Fiche liée** | [08 — Enchaînement de commandes](08-enchainement-de-commandes.md) |
 | **Objet** | Arriver à une spécification complète et cohérente de l'ordonnancement d'une ligne : connecteurs `;`, `&&`, `\|\|`, `&`, pipeline `\|`, groupe `( … )`, statut d'exécution (`$?`) et circulation des objets. |
 
@@ -294,10 +294,12 @@ PowerShell rassemble toute la sortie d'un `( … )` avant de la passer (vérifi�
 2. **Utiliser le résultat comme une valeur** : `(Get-ChildItem).Count`.
 3. **Garantir que le groupe est terminé** avant que l'étage suivant ne démarre.
 
-En powerj, ces besoins sont déjà couverts autrement : `collect` (feature 47) rassemble explicitement
-(`cat f | collect | … > f`), et un groupe **utilisé comme valeur** (`(ls).size()`) est forcément rassemblé, comme
+En powerj, ces besoins sont déjà couverts autrement : `collect` (feature 47) rassemble explicitement, et un groupe **utilisé comme valeur** (`(ls).size()`) est forcément rassemblé, comme
 toute valeur (FR-31). La collecte ne règle pas non plus le mélange de `(A || B) | C` : ce que `A` a produit avant
 d'échouer est déjà rassemblé. Ses coûts : mémoire, et le premier objet attend la fin du groupe.
+
+**Lire un fichier et rediriger le pipe vers ce même fichier n'est pas supporté** (`cat f | sort > f`, 08-D95) : `f`
+est ouvert, donc vidé, avant que le premier étage ne démarre (08-D61), comme en bash. On écrit dans un autre fichier.
 
 **Je recommande donc le streaming pour un groupe placé dans un pipeline**, et la collecte seulement quand le groupe
 sert de valeur (Q11).
@@ -728,7 +730,7 @@ par exemple `BlockResult run(Object current)`, avec la valeur et l'`ExecutionSta
 
 Ce que `map` et `where` font d'un bloc qui échoue sans exception (un natif en échec dans un groupe) est à dire au
 même endroit. Proposition : comme une exception, une erreur non bloquante pour cet objet (« le bloc a échoué : curl,
-code 7 »), puisqu'un natif qui rend un code non nul fait échouer l'instruction (§6.2). `(grep x $_ || "")` sert
+code 7 »), puisqu'un natif qui rend un code non nul fait échouer l'instruction (§6.2). `(^grep x $_ || "")` sert
 quand un code non nul est attendu.
 
 **Pourquoi un bloc ne peut pas modifier une variable du shell en v1.** C'est un **choix** (FR-31 : « une variable du
@@ -849,7 +851,7 @@ n'a à les connaître :
 | Le bloc | `TRUE` | `FALSE` | `ERROR` |
 |---|---|---|---|
 | Java (`{ $_.size > 10 }`) | rend `true` | rend `false` | exception, ou valeur qui n'est pas un `boolean` |
-| réduit à un groupe (`{ (grep -q x f) }`) | code 0 | code 1 à 125 | 126, 127, signal ; erreur d'une cmdlet du groupe |
+| réduit à un groupe (`{ (^grep -q x f) }`) | code 0 | code 1 à 125 | 126, 127, signal ; erreur d'une cmdlet du groupe |
 
 Ctrl+C traverse `test` comme partout (08-D64). Le moteur garde le statut de la condition pour le `$?` des branches
 (08-D34). `if`, `where` et `section` ont ainsi exactement le même comportement, et une cmdlet tierce qui teste une
@@ -866,10 +868,10 @@ vient toujours du moteur, jamais d'une cmdlet : d'un vrai processus, ou d'un lan
 exécutable, 127 introuvable : `ProcessBuilder.start` n'a créé aucun processus, 08-D79). Un bloc Java pur réussit toujours ; son statut peut être une constante partagée,
 et `map` sur un million d'objets n'alloue rien de plus.
 
-**Une condition faite d'une commande.** `if { (grep -q TODO f) }` : la valeur du groupe est sa sortie (vide), pas un
+**Une condition faite d'une commande.** `if { (^grep -q TODO f) }` : la valeur du groupe est sa sortie (vide), pas un
 `boolean`. Règle retenue : **un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe**.
 Elle se voit à la lecture, ne cache aucune erreur Java (`if { $list.size() }` reste une erreur), et vaut partout où un
-bloc sert de condition : `ls -r | where { (grep -q TODO $_.path) }` garde les fichiers qui contiennent `TODO`. Ce n'est
+bloc sert de condition : `ls -r | where { (^grep -q TODO $_.path) }` garde les fichiers qui contiennent `TODO`. Ce n'est
 pas une entorse à la règle d'or : la valeur ne décide toujours pas du succès, c'est le succès qui sert de condition.
 
 **Un vrai échec de la condition** (revue 10) : `if { $i / 0 > 10 } --then { … } --else { … }`. La condition lève une
@@ -914,12 +916,12 @@ condition plante. Le besoin est réel (« si on ne peut pas savoir, c'est non »
 4. **Elle ne sert qu'à `if`**, alors que le même besoin existe dans `where`, `map`, le prompt.
 
 **Ce qui est retenu : le repli s'écrit dans la condition.** Le plus souvent, du Java ordinaire suffit, parce qu'on
-sait quel cas est attendu : `{ $i != 0 && $i / 0 > 10 }`, `{ $config.get("port") != null && $config.get("port") > 0 }`.
+sait quel cas est attendu : `{ $i != 0 && 100 / $i > 10 }`, `{ $config.get("port") != null && $config.get("port") > 0 }`.
 Pour un vrai « si ça plante, prends cette valeur », une méthode d'une classe **importée par défaut**, comme `Ansi`
 (01-D6) :
 
 ```text
-if { Try.orElse({ $i / 0 > 10 }, false) } --then { … } --else { … }
+if { Try.orElse({ 100 / $i > 10 }, false) } --then { … } --else { … }
 ls | where { Try.orElse({ $_.size / $_.count > 3 }, false) }
 ```
 
@@ -929,7 +931,8 @@ toléré, le reste de la ligne garde sa protection, et la méthode marche partou
 précisions à fixer dans la feature 22 : une annulation (Ctrl+C) n'est jamais attrapée, elle remonte ; et l'exception
 attrapée n'est ni affichée ni comptée comme une erreur, puisque le repli est voulu.
 
-**Une faute de frappe n'est jamais un repli (08-D81, revue 11).** L'analyse ne vérifie pas les types (08-D45) :
+**Un nom Java mal écrit (classe, méthode, champ) n'est jamais un repli (08-D81, revue 11 ; formulation précisée
+revue 12 : une variable mal écrite est une autre question, en attente).** L'analyse ne vérifie pas les types (08-D45) :
 `Fles.exists(p)` est du Java, et l'erreur arrive à l'exécution (`Java(exception)`, `ERROR`, code 2 ; dans une
 condition, aucune branche). Mais `Try.orElse({ Fles.exists(p) }, false)` rendrait `false` à chaque appel, en silence.
 Java a la réponse : une classe ou une méthode introuvable à l'exécution lève `NoClassDefFoundError` ou
@@ -968,9 +971,9 @@ testé ne déclenche ni `exitOnError` ni `err`, et powerj n'ajoute aucun message
 
 | Ligne, `grep` rend 1 | Issue | Effet |
 |---|---|---|
-| `if { (grep -q x f) } --else { "absent" }` | `NO` | `absent` s'affiche ; jamais d'arrêt |
-| `grep -q x f \|\| "absent"` | `ERROR`, testé | `absent` s'affiche ; pas d'arrêt, pas d'`err` |
-| `grep -q x f` seul, `exitOnError = true` | `ERROR` | `err`, puis le script s'arrête (comme `set -e`) ; `\|\| true` ou `if` l'évitent | L'exemple qui motive la règle : avec l'arrêt à la première erreur actif,
+| `if { (^grep -q x f) } --else { "absent" }` | `NO` | `absent` s'affiche ; jamais d'arrêt |
+| `^grep -q x f \|\| "absent"` | `ERROR`, testé | `absent` s'affiche ; pas d'arrêt, pas d'`err` |
+| `^grep -q x f` seul, `exitOnError = true` | `ERROR` | `err`, puis le script s'arrête (comme `set -e`) ; `\|\| true` ou `if` l'évitent | L'exemple qui motive la règle : avec l'arrêt à la première erreur actif,
 `if { Files.exists(Path.of("old.log")) } --then { (rm old.log) }` ne doit pas arrêter le script quand le fichier
 n'existe pas ; c'est un « non ».
 
@@ -1025,7 +1028,7 @@ sait pas éviter. **Dans une branche, `$?` est le statut de la condition**, comm
 **Une option `--no-output` sur `if` ?** Ta proposition : `if --no-output --condition {(mvn clean install)} --then {...}`,
 pour ne pas afficher la sortie d'une commande utilisée comme condition (08-D33). Non retenue (08-D35) :
 
-1. **Elle ne servirait qu'à `if`**, alors que le même besoin existe dans `where { (grep … $_.path) }`,
+1. **Elle ne servirait qu'à `if`**, alors que le même besoin existe dans `where { (^grep … $_.path) }`,
    `retry { (curl …) }`, et partout où une commande sert de condition.
 2. **Son effet serait ambigu** : la condition seule, ou aussi les branches ? la sortie standard, ou aussi les
    erreurs ? À la lecture, on croirait que `if` ne produit plus rien.
@@ -1367,11 +1370,13 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 
 ### 6.2 Une règle unique pour le succès (brouillon)
 
-> **Une instruction échoue si, et seulement si, elle a affiché une erreur, levé une erreur bloquante, exécuté une
+> **Une instruction simple échoue si elle a affiché une erreur, levé une erreur bloquante, exécuté une
 > commande native qui a rendu un code non nul** (hors étage arrêté par l'aval ; avec `pipefail` à `false`, seul le
 > dernier étage d'un pipeline compte), **exécuté une cmdlet qui a répondu « non » (`fail()`), exécuté un `if` dont la
-> condition est fausse sans branche à exécuter, ou été annulée par Ctrl+C.** Sa valeur ne compte
-> jamais (08-D1). Une erreur entraîne un échec ; un échec n'est pas forcément une erreur (`grep` sans correspondance,
+> condition est fausse sans branche à exécuter, été annulée par Ctrl+C, ou si elle n'a pas pu démarrer** (erreur de
+> syntaxe, affectation refusée, redirection qui ne s'ouvre pas, argument en échec, 08-D93). **Une instruction
+> composée** (`&&`, `||`, `;`, groupe, pipeline) **suit le tableau ci-dessous** : `(^grep x f || "b")` réussit alors
+> qu'un natif a rendu 1 (revue 12 : « si, et seulement si » était faux). Sa valeur ne compte jamais (08-D1). Une erreur entraîne un échec ; un échec n'est pas forcément une erreur (`grep` sans correspondance,
 > condition fausse : §4.13). L'issue nomme la différence : `NO` ou `ERROR` (08-D31) ; Ctrl+C donne `CANCELLED`
 > (08-D67).
 
@@ -1379,7 +1384,7 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 |---|---|
 | Commande native | code de sortie 0, ou arrêtée par l'aval |
 | Cmdlet, commande interne | aucune erreur affichée ni levée (08-D39 : une erreur `SILENT` ne compte pas), et pas de `fail()` |
-| Expression Java | aucune exception ; la valeur ne compte pas, `false` compris |
+| Expression Java | aucune exception ; la valeur ne compte pas, `false` compris ; un groupe utilisé comme valeur qui n'est pas en `SUCCESS` arrête l'expression, qui prend son statut (08-D96) |
 | `if { … }` | sans branche exécutée : la condition rend `true` ; sinon, celui de la branche exécutée (§4.7) ; une condition qui plante donne `ERROR`, sans branche (08-D29) |
 | Pipeline | `pipefail` à `true` (défaut, 08-D38) : tous les étages réussissent, sauf ceux arrêtés par l'aval (08-D49) ou à cause de l'erreur bloquante d'un autre étage (08-D86) ; sinon, statut de l'étage en `ERROR` le plus à droite, à défaut de l'étage en `NO` le plus à droite (08-D76) ; à `false` : le dernier étage |
 | Affectation `$x = P` | celui de `P` ; échec si l'affectation est refusée (D-12). En `NO` ou `ERROR`, `$x` reçoit ce que `P` a émis, même partiel, et `null` s'il n'a rien émis ; sur Ctrl+C, `$x` garde sa valeur d'avant (08-D77) |
@@ -1415,8 +1420,8 @@ public sealed interface ExecutionStatus {
 
     /** Commande native, ou lancement qui a échoué (126 non exécutable, 127 introuvable ; 08-D79).
      *  asCondition : exécutée par ScriptBlock.test (08-D74), 1 à 125 donnent NO (08-D34) ;
-     *  sinon tout code non nul donne ERROR (§4.18). Arrêtée par l'aval : SUCCESS, code 0 (08-D49). */
-    record Native(String command, int exitCode, boolean stoppedByDownstream, boolean asCondition)
+     *  sinon tout code non nul donne ERROR (§4.18). L'arrêt par l'aval est noté dans Pipeline.Stage (08-D102). */
+    record Native(String command, int exitCode, boolean asCondition)
             implements ExecutionStatus { … }
     /** Cmdlet, if, map, where et retry compris (le moteur ne les distingue pas, §4.18).
      *  result : l'issue fixée par le moteur — Success, No(code) par fail(), Error(message, code) pour une erreur
@@ -1427,12 +1432,18 @@ public sealed interface ExecutionStatus {
     record Builtin(String command, Throwable error) implements ExecutionStatus { … }
     /** Expression Java (appel, new, valeur…) : ERROR, code 2, si une exception en sort ; la valeur ne compte pas. */
     record Java(Throwable exception) implements ExecutionStatus { … }
-    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS ($?.stages[0].errors) ;
+    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS ($?.stages[0].status.errors) ;
      *  errors() concatène les erreurs des étages (08-D80) ; issue selon pipefail (08-D38) :
      *  à true, l'étage en ERROR le plus à droite, sinon l'étage en NO le plus à droite (08-D76). */
-    record Pipeline(List<ExecutionStatus> stages) implements ExecutionStatus { … }
-    /** Lancement en arrière-plan : SUCCESS, code 0 ; la fin du job est signalée à part (feature 39). */
-    record Background(int job, long pid) implements ExecutionStatus { … }
+    record Pipeline(List<Stage> stages, boolean pipefail) implements ExecutionStatus { … }
+    /** Un étage et la façon dont il s'est arrêté : un étage arrêté ne compte pas (08-D49, 08-D86) ;
+     *  pipefail est la valeur au lancement du pipeline (08-D102). */
+    record Stage(ExecutionStatus status, Stop stop) { … }
+    enum Stop { NONE, BY_DOWNSTREAM, BY_OTHER_STAGE_ERROR }
+    /** Lancement en arrière-plan : SUCCESS, code 0 ; la fin du job est signalée à part (feature 39).
+     *  Job porte le numéro et les pid : aucun pour une cmdlet ou un groupe, plusieurs pour un pipeline (03-D5).
+     *  `commande-absente &` : SUCCESS, puis la tâche finit avec 127, signalée (comme bash ; 08-D100). */
+    record Background(Job job) implements ExecutionStatus { … }
     /** Ctrl+C : CANCELLED, code 130 (08-D63). */
     record Cancelled() implements ExecutionStatus { … }
     /** Ligne ou script qui ne s'analyse pas : ERROR, code 2 ; rien ne s'exécute (08-D45). */
@@ -1497,7 +1508,9 @@ Règles ajoutées (revue 2, Q29 ; ✅ décidées par 08-D54, revue 11, avec les 
   étages simultanés mélangeraient leurs écritures. L'API demande d'écrire avec `context.error(…)` et sur les flux que
   donne le contexte, jamais sur `System.err` ; en filet de sécurité, powerj remplace au démarrage `System.err` et
   `System.out` par des flux qui aiguillent chaque écriture vers la destination de l'étage en cours (la même
-  `ScopedValue` que pour `$?`, 08-D47). `2>` marche ainsi même avec une bibliothèque Java qui écrit sur `System.err`.
+  `ScopedValue` que pour `$?`, 08-D47). `2>` marche ainsi avec une bibliothèque Java qui écrit sur `System.err` depuis le thread de la cmdlet
+  (ou un thread qui hérite de la `ScopedValue`, `StructuredTaskScope`). Depuis un thread qu'elle crée elle-même
+  (`ExecutorService`), l'écriture part sur le stderr du shell : limite documentée (revue 12).
 - **Frontière natif / objets** : d'un natif vers une cmdlet, des lignes `String` ; d'un natif vers un natif, des
   octets ; d'une cmdlet vers un natif, le texte des objets (feature 36).
 - **Fin de ligne** : les objets qui sortent du dernier étage sont affichés (feature 23) ou capturés par l'affectation,
@@ -1594,7 +1607,7 @@ Ce qui est retenu (revue 11) :
   code est ignoré. Le pipeline réussit avec le statut de `first`.
 - **Un producteur qui n'écrit plus** ne reçoit jamais `SIGPIPE` (bash : `sleep 100 | head -1` dure 100 secondes). Une
   fois le tube fermé, powerj lui laisse `$powerj.killGracePeriod` pour se terminer, puis l'arrête de force
-  (`Process.destroy`) : la ligne ne reste pas bloquée sur un producteur dont personne ne veut plus.
+  (`destroyForcibly()` ; `destroy()` n'envoie que SIGTERM sous Unix, qu'un programme peut ignorer, 03-D7) : la ligne ne reste pas bloquée sur un producteur dont personne ne veut plus.
 
 **Laisser l'amont aller au bout : `--drain` (08-D50).** Ton cas : `myCommand | first 5`, où `myCommand` calcule et
 génère des fichiers (et son propre `error.log`) ; on ne veut voir que les 5 premières lignes, mais `myCommand` doit
@@ -1745,8 +1758,9 @@ ressemble à un résultat complet (`sort`, `count`, `sum`) est pire qu'aucun ré
 
 Hors de cette règle : un natif qui rend un code non nul n'est pas une erreur bloquante ; comme en bash, l'étage
 suivant reçoit « fin des données » et termine normalement, puis `pipefail` décide du statut (08-D38). Un étage arrêté
-par l'aval n'est pas en erreur (08-D49). Arrêter un natif se fait comme en 08-D49 : fermer le tube, puis arrêt forcé
-après `$powerj.killGracePeriod`.
+par l'aval n'est pas en erreur (08-D49). Arrêter un natif **en amont** se fait comme en 08-D49 : fermer le tube, puis arrêt
+forcé après `$powerj.killGracePeriod`. Un natif **en aval** est arrêté sans que son entrée soit fermée (08-D97) :
+fermer son entrée serait une fin de données, et `^sort` trierait et afficherait ce qu'il a reçu.
 
 ### Autres connecteurs et constructions
 
@@ -1815,11 +1829,11 @@ Ta proposition : une option `if --not --condition { Files.exists(…) }`, et une
 
 - **pour une condition Java**, le `!` de Java suffit : `if { !Files.exists(p) } --then { … }`. `--not` ferait la même
   chose avec un mot de plus, et `if --not { !Files.exists(p) }` deviendrait une double négation ;
-- **pour une commande**, `--else` seul est la négation : `if { (grep -q TODO f) } --else { "aucun TODO" }` ;
+- **pour une commande**, `--else` seul est la négation : `if { (^grep -q TODO f) } --else { "aucun TODO" }` ;
 - **une cmdlet `not`** n'aurait d'intérêt que définie sur les trois issues (08-D31) : `SUCCESS` → `NO`,
   `NO` → `SUCCESS`, **`ERROR` reste `ERROR`**. Le `!` de bash inverse tout : `! commande_inexistante` réussit, une
-  faute de frappe devient un « oui ». Mais `not { (grep -q TODO f) } && "clean"` fait exactement ce que fait
-  `if { (grep -q TODO f) } --else { "clean" }` : une troisième façon de dire la même chose. Elle pourra venir plus
+  faute de frappe devient un « oui ». Mais `not { (^grep -q TODO f) } && "clean"` fait exactement ce que fait
+  `if { (^grep -q TODO f) } --else { "clean" }` : une troisième façon de dire la même chose. Elle pourra venir plus
   tard si l'usage la demande, avec cette table.
 
 **Le piège à documenter : `||` n'est pas une négation.** Il réagit à `NO` **et** à `ERROR` :
@@ -1873,14 +1887,15 @@ instruction terminée**, comme dans bash, zsh et dash (vérifié : `false || ech
 
 - **Dans un pipeline**, `$?` est figé au statut de l'instruction précédente : le pipeline en cours n'est pas terminé.
   Tout groupe reçoit sa propre case `$?`, comme un bloc (08-D87, simplifié par 08-D92) :
-  dans `A; B | (C; D) | where { $?.success }`, `D` lit le statut de `C`, et `where` lit toujours celui de `A`.
+  dans `A; (C; D) | where { $?.success }`, `D` lit le statut de `C`, et `where` lit toujours celui de `A`.
   `A; B | where { $?.success }` lit le statut de `A` pour chaque objet.
 - **Après `&&` ou `||`**, c'est le statut de l'opérande de gauche, qui vient de se terminer :
   `A || "A a échoué : code " + $?.code`.
 - **Dans une branche de `if`**, c'est le statut de la condition (08-D34).
 - **Dans un bloc, `$?` est local** : il démarre au statut du dehors (les trois règles ci-dessus) et suit les groupes
-  exécutés dans ce bloc : `ls *.txt | map { (grep -q TODO $_.path); $?.success }` donne `true` ou `false` pour chaque
-  fichier. Rien n'est visible au dehors : la cmdlet récupère le statut du bloc (08-D41). Un `$?` global ferait courir
+  exécutés dans ce bloc : `ls *.txt | map { (^grep -q TODO $_.path) || "sans TODO : code " + $?.code }` affiche, pour
+  chaque fichier sans `TODO`, le code rendu par `grep` (revue 12 : l'exemple d'avant, `(grep …); $?.success`, arrêtait
+  le bloc par `exitOnError`, puisque `grep` hors condition est en `ERROR`). Rien n'est visible au dehors : la cmdlet récupère le statut du bloc (08-D41). Un `$?` global ferait courir
   deux étages, ou deux exécutions parallèles du même bloc, l'un sur le statut de l'autre.
 
 **Réalisation.** `$?` est une variable automatique en lecture seule (D-12), pas une propriété de `$powerj` : le moteur
@@ -2248,14 +2263,14 @@ le permet déjà de fait.
   et **exécuter à la place** de la cmdlet (la sortie part au fil de l'eau, un natif en fin de ligne garde le terminal ;
   la cmdlet reçoit le statut). Noms à fixer dans la feature 64.
 - **Q40b** ✅ — `map` et `where` traitent un bloc qui échoue (exception, ou natif en échec dans un groupe) comme une
-  erreur non bloquante pour cet objet ; `(grep x $_ || "")` quand un code non nul est attendu.
+  erreur non bloquante pour cet objet ; `(^grep x $_ || "")` quand un code non nul est attendu.
 - **Q40c** ✅ (08-D29, avec Q41) — une cmdlet peut **échouer en silence** (`fail()`, pour une condition fausse) et **adopter** le statut
   d'un bloc qu'elle a exécuté (`adopt(run)`, avec un `BlockRun` opaque que seul le moteur fabrique). Un vrai échec de
   la condition (exception, valeur qui n'est pas un `boolean`) n'est **pas** un `fail()` : c'est une erreur bloquante,
   affichée, code 2, et **aucune branche** ne s'exécute, `--else` compris (§4.15, table). *Recommandation : oui.*
   Pas d'option pour changer ce comportement : Q41.
 - **Q40d** ✅ — un bloc réduit à un seul groupe, utilisé comme condition (`if`, `where`…), vaut le succès du groupe :
-  `if { (grep -q TODO f) } --then { … }`. Corrigé (08-D33) : la commande s'exécute avec sa sortie affichée à
+  `if { (^grep -q TODO f) } --then { … }`. Corrigé (08-D33) : la commande s'exécute avec sa sortie affichée à
   l'écran, jamais collectée ni envoyée dans le pipe ; codes : 08-D34.
 
 ### Questions nées de la revue 10
@@ -2263,7 +2278,7 @@ le permet déjà de fait.
 **Q41 — Une option `--else-on-crash` sur `if` ?** ✅ Décidé (08-D28) : non. Analyse au §4.15. Le repli s'écrit dans
 la condition : du Java ordinaire (`$i != 0 && …`, test de `null`), ou la méthode **`Try.orElse(bloc, valeurDeRepli)`**
 d'une classe importée par défaut, qui rend la valeur de repli si le bloc lève une exception
-(`if { Try.orElse({ $i / 0 > 10 }, false) } …`). À reporter dans la feature 22.
+(`if { Try.orElse({ 100 / $i > 10 }, false) } …`). À reporter dans la feature 22.
 
 **Q42 — Une option `--no-output` sur `if` ?** ✅ Décidé (08-D35) : non. Analyse au §4.17. On masque la sortie d'une
 commande avec sa propre option de silence (`grep -q`, `mvn -q`) ou avec une redirection dans le groupe :
@@ -2334,13 +2349,14 @@ processus » devient « un `Native` vient toujours du moteur, jamais d'une cmdle
 
 **Q55 — `$?.errors` pour un pipeline.** ✅ Décidé (08-D80) : `errors()` devient une méthode de `ExecutionStatus` (vide
 par défaut ; les erreurs d'un `Cmdlet` ; pour un `Pipeline`, celles de tous ses étages, dans l'ordre). Le détail par
-étage reste dans `$?.stages[i]`, comme `$PIPESTATUS` (`$?.stages[0].errors`, sans transtypage : les propriétés se
+étage reste dans `$?.stages[i]`, comme `$PIPESTATUS` (`$?.stages[0].status.errors`, sans transtypage : les propriétés se
 lisent à l'exécution, feature 22). `$?.errors` est un raccourci qui marche quelle que soit la forme de la ligne
 (`ls -r /` donne un `Cmdlet`, `ls -r / | count` un `Pipeline`).
 
 **Q56 — Une classe ou une méthode Java introuvable.** ✅ Décidé (08-D81) : erreur à l'exécution, `Java(exception)`,
 `ERROR`, code 2 ; aucune branche dans une condition. C'est une `Error` de powerj, comme `NoClassDefFoundError` et
-`NoSuchMethodError` en Java : `Try.orElse` ne l'attrape pas, une faute de frappe n'est jamais prise pour un repli.
+`NoSuchMethodError` en Java : `Try.orElse` ne l'attrape pas, un nom Java mal écrit (classe, méthode, champ) n'est jamais pris pour un repli. Une
+variable mal écrite (`$confg`) est une autre question (revue 12, en attente).
 
 **Q57 — Où se place `$( … )` ?** ✅ Décidé (08-D82), revue 11 : **`$( … )` fonctionne comme `( … )`**, aux mêmes
 places et avec les mêmes règles ; la seule différence est qu'il travaille sur une **copie de l'état** du shell, pour
@@ -2491,11 +2507,86 @@ enums **nommées et importées par défaut**, comme `Ansi` et `Try` : **`OnError
 minuscules, `--on-error silent`, comme les options en ligne de commande (`--color always`) ; sa forme exacte relève de
 la feature 20.
 
+### Questions nées de la revue 12
+
+**Q70 — Lire et réécrire le même fichier.** ✅ Décidé (08-D95) : `cat f | collect | … > f` ne marchait pas, puisque
+les fichiers sont ouverts, donc `f` vidé, avant le premier étage (08-D61). **Lire un fichier et rediriger le pipe vers
+ce même fichier n'est pas supporté**, comme en bash ; on écrit dans un autre fichier. C'est documenté au §4.4.
+
+**Q71 — Un groupe qui échoue dans une expression Java.** ✅ Décidé (08-D96) : dans `(git status).size()`, si `git`
+échoue, **l'expression s'arrête là et l'instruction prend le statut du groupe** (`Native`, `Cmdlet` ou `Pipeline`),
+comme un argument en échec (08-D93). Le record `Java` reste réservé aux exceptions.
+
+**Q72 — Arrêter un natif en aval.** ✅ Décidé (08-D97) : fermer l'entrée d'un natif en aval est une fin de données :
+`… | ^sort` trierait et afficherait un résultat partiel, ce que 08-D52 interdit. **Un natif en amont** est arrêté en
+fermant le tube (08-D49) ; **un natif en aval** est arrêté (`destroy()`, puis `destroyForcibly()`) sans que son entrée
+soit fermée.
+
+**Q73 — Les opérateurs dans une expression Java.** ✅ Décidé (08-D98) : rien ne disait si `$x > 3` est une comparaison
+ou une redirection vers le fichier `3`, ni si `$a && $b` est un ET Java ou deux instructions. Le cas grave :
+`where { $a > 3 && $b < 5 }`, où un `&&` du shell ferait réussir `$a > 3` quelle que soit sa valeur (08-D1), et seul
+`$b < 5` déciderait, en silence. Règle : **une expression Java s'étend jusqu'au prochain `|`, `;`, `&` seul, saut de
+ligne, ou jusqu'à la fin de son groupe ; dedans, `&&`, `||`, `<`, `>` et `>>` sont ceux de Java.** Conséquences :
+
+- `$x > 3` et `{ $_.size > 3 }` sont des comparaisons ;
+- `Files.exists(p) || mkdir build` est une erreur de syntaxe, dont le message propose `if { … } || mkdir build` : le
+  piège de 08-D1 disparaît ; de même `($ok && mvn package)` (08-D55) ;
+- pour rediriger ou enchaîner une valeur Java : `$( $x ) > f`, `$( $x.save() ) && echo ok` ;
+- un `|` ou un `&` seul reste celui du shell ; le OU et le ET bit à bit de Java s'écrivent entre parenthèses
+  (`($a | $b)`, 08-D55) ;
+- 08-D5 et 08-D55 restent cohérents : `$x = ($a && $b)` est un booléen, `$x = (A && B)` les deux sorties.
+
+La grammaire en tiendra compte.
+
+**Q74 — Un bloc mixte comme condition.** ✅ Décidé (08-D99) : **un bloc utilisé comme condition vaut sa dernière
+instruction exécutée** : une expression Java donne sa valeur ; une commande ou un groupe donne son issue (08-D27,
+08-D34). Les instructions d'avant s'exécutent normalement. `{ (cmd) && $y }` : `cmd` en `NO` donne `FALSE`, en `ERROR`
+donne `ERROR`, sinon la valeur de `$y`. Un bloc Java exécuté par `run` émet sa valeur : `--then { "ok" }` affiche `ok`.
+
+**Q75 — Le statut d'un lancement en arrière-plan.** ✅ Décidé (08-D100) : `Background(int job, long pid)` ne convenait
+ni à une cmdlet ou un groupe (pas de pid) ni à un pipeline (plusieurs). **`Background(Job job)`**, le `Job` portant le
+numéro et les pid (03-D5). `commande-absente &` fait comme bash (vérifié) : le lancement réussit, puis la tâche finit
+avec 127, et sa fin est signalée.
+
+**Q76 — `err` et les blocs.** ✅ Décidé (08-D101) : 08-D65 s'étend aux blocs. `err` se déclenche une fois, là où
+l'erreur se produit, sauf si l'instruction est testée. **Les essais de `retry` sont testés** : seul l'échec final de
+`retry`, son propre `ERROR`, déclenche `err`. **Une erreur dans une branche de `if`** déclenche `err` dans la branche ;
+`if`, qui l'adopte, ne le redéclenche pas : c'est une propagation, comme pour un groupe.
+
+**Q77 — Passer un paramètre de lambda à une commande.** 🗣️ À creuser. Dans `{ p -> $(cd $p.directory; …) }`, `$p`
+désigne une variable du shell (`$name` désigne toujours une variable du shell), et `p.directory` dans un mot de
+commande est un simple texte. Comment une commande d'un bloc reçoit-elle le paramètre de la lambda ? Piste : un
+paramètre de lambda est une variable locale au bloc, lue `p` en Java et `$p` dans un mot de commande, comme `$_`.
+
+L'esquisse du §6.3 suit aussi la revue 12 (08-D102) : `Pipeline(List<Stage> stages, boolean pipefail)`, où chaque
+`Stage` porte son statut et la façon dont il s'est arrêté (`NONE`, `BY_DOWNSTREAM`, `BY_OTHER_STAGE_ERROR`) ;
+`stoppedByDownstream` sort de `Native`. Sans cela, l'issue d'un pipeline ne se calculait pas.
+
+### Revue 12 — où on en est
+
+Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$?` local), A4 (exemple de Q20), A6
+(formulation de 08-D81), B1 (`100 / $i`), B3 (règle du §6.2), B4 (`destroyForcibly`), B6 (limite de l'aiguillage de
+`System.err`). En attente :
+
+- **A6, variable mal écrite** (`$confg`) : `null` (puis une `NullPointerException` que `Try.orElse` attrape) ou une
+  erreur de powerj, comme 08-D81 ? À trancher.
+- **B2** : idiome `cmd || null` (une expression qui vaut `null` n'émet rien) ; un `null` émis par une cmdlet est-il
+  filtré par le pipe ? À discuter.
+- **B5** : l'ordre de fin (08-D49) peut ignorer un vrai échec (`false | true`) ; documenter, ou n'excuser que 141 sous
+  Unix. À réexpliquer puis trancher.
+- **B7** : répertoire courant et environnement de chaque étage capturés au lancement du pipeline, sans copier le reste
+  de l'état ? À trancher.
+- **C6** (codes hors plages dans une condition), **C7** (natif qui intercepte Ctrl+C, fiche 03), **C8** (entrée
+  standard, `<`), **C9** (redirections multiples, ordre), **C10** (brouillon de grammaire, 08-D57 étendu à `&` et au
+  saut de ligne), **C11** (arguments d'un pipeline évalués avant le premier étage ; une affectation n'émet rien),
+  **C12** (`$errors` remplacé par `$?.errors`) : propositions faites, pas encore validées.
+- **D1 à D10** (forme et coquilles) : pas encore validés.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
 |---|---|---|---|
-| 08-D1 | Q2 | **La valeur d'une expression ne décide jamais du succès** (règle d'or) : `Files.exists(p) \|\| mkdir build` ne crée jamais le dossier. Pas de structure de contrôle (D-05) : une **commande** transforme une condition Java en succès ou échec, `if { Files.exists(p) } \|\| mkdir build` (nom : `if`, 08-D19 ; cmdlet intégrée, 08-D23). | 2026-12-19 |
+| 08-D1 | Q2 | **La valeur d'une expression ne décide jamais du succès** (règle d'or) : `Files.exists(p) \|\| mkdir build` ne crée jamais le dossier (depuis 08-D98 : erreur de syntaxe, le `\|\|` d'une expression Java est celui de Java). Pas de structure de contrôle (D-05) : une **commande** transforme une condition Java en succès ou échec, `if { Files.exists(p) } \|\| mkdir build` (nom : `if`, 08-D19 ; cmdlet intégrée, 08-D23). | 2026-12-19 |
 | 08-D2 | Q7 | **`$?` contient le statut d'exécution** (un objet), et `$?.success` le booléen : `$powerj.prompt` écrit `$?.success ? "" : "✗ "`. | 2026-12-19 |
 | 08-D3 | Q8 | **Le statut est conçu pour qu'aucun état incohérent ne soit possible.** Il garde la liste des erreurs d'une cmdlet, et couvre aussi les commandes internes et l'affectation. | 2026-12-19 |
 | 08-D4 | Q10 | **Un groupe `( … )` partage l'état du shell** : un `cd` dans un groupe change le répertoire courant du shell. Seul le sous-shell `$( … )` travaille sur une copie (et une tâche en arrière-plan, 08-D59 ; copie non profonde, 08-D83). | 2026-12-19 |
@@ -2521,7 +2612,7 @@ la feature 20.
 | 08-D24 | Q39 | **Un bloc peut changer l'état du shell comme un groupe** (variables, répertoire courant, environnement) : c'est un morceau de ligne différé. `{ $i = $i + 1 }` est permis directement, comme `{ ($i = $i + 1) }`. Chaque écriture d'une variable est atomique ; quand plusieurs étages d'un pipeline écrivent la même variable, le résultat n'est pas défini, et c'est documenté (`AtomicInteger` pour un compteur partagé). ~~Dans un bloc exécuté en arrière-plan (titre, prompt, transient prompt, handlers `job-end`), une affectation ou un `cd` est une erreur.~~ Remplacé par 08-D90 : permis, la course est documentée. L'aperçu s'arrête sur une affectation, vérifiée à l'appel (FR-66). À reporter dans la feature 22. | 2026-12-20 |
 | 08-D25 | Q40a | (complété par 08-D74 : un troisième mode, tester, pour les conditions) **Deux modes d'exécution d'un bloc** : évaluer (valeur + statut : `map`, `where`, condition de `if` ; la sortie d'une commande qu'il exécute s'affiche, 08-D33) et exécuter à la place de la cmdlet (sortie au fil de l'eau, un natif en fin de ligne garde le terminal, statut : branches de `if`, `retry`, handlers). À reporter dans la feature 64. | 2026-12-23 |
 | 08-D26 | Q40b | (précisé par 08-D74 : vaut pour un bloc valeur, `evaluate` ; dans `where`, un bloc est une condition) **Un bloc qui échoue dans `map` ou `where`** (exception, ou natif en échec dans un groupe) est une erreur non bloquante pour cet objet. | 2026-12-23 |
-| 08-D27 | Q40d | (réalisé par `ScriptBlock.test`, 08-D74) **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (grep -q TODO f) }`, `where { (grep -q TODO $_.path) }`. | 2026-12-23 |
+| 08-D27 | Q40d | (réalisé par `ScriptBlock.test`, 08-D74) **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (^grep -q TODO f) }`, `where { (^grep -q TODO $_.path) }`. | 2026-12-23 |
 | 08-D28 | Q41 | **Pas d'option `--else-on-crash` sur `if`.** Le repli d'une condition qui plante s'écrit dans la condition : en Java ordinaire, ou avec **`Try.orElse(bloc, valeurDeRepli)`**, méthode d'une classe `Try` importée par défaut (comme `Ansi`), qui rend la valeur de repli si le bloc lève une exception. Une annulation (Ctrl+C) n'est jamais attrapée ; l'exception attrapée n'est ni affichée ni comptée comme une erreur. Utilisable partout où il y a une expression. À reporter dans la feature 22. | 2026-12-23 |
 | 08-D29 | Q40c | **Une cmdlet peut échouer en silence (`fail()`) et adopter le statut d'un bloc qu'elle a exécuté (`adopt`, `BlockRun` opaque fabriqué par le moteur).** Une condition de `if` qui plante (exception, valeur qui n'est pas un `boolean`) est une erreur bloquante, affichée, code 2, et aucune branche ne s'exécute, `--else` compris. À reporter dans la feature 64. | 2026-12-23 |
 | 08-D30 | Q38 | **La cmdlet `range` est remplacée** : les positions par `skip n` et `first n` (`… \| skip 4 \| first 3`, comme `Stream.skip` / `Stream.limit`, sans question d'origine des index) ; les conditions par une cmdlet **`section --from { … } --to { … }`** (motif de plage de `sed` et `awk`), avec `--exclude` et `--repeat`. Plus de bornes qui changent de sens selon leur type. À reporter dans la fiche 50. | 2026-12-23 |
@@ -2538,7 +2629,7 @@ la feature 20.
 | 08-D41 | Q31 | **Le bord d'un bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet qui exécute le bloc récupère son statut et décide (`adopt`, `fail()`, `context.error(…)`, ou l'ignorer), selon sa fiche. Ignorer un statut ne cache pas ce qui a été affiché ; une cmdlet ne peut pas ignorer Ctrl+C. Dans le code Java d'un bloc, seules les règles de Java s'appliquent. | 2026-12-28 |
 | 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C ne dépend pas d'`exitOnError` (précisé par 08-D63 : un handler `int` peut faire continuer un script). | 2026-12-28 |
 | 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne ; `&` met en arrière-plan l'instruction (le pipeline) qui le précède et termine la chaîne comme `;` (08-D6, précisé revue 11 : `A && B &` met `B` seul en arrière-plan). Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
-| 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
+| 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (^grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
 | 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure, positions interdites comprises (08-D57, 08-D68, 08-D89) (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
 | 08-D46 | Q6 | **Le tableau du §5.2 est validé**, mis à jour avec 08-D31, 08-D39 et 08-D45. **08-D6 est gardé** contre la lecture que suggérait 08-D43 : `&` met en arrière-plan l'instruction (le pipeline) qui le précède, et termine la chaîne comme `;` ; `A && B &` lance `A` au premier plan puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan. Le message d'aide de `&` signale l'écart avec bash. | 2026-12-28 |
 | 08-D47 | Q20 | **`$?` est le statut de la dernière instruction terminée** (comme bash) : figé au statut de l'instruction précédente dans un pipeline ; statut de l'opérande de gauche après `&&` ou `\|\|` ; statut de la condition dans une branche de `if`. **Dans un bloc, `$?` est local** : il démarre au statut du dehors et suit les groupes exécutés dans ce bloc, sans rien rendre visible au dehors (réalisation : `ScopedValue`, une case par exécution de bloc). L'esquisse du §6.3 reçoit `outcome()` (08-D31). | 2026-12-28 |
@@ -2549,8 +2640,8 @@ la feature 20.
 | 08-D52 | Q14 | **Une erreur bloquante dans un étage (groupe compris) arrête tous les étages du pipeline** ; l'aval ne termine pas sur ce qu'il a reçu (`sort`, `count` n'affichent rien) ; ce qui a déjà été affiché reste affiché ; le pipeline finit en `ERROR` avec le statut de cet étage. Un natif au code non nul n'est pas une erreur bloquante : l'aval reçoit la fin du flux, puis `pipefail` décide. | 2026-12-28 |
 | 08-D53 | Q24 | **Un objet émis ne se retire jamais**, invariant posé une seule fois (§6.4) à la place de la phrase « `&&` ne coupe pas ce qui a déjà été émis en aval » : ni un échec, ni un repli, ni une erreur bloquante, ni un arrêt par l'aval, ni Ctrl+C ne reprend ce qui a déjà été affiché ou transmis à l'étage suivant. | 2026-12-28 |
 | 08-D54 | Q29 | **Les règles de circulation du §6.4 sont retenues** : ordre d'émission conservé ; étages simultanés, instructions d'une chaîne ou d'un groupe successives ; file bornée dans le `\|` (le tampon propre d'une cmdlet comme `sort` relève d'elle) ; fin du flux signalée par le moteur (`begin`, `process` par objet, `end` quand la file est fermée et vide) ; redirection transparente ; erreurs hors du pipe sauf `2>&1` ; frontière natif / objets ; affectation qui attend la fin de son instruction. **`System.err` et `System.out` sont aiguillés** vers la destination de l'étage en cours, pour que `2>` marche même avec du code qui y écrit directement. | 2026-12-28 |
-| 08-D55 | Q9 | (ne vaut pas pour `$( … )`, toujours un sous-shell, 08-D88) **Un groupe `( … )` contient une ligne complète** (instructions reliées par `&&`, `\|\|`, `;`, `&`). **Une parenthèse dont tout le contenu est une seule expression Java est une parenthèse Java** (`($a && $b)`, `($n + 1) * 2`) ; sinon c'est un groupe (`(ls && pwd)`, `(ls)`, `(ls).size()`), comme pour `$( … )` (FR-83). Piège documenté : `($ok && mvn package)` exécute toujours `mvn` ; on écrit `if { $ok } --then { (mvn package) }`. | 2026-12-28 |
-| 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`). Une commande utilisée comme condition affiche sa sortie (08-D33). Lire un fichier en entier avant de le réécrire se fait avec `collect`. Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
+| 08-D55 | Q9 | (ne vaut pas pour `$( … )`, toujours un sous-shell, 08-D88) **Un groupe `( … )` contient une ligne complète** (instructions reliées par `&&`, `\|\|`, `;`, `&`). **Une parenthèse dont tout le contenu est une seule expression Java est une parenthèse Java** (`($a && $b)`, `($n + 1) * 2`) ; sinon c'est un groupe (`(ls && pwd)`, `(ls)`, `(ls).size()`), comme pour `$( … )` (FR-83). Piège documenté : `($ok && mvn package)` exécute toujours `mvn` (depuis 08-D98 : erreur de syntaxe, le `&&` d'une expression Java est celui de Java) ; on écrit `if { $ok } --then { (mvn package) }`. | 2026-12-28 |
+| 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`). Une commande utilisée comme condition affiche sa sortie (08-D33). Lire un fichier et rediriger le pipe vers ce même fichier n'est pas supporté (08-D95). Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
 | 08-D57 | Q12 | **Un groupe qui contient `&&`, `\|\|` ou `;` ne peut pas recevoir de pipe** (erreur de syntaxe, comme PowerShell) ; `A \| (B \| C)` reste permis. Le message propose la réécriture qui fait entrer dans le groupe tout ce qui est à sa gauche : `X \| (B \|\| C) \| Y` → `(X \| B \|\| C) \| Y`. En fin de ligne, `A \| B \|\| C` suffit. | 2026-12-28 |
 | 08-D58 | Q13 | **Un groupe à gauche d'un `\|` est arrêté en entier quand l'aval ne veut plus d'objets** : dans `(A && B) \| first 1`, `A` est arrêté (tube fermé, arrêt forcé après `$powerj.killGracePeriod` pour un natif), `B` ne s'exécute pas, et le pipeline réussit avec le statut de `first` (08-D49, 08-D51, 08-D54). Avec `--drain`, le groupe va au bout et son statut compte (08-D50). | 2026-12-28 |
 | 08-D59 | Q23 | **Ce qui part en arrière-plan (`&`) travaille sur une copie de l'état du shell**, comme `$( … )` et comme bash : `(cd build && make) &` ne change pas le répertoire du shell ; une affectation y est perdue à la fin (`$x = A &` est permis et sans effet, comme `x=$(cmd) &` en bash ; précisé revue 11). La copie est celle de `$( … )`, non profonde (08-D83) : un objet partagé peut être modifié par la tâche pendant que le premier plan l'utilise, ce qui est documenté comme en 08-D24. Un groupe en arrière-plan peut contenir des cmdlets, et une cmdlet seule peut être mise en arrière-plan ; leur sortie s'affiche dans le terminal en texte. À reporter dans la feature 39. | 2026-12-28 |
@@ -2559,7 +2650,7 @@ la feature 20.
 | 08-D62 | Q17d | **Le fichier d'un étage arrêté par l'aval ne contient que ce que l'étage a écrit avant d'être arrêté** (`git log > log.txt \| first 5`), comme `tee` en bash. Documenté, avec la solution : `--drain` (08-D50) laisse l'étage aller au bout. | 2026-12-29 |
 | 08-D63 | Q19 | **Ctrl+C annule l'instruction en cours et tout le reste de la ligne, quel que soit le connecteur** (le repli d'un `\|\|` ne s'exécute pas) ; `$?` est `Cancelled`, code 130. Dans un script : arrêt avec le code 130 sans handler `int` ; avec un handler `int`, la ligne est annulée, le handler s'exécute et le script continue à la ligne suivante, sauf `exit` (v1, comme `trap … INT`). Second Ctrl+C : abandon forcé. Indépendant d'`exitOnError` (08-D42 précisé). À reporter dans la feature 03. | 2026-12-29 |
 | 08-D64 | Q19, Q41 | **Le signal d'annulation hérite de `Error`** : ni `Try.orElse` ni un `catch (Exception e)` ne l'attrape. `Try.orElse` relance l'annulation quand l'exception attrapée vient d'une interruption (il lit le jeton avant de rendre son repli) ; l'interpréteur revérifie le jeton à chaque nœud, donc du code Java qui avale l'interruption ne peut que retarder l'annulation. Précise 08-D28. | 2026-12-29 |
-| 08-D65 | Q21 | **`err` se déclenche une fois par erreur, là où elle se produit** : pour toute instruction en `ERROR` non testée par `&&` ou `\|\|` sur sa propre ligne, avec son statut ; une erreur qui remonte d'un groupe ne le redéclenche pas. Ordre : affichage, handlers `err`, puis arrêt si `exitOnError`. Jamais pour `NO`, `SILENT`, une valeur, l'arrière-plan, le prompt, l'aperçu ni les handlers. Contrairement à bash, aucune erreur n'est ratée ni comptée deux fois. À reporter dans la feature 10. | 2026-12-29 |
+| 08-D65 | Q21 | (étendu aux blocs par 08-D101) **`err` se déclenche une fois par erreur, là où elle se produit** : pour toute instruction en `ERROR` non testée par `&&` ou `\|\|` sur sa propre ligne, avec son statut ; une erreur qui remonte d'un groupe ne le redéclenche pas. Ordre : affichage, handlers `err`, puis arrêt si `exitOnError`. Jamais pour `NO`, `SILENT`, une valeur, l'arrière-plan, le prompt, l'aperçu ni les handlers. Contrairement à bash, aucune erreur n'est ratée ni comptée deux fois. À reporter dans la feature 10. | 2026-12-29 |
 | 08-D66 | Q44 | **`Outcome` est l'enum de `$?.outcome`** ; le type que rend une cmdlet (08-D32) s'appelle `CmdletResult`. | 2026-12-29 |
 | 08-D67 | Q45 | **Une quatrième issue, `CANCELLED`**, pour Ctrl+C (code 130) : ni `NO` ni `ERROR` ; elle ne déclenche ni `err` ni `exitOnError`, seulement les handlers `int` (08-D63). | 2026-12-29 |
 | 08-D68 | Q46 | **Une expression Java n'est permise qu'en premier étage d'un pipeline** : elle ne lit pas le pipe ; au-delà, on passe par `map { … }`. | 2026-12-29 |
@@ -2589,3 +2680,11 @@ la feature 20.
 | 08-D92 | Q67 | **Tout groupe a sa propre case `$?`**, comme un bloc : étage, valeur, argument ou seul sur sa ligne (où rien ne change : après, `$?` vaut le statut du groupe). Remplace la distinction de 08-D87. | 2026-12-29 |
 | 08-D93 | Q68 | **Un argument qui n'est pas en `SUCCESS` empêche la commande de s'exécuter** ; l'instruction prend son statut (comme une redirection qui ne s'ouvre pas, 08-D61). Écart voulu avec bash. Différent de l'affectation (08-D77), voulu : une commande peut faire des dégâts, une affectation non. Vaut aussi pour la cible d'une redirection calculée par un groupe. `err` ne se déclenche qu'une fois, pour l'erreur dans l'argument (08-D65). | 2026-12-29 |
 | 08-D94 | Q69 | **Deux enums importées par défaut : `OnError` (`CONTINUE`, `SILENT`, `STOP`) et `Outcome` (`SUCCESS`, `NO`, `ERROR`, `CANCELLED`)** : `$powerj.onError = OnError.SILENT`, `$?.outcome == Outcome.NO`. L'option s'écrit en minuscules : `--on-error silent` (feature 20). | 2026-12-29 |
+| 08-D95 | Q70 | **Lire un fichier et rediriger le pipe vers ce même fichier n'est pas supporté** (`cat f \| sort > f`) : `f` est vidé avant le premier étage (08-D61), comme en bash. | 2026-12-29 |
+| 08-D96 | Q71 | **Un groupe utilisé comme valeur qui n'est pas en `SUCCESS` arrête l'expression Java**, et l'instruction prend le statut du groupe (comme 08-D93). Le record `Java` est réservé aux exceptions. | 2026-12-29 |
+| 08-D97 | Q72 | **Un natif en aval est arrêté sans que son entrée soit fermée** (fermer serait une fin de données : `^sort` afficherait un résultat partiel) ; un natif en amont, en fermant le tube (08-D49). | 2026-12-29 |
+| 08-D98 | Q73 | **Une expression Java s'étend jusqu'au prochain `\|`, `;`, `&` seul, saut de ligne ou fin de son groupe ; dedans, `&&`, `\|\|`, `<`, `>`, `>>` sont ceux de Java.** `Files.exists(p) \|\| mkdir build` devient une erreur de syntaxe ; une valeur Java se redirige ou s'enchaîne avec `$( … )`. | 2026-12-29 |
+| 08-D99 | Q74 | **Un bloc utilisé comme condition vaut sa dernière instruction exécutée** : valeur d'une expression Java, issue d'une commande ou d'un groupe. Un bloc Java exécuté par `run` émet sa valeur. | 2026-12-29 |
+| 08-D100 | Q75 | **`Background(Job job)`** : le `Job` porte le numéro et les pid (aucun ou plusieurs). `commande-absente &` réussit au lancement, puis la tâche finit avec 127 (comme bash). | 2026-12-29 |
+| 08-D101 | Q76 | **`err` avec les blocs** : les essais de `retry` sont testés, seul son échec final déclenche `err` ; une erreur dans une branche de `if` déclenche `err` dans la branche, et `if` qui l'adopte ne le redéclenche pas. | 2026-12-29 |
+| 08-D102 | — | **`Pipeline(List<Stage> stages, boolean pipefail)`**, chaque `Stage` portant son statut et son arrêt (`NONE`, `BY_DOWNSTREAM`, `BY_OTHER_STAGE_ERROR`) ; `stoppedByDownstream` sort de `Native`. Noms : feature 64. | 2026-12-29 |
