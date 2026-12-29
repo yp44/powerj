@@ -860,7 +860,8 @@ non selon la cmdlet :
 - **exécuté** (`run`, branches de `if`, `retry`) : la cmdlet reçoit le statut et décide (08-D41).
 
 `BlockRun` est opaque pour qu'une cmdlet ne puisse adopter qu'un statut produit par le moteur : un `Native` dans `$?`
-vient toujours d'un vrai processus. Un bloc Java pur réussit toujours ; son statut peut être une constante partagée,
+vient toujours du moteur, jamais d'une cmdlet : d'un vrai processus, ou d'un lancement qui a échoué (126 non
+exécutable, 127 introuvable : `ProcessBuilder.start` n'a créé aucun processus, 08-D79). Un bloc Java pur réussit toujours ; son statut peut être une constante partagée,
 et `map` sur un million d'objets n'alloue rien de plus.
 
 **Une condition faite d'une commande.** `if { (grep -q TODO f) }` : la valeur du groupe est sa sortie (vide), pas un
@@ -1353,8 +1354,9 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 ### 6.2 Une règle unique pour le succès (brouillon)
 
 > **Une instruction échoue si, et seulement si, elle a affiché une erreur, levé une erreur bloquante, exécuté une
-> commande native qui a rendu un code non nul** (hors étage arrêté par l'aval), **exécuté une cmdlet qui a répondu
-> « non » (`fail()`), ou exécuté un `if` dont la condition est fausse sans branche à exécuter.** Sa valeur ne compte
+> commande native qui a rendu un code non nul** (hors étage arrêté par l'aval ; avec `pipefail` à `false`, seul le
+> dernier étage d'un pipeline compte), **exécuté une cmdlet qui a répondu « non » (`fail()`), exécuté un `if` dont la
+> condition est fausse sans branche à exécuter, ou été annulée par Ctrl+C.** Sa valeur ne compte
 > jamais (08-D1). Une erreur entraîne un échec ; un échec n'est pas forcément une erreur (`grep` sans correspondance,
 > condition fausse : §4.13). L'issue nomme la différence : `NO` ou `ERROR` (08-D31) ; Ctrl+C donne `CANCELLED`
 > (08-D67).
@@ -1394,7 +1396,8 @@ public sealed interface ExecutionStatus {
     Outcome outcome();
     default boolean success() { return outcome() == Outcome.SUCCESS; }
 
-    /** Commande native. asCondition : exécutée par ScriptBlock.test (08-D74), 1 à 125 donnent NO (08-D34) ;
+    /** Commande native, ou lancement qui a échoué (126 non exécutable, 127 introuvable ; 08-D79).
+     *  asCondition : exécutée par ScriptBlock.test (08-D74), 1 à 125 donnent NO (08-D34) ;
      *  sinon tout code non nul donne ERROR (§4.18). Arrêtée par l'aval : SUCCESS, code 0 (08-D49). */
     record Native(String command, int exitCode, boolean stoppedByDownstream, boolean asCondition)
             implements ExecutionStatus { … }
@@ -1402,7 +1405,8 @@ public sealed interface ExecutionStatus {
      *  result : l'issue fixée par le moteur — Success, No(code) par fail(), Error(message, code) pour une erreur
      *  affichée ou bloquante (08-D32) ; errors : toutes les erreurs non bloquantes, SILENT comprises (08-D39). */
     record Cmdlet(String command, CmdletResult result, List<PjError> errors) implements ExecutionStatus { … }
-    /** Commande interne (cd, exit, import…) et affectation refusée : ERROR, code 2, si error n'est pas null. */
+    /** Commande interne (cd, exit, import…), affectation refusée, redirection qui ne s'ouvre pas (08-D79) :
+     *  ERROR, code 2, si error n'est pas null. */
     record Builtin(String command, Throwable error) implements ExecutionStatus { … }
     /** Expression Java (appel, new, valeur…) : ERROR, code 2, si une exception en sort ; la valeur ne compte pas. */
     record Java(Throwable exception) implements ExecutionStatus { … }
@@ -1933,7 +1937,8 @@ le refusait aussi.
   `Receive-Job`, sous forme d'objets sérialisés.
 - **powerj** : une copie de l'état, dans le même processus, comme `$( … )` (pas de processus à lancer, pas de
   sérialisation). Au premier plan, un groupe partage l'état (08-D4) ; en arrière-plan, il travaille sur une copie,
-  parce qu'il tourne en même temps que l'utilisateur. Une affectation y est perdue à la fin, comme en bash. Le groupe
+  parce qu'il tourne en même temps que l'utilisateur. Une affectation y est perdue à la fin, comme en bash :
+  `$x = A &` est permis et sans effet (comme `> void |`, 08-D37). Le groupe
   peut contenir des cmdlets, dont la sortie s'affiche dans le terminal en texte, comme celle d'un natif en
   arrière-plan ; une cmdlet seule (`ls -r / &`), que la v1 refuse, est autorisée aussi, par cohérence.
 
@@ -2297,6 +2302,11 @@ Bash (vérifié) : avec `set -e`, `(false; echo "après false") &` s'arrête sur
 `$ErrorActionPreference` n'est pas transmis ; la même ligne s'arrête alors au premier plan et continue en arrière-plan,
 ce qu'on évite.
 
+**Q54 — Le statut d'un lancement qui échoue.** ✅ Décidé (08-D79) : une commande introuvable (127) ou non exécutable
+(126) n'a pas de processus. Son statut est un `Native` fabriqué par le moteur ; « un `Native` vient d'un vrai
+processus » devient « un `Native` vient toujours du moteur, jamais d'une cmdlet ». Une redirection qui ne s'ouvre pas
+(08-D61) donne un `Builtin` (une erreur du shell lui-même), code 2.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2359,7 +2369,7 @@ ce qu'on évite.
 | 08-D56 | Q11 | **Un groupe placé dans un pipe transmet sa sortie au fil de l'eau** ; il n'est rassemblé que quand il sert de valeur (`(ls).size()`, `$x = (A && B)`). Une commande utilisée comme condition affiche sa sortie (08-D33). Lire un fichier en entier avant de le réécrire se fait avec `collect`. Avec la contre-pression (08-D54), un groupe plus rapide que l'étage suivant est freiné. | 2026-12-28 |
 | 08-D57 | Q12 | **Un groupe qui contient `&&`, `\|\|` ou `;` ne peut pas recevoir de pipe** (erreur de syntaxe, comme PowerShell) ; `A \| (B \| C)` reste permis. Le message propose la réécriture qui fait entrer dans le groupe tout ce qui est à sa gauche : `X \| (B \|\| C) \| Y` → `(X \| B \|\| C) \| Y`. En fin de ligne, `A \| B \|\| C` suffit. | 2026-12-28 |
 | 08-D58 | Q13 | **Un groupe à gauche d'un `\|` est arrêté en entier quand l'aval ne veut plus d'objets** : dans `(A && B) \| first 1`, `A` est arrêté (tube fermé, arrêt forcé après `$powerj.killGracePeriod` pour un natif), `B` ne s'exécute pas, et le pipeline réussit avec le statut de `first` (08-D49, 08-D51, 08-D54). Avec `--drain`, le groupe va au bout et son statut compte (08-D50). | 2026-12-28 |
-| 08-D59 | Q23 | **Ce qui part en arrière-plan (`&`) travaille sur une copie de l'état du shell**, comme `$( … )` et comme bash : `(cd build && make) &` ne change pas le répertoire du shell ; une affectation y est perdue à la fin. Un groupe en arrière-plan peut contenir des cmdlets, et une cmdlet seule peut être mise en arrière-plan ; leur sortie s'affiche dans le terminal en texte. À reporter dans la feature 39. | 2026-12-28 |
+| 08-D59 | Q23 | **Ce qui part en arrière-plan (`&`) travaille sur une copie de l'état du shell**, comme `$( … )` et comme bash : `(cd build && make) &` ne change pas le répertoire du shell ; une affectation y est perdue à la fin (`$x = A &` est permis et sans effet, comme `x=$(cmd) &` en bash ; précisé revue 11). Un groupe en arrière-plan peut contenir des cmdlets, et une cmdlet seule peut être mise en arrière-plan ; leur sortie s'affiche dans le terminal en texte. À reporter dans la feature 39. | 2026-12-28 |
 | 08-D60 | Q17a | **Une redirection porte sur le pipeline qu'elle termine** (comme bash et PowerShell, et comme le veut la priorité de 08-D43) : `A && B > f` redirige `B` seul ; `(A && B) > f` redirige les deux. | 2026-12-28 |
 | 08-D61 | Q17c | **`2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent.** `$x = A > f` : `f` reçoit le texte, `$x` les objets (à documenter, bash et PowerShell laissent la variable vide). **Les fichiers d'un pipeline sont ouverts avant le lancement de son premier étage** ; si l'un ne s'ouvre pas, aucun étage ne démarre. La cible est évaluée une fois, au démarrage de son pipeline (après les instructions qui le précèdent). Elle est une `String`, un `Path` ou un `File` (ou `void`) ; un chemin relatif se résout par rapport au répertoire courant du shell. | 2026-12-29 |
 | 08-D62 | Q17d | **Le fichier d'un étage arrêté par l'aval ne contient que ce que l'étage a écrit avant d'être arrêté** (`git log > log.txt \| first 5`), comme `tee` en bash. Documenté, avec la solution : `--drain` (08-D50) laisse l'étage aller au bout. | 2026-12-29 |
@@ -2379,3 +2389,4 @@ ce qu'on évite.
 | 08-D76 | Q51 | **Avec `pipefail` à `true`, un pipeline prend le statut de l'étage en `ERROR` le plus à droite, sinon de l'étage en `NO` le plus à droite** (`NO` n'est pas une erreur) ; son code est celui de cet étage. Avec `pipefail` à `false`, le dernier étage décide. | 2026-12-29 |
 | 08-D77 | Q52 | **`$x = A` affecte ce que `A` a émis, même partiel, quand `A` finit en `NO` ou en `ERROR`** (08-D53), selon la règle de toute affectation : rien → `null`, un objet → l'objet, plusieurs → une liste ; une commande en erreur qui n'a rien émis donne `null` ; sur Ctrl+C, la ligne est abandonnée et `$x` garde sa valeur d'avant. `$?` dit ce qui s'est passé. | 2026-12-29 |
 | 08-D78 | Q53 | **Une tâche en arrière-plan suit `exitOnError` comme au premier plan**, avec la valeur copiée au lancement (08-D59) : une erreur arrête la ligne de la tâche, sa fin est signalée avec son statut ; le script qui l'a lancée n'est jamais arrêté (comme bash). À reporter dans la feature 39. | 2026-12-29 |
+| 08-D79 | Q54 | **Un lancement qui échoue (126, 127) donne un `Native` fabriqué par le moteur** ; un `Native` vient toujours du moteur, jamais d'une cmdlet. Une redirection qui ne s'ouvre pas donne un `Builtin`, `ERROR`, code 2. | 2026-12-29 |
