@@ -547,7 +547,7 @@ chaque statut **calcule** un code (sans le stocker, pour garder 08-D3), selon un
 | `Native` | son code de sortie ; 0 s'il a été arrêté par l'aval |
 | `Cmdlet`, `Builtin`, `Java`, `Condition` | ~~0 en cas de succès, 1 en cas d'échec~~ remplacé par 08-D48 : 0 en cas de succès, 1 pour `NO`, 2 (ou le code de `Error`) pour `ERROR` |
 | `Pipeline` | `pipefail` à `false` : le code du dernier étage ; à `true` : celui de l'étage en échec le plus à droite, 0 s'il n'y en a pas |
-| `Started` | 0 |
+| `Background` | 0 |
 | `Cancelled` | 130 (128 + SIGINT, comme bash) |
 | `SyntaxError` | 2 (comme bash) |
 
@@ -1363,7 +1363,7 @@ public sealed interface ExecutionStatus {
     /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS. */
     record Pipeline(List<ExecutionStatus> stages) implements ExecutionStatus { … }
     /** Lancement en arrière-plan. */
-    record Started(int job, long pid) implements ExecutionStatus { … }
+    record Background(int job, long pid) implements ExecutionStatus { … }
     record Cancelled() implements ExecutionStatus { … }
     record SyntaxError(String message, int line, int column) implements ExecutionStatus { … }
 }
@@ -1570,8 +1570,9 @@ message d'aide de `&` le signalera. Ce qu'on peut mettre en arrière-plan : Q23.
   (`p.status`, `p.duration`, à reporter dans la fiche 01).
 
 **Q8 — Forme du statut.** ✅ Décidé (08-D3) : sans état incohérent, erreurs des cmdlets incluses, commandes
-internes et affectation couvertes. La proposition du §6.3 te convient-elle (noms des records, `Test`, `Started`,
-`Cancelled`, `SyntaxError`) ? 🗣️
+internes et affectation couvertes. Noms des records ✅ décidés (08-D69), revue 11 : `Native`, `Cmdlet`, `Builtin`,
+`Java`, `Condition` (ex-`Test`, §4.8), `Pipeline`, `Background` (ex-`Started`, qui ne disait pas l'arrière-plan),
+`Cancelled`, `SyntaxError`. Les champs restent à mettre à jour avec 08-D29, 08-D31, 08-D32, 08-D39. 🟡
 
 ### Groupes
 
@@ -2015,7 +2016,7 @@ remplace pas le détail du statut (exception, erreurs). *Recommandation : oui.*
 | condition fausse sans branche | 1 (`NO`) |
 | condition qui plante | 2 (08-D29) |
 | pipeline | selon `pipefail`, `true` par défaut (08-D38) |
-| arrière-plan démarré (`Started`) | 0 |
+| arrière-plan démarré (`Background`) | 0 |
 | Ctrl+C (`Cancelled`) | 130 |
 | erreur de syntaxe | 2 (08-D45) |
 
@@ -2256,7 +2257,7 @@ dit : `a Java expression can only start a pipeline: use map { … }`.
 | 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
 | 08-D46 | Q6 | **Le tableau du §5.2 est validé**, mis à jour avec 08-D31, 08-D39 et 08-D45. **08-D6 est gardé** contre la lecture que suggérait 08-D43 : `&` met en arrière-plan l'instruction (le pipeline) qui le précède, et termine la chaîne comme `;` ; `A && B &` lance `A` au premier plan puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan. Le message d'aide de `&` signale l'écart avec bash. | 2026-12-28 |
 | 08-D47 | Q20 | **`$?` est le statut de la dernière instruction terminée** (comme bash) : figé au statut de l'instruction précédente dans un pipeline ; statut de l'opérande de gauche après `&&` ou `\|\|` ; statut de la condition dans une branche de `if`. **Dans un bloc, `$?` est local** : il démarre au statut du dehors et suit les groupes exécutés dans ce bloc, sans rien rendre visible au dehors (réalisation : `ScopedValue`, une case par exécution de bloc). L'esquisse du §6.3 reçoit `outcome()` (08-D31). | 2026-12-28 |
-| 08-D48 | Q32 | **Toute instruction a un code entier, calculé à partir de son statut** (jamais stocké) : 0 succès ; natif, son code (0 s'il a été arrêté par l'aval) ; `NO` 1 (ou `n` avec `fail(n)`) ; `ERROR` 2 (ou le code de `Error`) ; pipeline selon `pipefail` ; `Started` 0 ; `Cancelled` 130 ; erreur de syntaxe 2. **Code de sortie d'un script ou de `powerj -c`** : celui de sa dernière instruction exécutée, `n` avec `exit n`, celui de l'instruction fautive s'il est arrêté par `exitOnError`, 2 pour une erreur de syntaxe. Le code ne remplace pas le détail du statut. | 2026-12-28 |
+| 08-D48 | Q32 | **Toute instruction a un code entier, calculé à partir de son statut** (jamais stocké) : 0 succès ; natif, son code (0 s'il a été arrêté par l'aval) ; `NO` 1 (ou `n` avec `fail(n)`) ; `ERROR` 2 (ou le code de `Error`) ; pipeline selon `pipefail` ; `Started` 0 (renommé `Background`, 08-D69) ; `Cancelled` 130 ; erreur de syntaxe 2. **Code de sortie d'un script ou de `powerj -c`** : celui de sa dernière instruction exécutée, `n` avec `exit n`, celui de l'instruction fautive s'il est arrêté par `exitOnError`, 2 pour une erreur de syntaxe. Le code ne remplace pas le détail du statut. | 2026-12-28 |
 | 08-D49 | Q5 | **Un étage qui se termine après que l'étage suivant s'est terminé n'est jamais en échec à cause de son code de sortie** (toutes plateformes, quel que soit le code : 141, 1, autre). Vers une cmdlet, après `stopInput()`, powerj ferme son bout du tube. Un producteur qui ne se termine pas une fois le tube fermé est arrêté de force après `$powerj.killGracePeriod`. | 2026-12-28 |
 | 08-D50 | Q5 | **Option commune `--drain`**, gérée par le moteur comme `--on-error` : quand la cmdlet appelle `stopInput()`, le moteur continue de lire l'amont et jette le reste au lieu de fermer le tube ; l'amont va au bout, et son code compte (il n'est plus « arrêté par l'aval »). `myCommand \| first 5 --drain`. Équivalent de `Select-Object -First 5 -Wait` en PowerShell. À reporter dans la feature des options communes et dans FR-68b. | 2026-12-28 |
 | 08-D51 | Q27c | **Un étage arrêté par l'aval (08-D49) ne compte pas comme un échec, que `pipefail` vaille `true` ou `false`.** Avec `--drain` (08-D50), l'amont n'est pas arrêté par l'aval : son code compte. | 2026-12-28 |
@@ -2277,3 +2278,4 @@ dit : `a Java expression can only start a pipeline: use map { … }`.
 | 08-D66 | Q44 | **`Outcome` est l'enum de `$?.outcome`** ; le type que rend une cmdlet (08-D32) s'appelle `CmdletResult`. | 2026-12-29 |
 | 08-D67 | Q45 | **Une quatrième issue, `CANCELLED`**, pour Ctrl+C (code 130) : ni `NO` ni `ERROR` ; elle ne déclenche ni `err` ni `exitOnError`, seulement les handlers `int` (08-D63). | 2026-12-29 |
 | 08-D68 | Q46 | **Une expression Java n'est permise qu'en premier étage d'un pipeline** : elle ne lit pas le pipe ; au-delà, on passe par `map { … }`. | 2026-12-29 |
+| 08-D69 | Q8 | **Noms des records de `ExecutionStatus`** : `Native`, `Cmdlet`, `Builtin`, `Java`, `Condition`, `Pipeline`, `Background` (ex-`Started` : le nom doit dire l'arrière-plan ; `Job` écarté, confondu avec l'objet job de la feature 39), `Cancelled`, `SyntaxError`. | 2026-12-29 |
