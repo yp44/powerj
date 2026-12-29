@@ -804,11 +804,11 @@ deux essais ratés).
 **échouer en silence** (condition fausse sans `--else`, §4.13) et **prendre tel quel le statut de sa branche**
 (08-D19 : « pas d'enveloppe »).
 
-Esquisse (noms à fixer dans la feature 64 ; `test` ajouté par 08-D74, revue 11) :
+Esquisse (noms à fixer dans la feature 64 ; `test` ajouté par 08-D74, `invoke` retiré et `CmdletContext` complété
+par 08-D75, revue 11) :
 
 ```java
-public interface ScriptBlock {
-    Object invoke(Object current);            // inchangé : la valeur, exception si erreur
+public interface ScriptBlock {                // une méthode par sorte de bloc : condition, valeur, exécuté
     TestResult test(Object current);          // condition : TRUE, FALSE ou ERROR (if, where, section)
     Evaluation evaluate(Object current);      // valeur + statut, sans exception (remplace tryInvoke)
     BlockRun run(Object current);             // exécute à la place : la sortie va dans celle de la cmdlet
@@ -818,10 +818,16 @@ record Evaluation(Object value, ExecutionStatus status) { }
 // BlockRun : opaque, porte le statut ; seul le moteur en fabrique
 
 interface CmdletContext {
+    void error(…);                            // erreur non bloquante, pour un objet : traitée par onError (08-D39)
+    void fail();                              // « non », sans erreur : No(1) (condition fausse)
+    void fail(int code);                      // « non » avec un code de 1 à 125 : No(code) (08-D32)
     void adopt(BlockRun run);                 // le statut du bloc devient celui de la cmdlet
-    void fail();                              // échec sans erreur (condition fausse)
 }
+// erreur bloquante : une exception levée par la cmdlet (nom du type à fixer dans la feature 64)
 ```
+
+`invoke` (la valeur, ou une exception), la méthode de la v1, n'est pas gardée (08-D75) : `evaluate` rend la même
+valeur sans exception, avec le statut, et deux méthodes pour un bloc valeur feraient doublon.
 
 `if` s'écrit alors comme une cmdlet ordinaire (08-D23) :
 
@@ -829,7 +835,7 @@ interface CmdletContext {
 switch (condition.test(null)) {
     case TestResult.True t  -> { if (then != null) context.adopt(then.run(null)); }
     case TestResult.False f -> { if (otherwise != null) context.adopt(otherwise.run(null)); else context.fail(); }
-    case TestResult.Error e -> throw new BlockingError(e.status());   // aucune branche (ci-dessous)
+    case TestResult.Error e -> throw new BlockingError(e.status());   // aucune branche ; nom du type : feature 64
 }
 ```
 
@@ -2348,3 +2354,4 @@ représente (condition, valeur, exécuté), pas la cmdlet.
 | 08-D72 | Q48 | **Ctrl+C ne touche pas les tâches en arrière-plan**, lancées sur la ligne ou avant (comme bash) ; on les arrête avec `kill`, ou `fg` puis Ctrl+C. À reporter dans les features 03 et 39. | 2026-12-29 |
 | 08-D73 | Q49 | **Pour un natif, le code ne dit pas l'issue** : hors condition, tout code non nul est `ERROR`, 1 compris ; dans une condition, 1 à 125 sont `NO` (08-D34). Sans effet pour l'opérande de gauche d'un `&&` ou d'un `\|\|` ; une ligne non testée s'arrête sous `exitOnError`. Le tableau du §4.16 est corrigé. | 2026-12-29 |
 | 08-D74 | Q50 | **`ScriptBlock.test(current)` rend `TRUE`, `FALSE` ou `ERROR`** : la méthode des conditions (`if`, `where`, `section`). Le moteur y applique les règles d'une condition : valeur Java `true` / `false` ; pour un bloc réduit à un groupe, 0 / 1 à 125 / 126, 127, signal ; exception ou valeur non booléenne → `ERROR` ; sortie du groupe affichée (08-D33). Trois règles selon ce que le bloc représente : condition (`test`), valeur (`evaluate`, 08-D26), exécuté (`run`, 08-D41). À reporter dans la feature 64. | 2026-12-29 |
+| 08-D75 | Q50 | **Esquisse de l'API des blocs complétée** : `ScriptBlock` n'a que trois méthodes, une par sorte de bloc (`test`, `evaluate`, `run`) ; `invoke`, la méthode de la v1, est retirée (doublon d'`evaluate`). `CmdletContext` liste `error(…)`, `fail()`, `fail(int code)` et `adopt(run)` ; une erreur bloquante est une exception levée par la cmdlet, dont le type est à nommer dans la feature 64. | 2026-12-29 |
