@@ -1998,7 +1998,9 @@ Ce qui est retenu (revue 11) :
 - **Stdin au fil de l'eau** (`générateur | powerj`) : instruction par instruction, comme bash ; une erreur de syntaxe
   s'affiche avec son numéro de ligne, puis la lecture s'arrête, code 2.
 - **Ce que l'analyse vérifie** : la structure seulement (parenthèses, accolades et guillemets fermés, connecteur sans
-  instruction devant lui, 08-D43, expression Java mal formée). **Pas** une commande inconnue (résolue à l'exécution ;
+  instruction devant lui, 08-D43, expression Java mal formée), et les positions interdites : un groupe avec `&&`,
+  `||` ou `;` après un `|` (08-D57), une expression Java après un `|` (08-D68), un groupe après un `|` qui commence
+  par du Java (08-D89). **Pas** une commande inconnue (résolue à l'exécution ;
   une ligne précédente peut l'avoir rendue disponible), ni une option invalide, ni les types Java (vérifiés à
   l'appel) : ces erreurs arrivent à l'exécution, où `exitOnError` les traite.
 - **Condition** : l'analyse ne dépend jamais de l'état à l'exécution. Pas d'alias qui change la syntaxe (la raison
@@ -2368,7 +2370,8 @@ partage l'état ; en powerj, `( … )` partage (08-D4) et `$( … )` isole. Cons
   ne change donc rien après, `$( $list.add("x") )` si ;
 - **au milieu d'un pipe, l'isolation protège** : un `( … )` qui écrit une variable pendant que d'autres étages tournent
   crée une course (08-D24) ; un `$( … )` écrit dans sa copie ;
-- **`exit n` dedans** termine le sous-shell avec le code `n`, pas le shell, comme `(exit 3)` en bash ;
+- **`exit n` dedans** termine le sous-shell avec le code `n`, pas le shell, comme `(exit 3)` en bash ; de même dans une
+  tâche en arrière-plan, qui travaille sur la même copie (08-D91) ;
 - **écart avec bash, à documenter** : en bash, `$( … )` est une substitution, dont la sortie est exécutée comme une
   commande quand elle est seule (`echo aaa | $(grep "a")` → `aaa: command not found`, vérifié) ; en powerj, la sortie
   d'un `$( … )` n'est jamais exécutée comme une commande ;
@@ -2400,7 +2403,7 @@ vérifié ici) : tout tourne dans le même espace, `exit` dans un étage termine
 (en bash, `export` met une variable dans l'environnement des processus enfants, il ne la fait jamais remonter d'un
 sous-shell) ; une porte de sortie casserait la garantie de `$( … )`, et, `&` partageant la même copie, écrirait une
 variable du parent à un moment quelconque (ce qu'évite 08-D59). Le besoin est couvert : la sortie comme valeur
-(`$version = $(cd build && mvn -q …)`), un objet pour plusieurs valeurs (`$r = $( … ; [version: $v, ok: $?.success] )`),
+(`$version = $(cd build && mvn -q …)`), un objet pour plusieurs valeurs (`$r = $( … ; Map.of("version", $v, "ok", $?.success) )`),
 ou `( … )` quand tout doit changer le shell. Pourra venir plus tard, sous un autre nom, si un vrai cas l'exige.
 
 **Q61 — Les étages arrêtés par une erreur bloquante.** ✅ Décidé (08-D86) : 08-D52 donne au pipeline le statut de
@@ -2450,6 +2453,11 @@ On documente, comme en 08-D24 : dans le titre et les handlers `job-end`, changer
 interdiction qui ne vaudrait qu'hors d'un `$( … )` (une règle spéciale), et une copie implicite pour tous ces blocs (un
 comportement caché ; un bloc se comporte partout de la même façon).
 
+**Q66 — `exit` dans une tâche en arrière-plan.** ✅ Décidé (08-D91) : **`exit n` dans une copie de l'état termine la
+copie**. Dans `(mvn package || exit 3) &`, la tâche finit avec le code 3, sa fin est signalée avec ce code, et le shell
+continue. Une seule règle pour `$( … )` (08-D82) et `&` (08-D59). Bash (vérifié) : `(echo tâche; exit 3) &` finit avec
+le code 3, le shell continue.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2498,7 +2506,7 @@ comportement caché ; un bloc se comporte partout de la même façon).
 | 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C ne dépend pas d'`exitOnError` (précisé par 08-D63 : un handler `int` peut faire continuer un script). | 2026-12-28 |
 | 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne ; `&` met en arrière-plan l'instruction (le pipeline) qui le précède et termine la chaîne comme `;` (08-D6, précisé revue 11 : `A && B &` met `B` seul en arrière-plan). Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
 | 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
-| 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
+| 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure, positions interdites comprises (08-D57, 08-D68, 08-D89) (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
 | 08-D46 | Q6 | **Le tableau du §5.2 est validé**, mis à jour avec 08-D31, 08-D39 et 08-D45. **08-D6 est gardé** contre la lecture que suggérait 08-D43 : `&` met en arrière-plan l'instruction (le pipeline) qui le précède, et termine la chaîne comme `;` ; `A && B &` lance `A` au premier plan puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan. Le message d'aide de `&` signale l'écart avec bash. | 2026-12-28 |
 | 08-D47 | Q20 | **`$?` est le statut de la dernière instruction terminée** (comme bash) : figé au statut de l'instruction précédente dans un pipeline ; statut de l'opérande de gauche après `&&` ou `\|\|` ; statut de la condition dans une branche de `if`. **Dans un bloc, `$?` est local** : il démarre au statut du dehors et suit les groupes exécutés dans ce bloc, sans rien rendre visible au dehors (réalisation : `ScopedValue`, une case par exécution de bloc). L'esquisse du §6.3 reçoit `outcome()` (08-D31). | 2026-12-28 |
 | 08-D48 | Q32 | **Toute instruction a un code entier, calculé à partir de son statut** (jamais stocké) : 0 succès ; natif, son code (0 s'il a été arrêté par l'aval) ; `NO` 1 (ou `n` avec `fail(n)`) ; `ERROR` 2 (ou le code de `Error`) ; pipeline selon `pipefail` ; `Started` 0 (renommé `Background`, 08-D69) ; `Cancelled` 130 ; erreur de syntaxe 2. **Code de sortie d'un script ou de `powerj -c`** : celui de sa dernière instruction exécutée, `n` avec `exit n`, celui de l'instruction fautive s'il est arrêté par `exitOnError`, 2 pour une erreur de syntaxe. Le code ne remplace pas le détail du statut. | 2026-12-28 |
@@ -2544,3 +2552,4 @@ comportement caché ; un bloc se comporte partout de la même façon).
 | 08-D88 | Q63 | **`$( … )` est toujours un sous-shell, jamais une parenthèse Java** : 08-D55 ne vaut que pour `( … )`. `$( 1 + 2 )` émet `3` sur une copie de l'état. | 2026-12-29 |
 | 08-D89 | Q64 | **Un groupe ou un sous-shell placé après un `\|` ne peut pas commencer par une expression Java** : elle ne lirait pas le flux (08-D68 appliqué au premier étage du groupe). | 2026-12-29 |
 | 08-D90 | Q65 | **Plus d'interdiction d'affectation ni de `cd` dans un bloc d'arrière-plan** (remplace cette partie de 08-D24). Le prompt tourne entre deux lignes, sans risque ; le titre et les handlers `job-end` peuvent tourner pendant une ligne : y changer l'état du shell crée une course, documentée, et `$( … )` l'évite. À reporter dans les fiches 01 et 10. | 2026-12-29 |
+| 08-D91 | Q66 | **`exit n` dans une copie de l'état termine la copie** : dans un `$( … )`, le sous-shell ; dans une tâche `&`, la tâche, dont la fin est signalée avec le code `n` ; le shell continue (comme bash). | 2026-12-29 |
