@@ -791,7 +791,8 @@ l'instruction. D'où deux modes :
 
 | Mode | Pour | La sortie du bloc | La cmdlet reçoit |
 |---|---|---|---|
-| **évaluer** | `map`, `where`, la condition de `if` | la valeur du bloc ; la sortie d'une commande qu'il exécute (`{ ( … ) }`) s'affiche à l'écran, sans passer dans le pipe (08-D33) | valeur + statut |
+| **tester** (08-D74) | la condition de `if`, `where`, les bornes de `section` | la sortie d'une commande qu'il exécute (`{ ( … ) }`) s'affiche à l'écran, sans passer dans le pipe (08-D33) | `TRUE`, `FALSE` ou `ERROR` |
+| **évaluer** | `map` | la valeur du bloc, sortie d'un groupe comprise | valeur + statut |
 | **exécuter à la place** | branches de `if`, essais de `retry`, handlers | part dans la sortie de la cmdlet, au fil de l'eau ; un natif en fin de ligne garde le terminal | statut |
 
 **2. Recevoir le statut.** Un résultat qui porte valeur et statut, plutôt qu'une exception quand le bloc échoue
@@ -803,14 +804,16 @@ deux essais ratés).
 **échouer en silence** (condition fausse sans `--else`, §4.13) et **prendre tel quel le statut de sa branche**
 (08-D19 : « pas d'enveloppe »).
 
-Esquisse (noms à fixer dans la feature 64) :
+Esquisse (noms à fixer dans la feature 64 ; `test` ajouté par 08-D74, revue 11) :
 
 ```java
 public interface ScriptBlock {
     Object invoke(Object current);            // inchangé : la valeur, exception si erreur
+    TestResult test(Object current);          // condition : TRUE, FALSE ou ERROR (if, where, section)
     Evaluation evaluate(Object current);      // valeur + statut, sans exception (remplace tryInvoke)
     BlockRun run(Object current);             // exécute à la place : la sortie va dans celle de la cmdlet
 }
+sealed interface TestResult { record True() … ; record False() … ; record Error(ExecutionStatus status) … }
 record Evaluation(Object value, ExecutionStatus status) { }
 // BlockRun : opaque, porte le statut ; seul le moteur en fabrique
 
@@ -823,12 +826,32 @@ interface CmdletContext {
 `if` s'écrit alors comme une cmdlet ordinaire (08-D23) :
 
 ```java
-var c = condition.evaluate(null);
-if (!c.status().success() && c.status() porte une erreur) → erreur bloquante, aucune branche (ci-dessous)
-var branch = c.value() == Boolean.TRUE ? then : otherwise;   // une valeur qui n'est pas un boolean : erreur
-if (branch == null) { if (c.value() == Boolean.FALSE) context.fail(); return; }
-context.adopt(branch.run(null));             // sortie au fil de l'eau, statut de la branche
+switch (condition.test(null)) {
+    case TestResult.True t  -> { if (then != null) context.adopt(then.run(null)); }
+    case TestResult.False f -> { if (otherwise != null) context.adopt(otherwise.run(null)); else context.fail(); }
+    case TestResult.Error e -> throw new BlockingError(e.status());   // aucune branche (ci-dessous)
+}
 ```
+
+**`test`, la méthode des conditions (08-D74, revue 11).** Pour que le code 1 d'un natif soit un « non » et que la
+sortie d'un groupe s'affiche au lieu de devenir une valeur, le moteur doit savoir que le bloc est une condition. La
+cmdlet le lui dit en appelant `test` ; le moteur applique alors toutes les règles d'une condition, et aucune cmdlet
+n'a à les connaître :
+
+| Le bloc | `TRUE` | `FALSE` | `ERROR` |
+|---|---|---|---|
+| Java (`{ $_.size > 10 }`) | rend `true` | rend `false` | exception, ou valeur qui n'est pas un `boolean` |
+| réduit à un groupe (`{ (grep -q x f) }`) | code 0 | code 1 à 125 | 126, 127, signal ; erreur d'une cmdlet du groupe |
+
+Ctrl+C traverse `test` comme partout (08-D64). Le moteur garde le statut de la condition pour le `$?` des branches
+(08-D34). `if`, `where` et `section` ont ainsi exactement le même comportement, et une cmdlet tierce qui teste une
+condition l'obtient sans rien réimplémenter. Chaque bloc suit l'une des trois règles, selon ce qu'il représente, et
+non selon la cmdlet :
+
+- **condition** (`test`) : 08-D27 et 08-D34 ; pour `where`, `FALSE` écarte l'objet en silence, `ERROR` est une erreur
+  non bloquante pour cet objet ;
+- **valeur** (`evaluate`, `map`) : un natif en échec dans le bloc est une erreur non bloquante pour cet objet (08-D26) ;
+- **exécuté** (`run`, branches de `if`, `retry`) : la cmdlet reçoit le statut et décide (08-D41).
 
 `BlockRun` est opaque pour qu'une cmdlet ne puisse adopter qu'un statut produit par le moteur : un `Native` dans `$?`
 vient toujours d'un vrai processus. Un bloc Java pur réussit toujours ; son statut peut être une constante partagée,
@@ -915,12 +938,22 @@ reclasser ; et `$?` est un objet, qui peut nommer l'issue au lieu de la cacher d
 | Issue | `$?.outcome` | `$?.code` | `&&` / `\|\|` | Message | Arrêt à la 1re erreur, handlers `err`, `onError` |
 |---|---|---|---|---|---|
 | succès | `SUCCESS` | 0 | succès | non | non |
-| « non » | `NO` | 1 (1 à 125) | échec | non | **non** |
-| erreur | `ERROR` | 2 ou plus | échec | oui | **oui**, si l'instruction n'est pas testée |
+| « non » | `NO` | 1 à 125 : `fail(n)` d'une cmdlet, natif exécuté comme condition (08-D34) | échec | non | **non** |
+| erreur | `ERROR` | cmdlet, Java, syntaxe : 2 (ou le code de `Error`, 2 à 125) ; **natif hors condition : tout code non nul, 1 compris** | échec | oui | **oui**, si l'instruction n'est pas testée |
 | annulation (Ctrl+C, 08-D67) | `CANCELLED` | 130 | la ligne est abandonnée (08-D63) | non | **non** : handlers `int` (08-D63) |
 
 Le code suit la convention de `grep` et `test` pour les commandes de powerj : un script lancé depuis bash rend un code
-que bash comprend. L'exemple qui motive la règle : avec l'arrêt à la première erreur actif,
+que bash comprend. **Pour un natif, le code ne dit pas l'issue** (08-D73) : powerj ne connaît pas le sens de ses codes,
+et ne distingue « non » d'« erreur » que dans une condition (08-D34). Ailleurs, tout code non nul est `ERROR` :
+`mvn install` qui rend 1 arrête un script sous `exitOnError` et déclenche `err`. Pour l'opérande de gauche d'un `&&`
+ou d'un `||`, cela ne change rien : les deux connecteurs réagissent de la même façon à `NO` et à `ERROR`, un opérande
+testé ne déclenche ni `exitOnError` ni `err`, et powerj n'ajoute aucun message pour un natif.
+
+| Ligne, `grep` rend 1 | Issue | Effet |
+|---|---|---|
+| `if { (grep -q x f) } --else { "absent" }` | `NO` | `absent` s'affiche ; jamais d'arrêt |
+| `grep -q x f \|\| "absent"` | `ERROR`, testé | `absent` s'affiche ; pas d'arrêt, pas d'`err` |
+| `grep -q x f` seul, `exitOnError = true` | `ERROR` | `err`, puis le script s'arrête (comme `set -e`) ; `\|\| true` ou `if` l'évitent | L'exemple qui motive la règle : avec l'arrêt à la première erreur actif,
 `if { Files.exists(Path.of("old.log")) } --then { (rm old.log) }` ne doit pas arrêter le script quand le fichier
 n'existe pas ; c'est un « non ».
 
@@ -1355,7 +1388,7 @@ public sealed interface ExecutionStatus {
     Outcome outcome();
     default boolean success() { return outcome() == Outcome.SUCCESS; }
 
-    /** Commande native. asCondition : exécutée comme condition, 1 à 125 donnent NO (08-D34) ;
+    /** Commande native. asCondition : exécutée par ScriptBlock.test (08-D74), 1 à 125 donnent NO (08-D34) ;
      *  sinon tout code non nul donne ERROR (§4.18). Arrêtée par l'aval : SUCCESS, code 0 (08-D49). */
     record Native(String command, int exitCode, boolean stoppedByDownstream, boolean asCondition)
             implements ExecutionStatus { … }
@@ -1928,7 +1961,7 @@ Ce qui est retenu (revue 11) :
 
 - **Un fichier ou `-c` : tout est analysé avant d'exécuter.** Une erreur de syntaxe n'exécute **rien** ; le message
   donne la position (`deploy.pj:50:14: syntax: ")" expected`), le code de sortie est 2 (celui de bash pour une erreur
-  de syntaxe, et celui d'`ERROR`, 08-D31). Un script à moitié exécuté est le pire cas : bash aurait déjà exécuté les
+  de syntaxe, et le code par défaut d'`ERROR`, 08-D31). Un script à moitié exécuté est le pire cas : bash aurait déjà exécuté les
   lignes 1 à 49, dont un `rm` ou un `git push`. C'est aussi ce que font `javac`, Python et PowerShell.
   `exitOnError` n'intervient pas : aucune instruction n'a été exécutée.
 - **Stdin au fil de l'eau** (`générateur | powerj`) : instruction par instruction, comme bash ; une erreur de syntaxe
@@ -2227,6 +2260,16 @@ part (feature 39) et ne juge rien.
 **Q48 — Ctrl+C et les tâches en arrière-plan.** ✅ Décidé (08-D72) : Ctrl+C ne touche pas les tâches en arrière-plan,
 lancées sur la ligne ou avant, comme en bash ; on les arrête avec `kill`, ou avec `fg` puis Ctrl+C (feature 39).
 
+**Q49 — Un natif qui rend 1 : `NO` ou `ERROR` ?** ✅ Décidé (08-D73) : le tableau du §4.16 donnait `NO` = 1 et
+`ERROR` = 2 ou plus, alors que le §4.18 fait de tout code non nul d'un natif un `ERROR` hors condition. La règle du
+§4.18 est gardée, le tableau corrigé : pour un natif, le code ne dit pas l'issue ; seule une condition distingue
+« non » (1 à 125) d'« erreur ». Sans effet pour `&&` et `||` ; seule une ligne non testée le voit.
+
+**Q50 — Qui dit au moteur qu'un bloc est une condition ?** ✅ Décidé (08-D74) : 08-D26 (natif en échec dans
+`where` → erreur) contredisait 08-D27 et 08-D34 (`where { ( … ) }` → « non »). La cmdlet le dit par la méthode
+qu'elle appelle : `ScriptBlock.test` rend `TRUE`, `FALSE` ou `ERROR` (§4.15). La règle suit ce que le bloc
+représente (condition, valeur, exécuté), pas la cmdlet.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2256,12 +2299,12 @@ lancées sur la ligne ou avant, comme en bash ; on les arrête avec `kill`, ou a
 | 08-D23 | Q36a | **`if` est une cmdlet intégrée**, fournie d'office et toujours chargée (comme `ls`, `where`), pas une commande interne ni une cmdlet d'un module optionnel. Elle n'utilise que l'API publique : statut d'un appel de bloc (Q40), blocs qui changent l'état du shell (Q39). | 2026-12-20 |
 | 08-D24 | Q39 | **Un bloc peut changer l'état du shell comme un groupe** (variables, répertoire courant, environnement) : c'est un morceau de ligne différé. `{ $i = $i + 1 }` est permis directement, comme `{ ($i = $i + 1) }`. Chaque écriture d'une variable est atomique ; quand plusieurs étages d'un pipeline écrivent la même variable, le résultat n'est pas défini, et c'est documenté (`AtomicInteger` pour un compteur partagé). Dans un bloc exécuté en arrière-plan (titre, prompt, transient prompt, handlers `job-end`), une affectation ou un `cd` est une erreur. L'aperçu s'arrête sur une affectation, vérifiée à l'appel (FR-66). À reporter dans la feature 22. | 2026-12-20 |
 | 08-D25 | Q40a | **Deux modes d'exécution d'un bloc** : évaluer (valeur + statut : `map`, `where`, condition de `if` ; la sortie d'une commande qu'il exécute s'affiche, 08-D33) et exécuter à la place de la cmdlet (sortie au fil de l'eau, un natif en fin de ligne garde le terminal, statut : branches de `if`, `retry`, handlers). À reporter dans la feature 64. | 2026-12-23 |
-| 08-D26 | Q40b | **Un bloc qui échoue dans `map` ou `where`** (exception, ou natif en échec dans un groupe) est une erreur non bloquante pour cet objet. | 2026-12-23 |
-| 08-D27 | Q40d | **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (grep -q TODO f) }`, `where { (grep -q TODO $_.path) }`. | 2026-12-23 |
+| 08-D26 | Q40b | (précisé par 08-D74 : vaut pour un bloc valeur, `evaluate` ; dans `where`, un bloc est une condition) **Un bloc qui échoue dans `map` ou `where`** (exception, ou natif en échec dans un groupe) est une erreur non bloquante pour cet objet. | 2026-12-23 |
+| 08-D27 | Q40d | (réalisé par `ScriptBlock.test`, 08-D74) **Un bloc réduit à un seul groupe, utilisé comme condition, vaut le succès du groupe** : `if { (grep -q TODO f) }`, `where { (grep -q TODO $_.path) }`. | 2026-12-23 |
 | 08-D28 | Q41 | **Pas d'option `--else-on-crash` sur `if`.** Le repli d'une condition qui plante s'écrit dans la condition : en Java ordinaire, ou avec **`Try.orElse(bloc, valeurDeRepli)`**, méthode d'une classe `Try` importée par défaut (comme `Ansi`), qui rend la valeur de repli si le bloc lève une exception. Une annulation (Ctrl+C) n'est jamais attrapée ; l'exception attrapée n'est ni affichée ni comptée comme une erreur. Utilisable partout où il y a une expression. À reporter dans la feature 22. | 2026-12-23 |
 | 08-D29 | Q40c | **Une cmdlet peut échouer en silence (`fail()`) et adopter le statut d'un bloc qu'elle a exécuté (`adopt`, `BlockRun` opaque fabriqué par le moteur).** Une condition de `if` qui plante (exception, valeur qui n'est pas un `boolean`) est une erreur bloquante, affichée, code 2, et aucune branche ne s'exécute, `--else` compris. À reporter dans la feature 64. | 2026-12-23 |
 | 08-D30 | Q38 | **La cmdlet `range` est remplacée** : les positions par `skip n` et `first n` (`… \| skip 4 \| first 3`, comme `Stream.skip` / `Stream.limit`, sans question d'origine des index) ; les conditions par une cmdlet **`section --from { … } --to { … }`** (motif de plage de `sed` et `awk`), avec `--exclude` et `--repeat`. Plus de bornes qui changent de sens selon leur type. À reporter dans la fiche 50. | 2026-12-23 |
-| 08-D31 | Q37 | **Trois issues nommées dans `$?`** : `$?.outcome` vaut `SUCCESS` (code 0), `NO` (« non », code 1, de 1 à 125) ou `ERROR` (code 2 ou plus). `&&`, `\|\|` et `$?.success` voient un échec pour `NO` et `ERROR` ; seul `ERROR` affiche un message et déclenche l'arrêt à la première erreur, les handlers `err` et `onError` (si l'instruction n'est pas testée). Les mécanismes regardent l'issue, jamais le code. Pas de code négatif. | 2026-12-23 |
+| 08-D31 | Q37 | **Trois issues nommées dans `$?`** : `$?.outcome` vaut `SUCCESS` (code 0), `NO` (« non », code 1, de 1 à 125) ou `ERROR` (code 2 ou plus ; précisé par 08-D73 : un natif hors condition est `ERROR` pour tout code non nul). `&&`, `\|\|` et `$?.success` voient un échec pour `NO` et `ERROR` ; seul `ERROR` affiche un message et déclenche l'arrêt à la première erreur, les handlers `err` et `onError` (si l'instruction n'est pas testée). Les mécanismes regardent l'issue, jamais le code. Pas de code négatif. | 2026-12-23 |
 | 08-D32 | Q37 | **Une cmdlet rend un `CmdletResult`** (nom fixé par 08-D66 ; `Success`, `No(code)`, `Error(message, code)`), où une combinaison incohérente ne peut pas s'écrire : `Success` n'a pas de code, `No` et `Error` ont un code de 1 à 125 (2 à 125 pour `Error`), `Error` exige un message ; 126 à 255 sont réservés au shell. En pratique : erreur signalée → `Error` ; `context.fail()` → `No` ; `context.adopt(run)`. À reporter dans la feature 64. | 2026-12-23 |
 | 08-D33 | Q40d | **Une commande utilisée comme condition (`{ ( … ) }`) s'exécute avec sa sortie affichée à l'écran**, comme en bash ; sa sortie n'est ni collectée ni envoyée dans le pipe. | 2026-12-23 |
 | 08-D34 | Q37 | **Code d'une commande native utilisée comme condition** : 0 → succès (`--then`) ; 1 à 125 → « non » (`--else`, aucun message de powerj) ; 126, 127 et un arrêt par signal autre que Ctrl+C → erreur affichée, aucune branche ; 130 → annulation. Dans une branche, `$?` est le statut de la condition. | 2026-12-23 |
@@ -2303,3 +2346,5 @@ lancées sur la ligne ou avant, comme en bash ; on les arrête avec `kill`, ou a
 | 08-D70 | Q8 | **Le record `Condition` est supprimé** : `if` est une cmdlet, son statut est un `Cmdlet` (`No` par `fail()`, `Error` si la condition plante, statut de la branche par `adopt`). Champs de l'esquisse (§6.3) : `Native` gagne `asCondition` (1 à 125 donnent `NO` dans une condition, `ERROR` ailleurs) ; `Cmdlet` porte un `CmdletResult` et toutes ses erreurs non bloquantes, `SILENT` comprises ; `success()` se calcule depuis `outcome()`. | 2026-12-29 |
 | 08-D71 | Q47 | **`A &` a le statut `Background`, succès dès le démarrage** (§4.18 aligné sur §5.2 et §6.2) ; la fin de la tâche est signalée à part et ne juge rien. | 2026-12-29 |
 | 08-D72 | Q48 | **Ctrl+C ne touche pas les tâches en arrière-plan**, lancées sur la ligne ou avant (comme bash) ; on les arrête avec `kill`, ou `fg` puis Ctrl+C. À reporter dans les features 03 et 39. | 2026-12-29 |
+| 08-D73 | Q49 | **Pour un natif, le code ne dit pas l'issue** : hors condition, tout code non nul est `ERROR`, 1 compris ; dans une condition, 1 à 125 sont `NO` (08-D34). Sans effet pour l'opérande de gauche d'un `&&` ou d'un `\|\|` ; une ligne non testée s'arrête sous `exitOnError`. Le tableau du §4.16 est corrigé. | 2026-12-29 |
+| 08-D74 | Q50 | **`ScriptBlock.test(current)` rend `TRUE`, `FALSE` ou `ERROR`** : la méthode des conditions (`if`, `where`, `section`). Le moteur y applique les règles d'une condition : valeur Java `true` / `false` ; pour un bloc réduit à un groupe, 0 / 1 à 125 / 126, 127, signal ; exception ou valeur non booléenne → `ERROR` ; sortie du groupe affichée (08-D33). Trois règles selon ce que le bloc représente : condition (`test`), valeur (`evaluate`, 08-D26), exécuté (`run`, 08-D41). À reporter dans la feature 64. | 2026-12-29 |
