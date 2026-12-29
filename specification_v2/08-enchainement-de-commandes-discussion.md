@@ -1807,10 +1807,30 @@ ne reste après, contrairement à un `ThreadLocal`. Le sous-shell `$( … )` de 
 copie `$?` au démarrage et enregistre le sien pendant qu'il tourne. Les blocs d'arrière-plan (prompt, titre) lisent
 `p.status` dans `PromptContext` (08-D22).
 
-**Q21 — Handlers `err` (feature 10).** 🗣️ Une ligne échoue quand sa dernière instruction exécutée a échoué, sauf si
+**Q21 — Handlers `err` (feature 10).** ✅ Décidé (08-D65), revue 11, règle mise à jour avec les trois issues (08-D31) et `exitOnError`
+(08-D40). Texte d'origine : Une ligne échoue quand sa dernière instruction exécutée a échoué, sauf si
 un `&&` ou un `||` après elle l'a testée ; les handlers reçoivent le statut. Une valeur `false` ne fait jamais
 tourner `err` (08-D1), et `powerj -c 'false'` rend 0.
 *Recommandation : oui.*
+
+**La règle retenue** : `err` se déclenche **une fois par erreur, là où elle se produit**, pour toute instruction qui
+finit en `ERROR` sans être testée par un `&&` ou un `||` sur sa propre ligne ; le handler reçoit le statut de cette
+instruction. L'erreur qui remonte d'un groupe (08-D40) ne le redéclenche pas. Ordre : l'erreur s'affiche, les
+handlers `err` s'exécutent, puis le script s'arrête si `exitOnError` vaut `true` (08-D42). Ne déclenchent jamais
+`err` : un `NO`, une erreur sous `SILENT` (l'instruction réussit, 08-D39), une valeur (`false`, 08-D1), une tâche en
+arrière-plan, le prompt, l'aperçu et les handlers eux-mêmes.
+
+Comparaison avec bash (vérifié, bash 5.2) : avec `trap … ERR` seul, le handler ne descend pas dans les groupes et
+**rate** des erreurs ; avec `set -E`, il y descend mais se déclenche aussi pour le groupe, et **compte deux fois**
+certaines erreurs. Dans les deux cas, tout ce qui est à gauche d'un `||` est ignoré, même dans un groupe.
+
+| Ligne (`X` est une instruction en erreur) | bash, `trap … ERR` | bash, avec `set -E` | powerj |
+|---|---|---|---|
+| `(X; ok)` | rien | 1 fois | **1 fois** |
+| `(ok; X)` | 1 fois | **2 fois** | **1 fois** |
+| `(X; ok) \|\| "repli"` | rien | rien | **1 fois**, pour l'erreur dans le groupe |
+| `X \|\| "repli"` | rien | rien | rien : `X` est testé |
+| `ok && X` | 1 fois | 1 fois | 1 fois |
 
 ### Forme de la spécification
 
@@ -2225,3 +2245,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D62 | Q17d | **Le fichier d'un étage arrêté par l'aval ne contient que ce que l'étage a écrit avant d'être arrêté** (`git log > log.txt \| first 5`), comme `tee` en bash. Documenté, avec la solution : `--drain` (08-D50) laisse l'étage aller au bout. | 2026-12-29 |
 | 08-D63 | Q19 | **Ctrl+C annule l'instruction en cours et tout le reste de la ligne, quel que soit le connecteur** (le repli d'un `\|\|` ne s'exécute pas) ; `$?` est `Cancelled`, code 130. Dans un script : arrêt avec le code 130 sans handler `int` ; avec un handler `int`, la ligne est annulée, le handler s'exécute et le script continue à la ligne suivante, sauf `exit` (v1, comme `trap … INT`). Second Ctrl+C : abandon forcé. Indépendant d'`exitOnError` (08-D42 précisé). À reporter dans la feature 03. | 2026-12-29 |
 | 08-D64 | Q19, Q41 | **Le signal d'annulation hérite de `Error`** : ni `Try.orElse` ni un `catch (Exception e)` ne l'attrape. `Try.orElse` relance l'annulation quand l'exception attrapée vient d'une interruption (il lit le jeton avant de rendre son repli) ; l'interpréteur revérifie le jeton à chaque nœud, donc du code Java qui avale l'interruption ne peut que retarder l'annulation. Précise 08-D28. | 2026-12-29 |
+| 08-D65 | Q21 | **`err` se déclenche une fois par erreur, là où elle se produit** : pour toute instruction en `ERROR` non testée par `&&` ou `\|\|` sur sa propre ligne, avec son statut ; une erreur qui remonte d'un groupe ne le redéclenche pas. Ordre : affichage, handlers `err`, puis arrêt si `exitOnError`. Jamais pour `NO`, `SILENT`, une valeur, l'arrière-plan, le prompt, l'aperçu ni les handlers. Contrairement à bash, aucune erreur n'est ratée ni comptée deux fois. À reporter dans la feature 10. | 2026-12-29 |
