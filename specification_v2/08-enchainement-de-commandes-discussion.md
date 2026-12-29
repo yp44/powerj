@@ -1330,7 +1330,8 @@ pipeline (08-D61).
 
 | Aspect | bash | PowerShell 7 | powerj |
 |---|---|---|---|
-| `cd` dans `( … )` | invisible après (sous-shell) ; visible avec `{ …; }` | visible après | visible après (08-D4) ; invisible dans `$( … )` |
+| `cd` dans `( … )` | invisible après (sous-shell) ; visible avec `{ …; }` | visible après | visible après (08-D4) ; invisible dans `$( … )`, le groupe isolé (08-D82) |
+| `$( … )` après un `\|` | substitution : sa sortie est exécutée comme une commande (`echo aaa \| $(grep a)` → `aaa: command not found`) | — | un groupe isolé qui lit le pipe, comme `( … )` (08-D82) |
 | Sortie d'un groupe dans un pipe | streaming | **collecte** | streaming ; rassemblé seulement quand le groupe sert de valeur (08-D56) |
 | Groupe à droite d'un `\|` | permis : `cmd \| { a; b; }` ; les commandes partagent l'entrée, chacune prend ce qu'elle lit | **refusé** : `Expressions are only allowed as the first element of a pipeline` | **refusé** s'il contient `&&`, `\|\|` ou `;` ; réécrire `(X \| B \|\| C) \| Y` (08-D57) |
 | Groupe en arrière-plan | sous-shell (copie de l'état) | job (autre runspace : copie de l'état) | copie de l'état, dans le même processus (08-D59) |
@@ -1351,6 +1352,7 @@ first_stage = ( command | java_expression | group | subshell ) { redirection } ;
 stage       = ( command | group | subshell ) { redirection } ;  (* un groupe ici ne contient qu'un pipeline (08-D57) *)
 redirection = out_redirection | err_redirection ;  (* sur l'étage qui précède ; > et >> : copie, rien n'est retiré au pipe (08-D11) *)
 group       = "(" statements ")" ;   (* une seule expression Java → parenthèse Java ; sinon groupe (08-D55) *)
+subshell    = "$(" statements ")" ;  (* un groupe sur une copie de l'état : mêmes places et mêmes règles (08-D82) *)
 out_redirection = ( ">" | ">>" ) target ;
 err_redirection = ( "2>" | "2>>" ) target | "2>&1" ;
 target      = "void" | path ;          (* path : String, Path ou File, évalué au démarrage du pipeline (08-D36, 08-D61) *)
@@ -2329,6 +2331,24 @@ lisent à l'exécution, feature 22). `$?.errors` est un raccourci qui marche que
 `ERROR`, code 2 ; aucune branche dans une condition. C'est une `Error` de powerj, comme `NoClassDefFoundError` et
 `NoSuchMethodError` en Java : `Try.orElse` ne l'attrape pas, une faute de frappe n'est jamais prise pour un repli.
 
+**Q57 — Où se place `$( … )` ?** ✅ Décidé (08-D82), revue 11 : **`$( … )` fonctionne comme `( … )`**, aux mêmes
+places et avec les mêmes règles ; la seule différence est qu'il travaille sur une **copie de l'état** du shell, pour
+l'isoler au mieux. C'est le couple de bash, inversé : en bash, `( … )` est le sous-shell et `{ …; }` le groupe qui
+partage l'état ; en powerj, `( … )` partage (08-D4) et `$( … )` isole. Conséquences, sans règle nouvelle :
+
+- **mêmes places** : premier étage, après un `|` (`echo aaa | $(grep "a")` affiche `aaa`), argument (une valeur,
+  évaluée avant l'appel, §4.7), affectation (`$x = $(cd /tmp && ls)`), arrière-plan ;
+- **mêmes règles** : une seule expression Java est une parenthèse Java (08-D55) ; streaming dans un pipe, rassemblé
+  seulement quand il sert de valeur (08-D56) ; après un `|`, un seul pipeline (08-D57) ; arrêt par l'aval du groupe
+  entier (08-D58) ; statut de sa dernière instruction exécutée (08-D7) ; `exitOnError` et `err` comme pour un groupe
+  (08-D40, 08-D65) ;
+- **ce qui est copié** : variables, répertoire courant, environnement, réglages de `$powerj` ; `$?` démarre au statut
+  du dehors (comme un bloc, 08-D47). Rien de ce qui change dedans n'est visible après ;
+- **`exit n` dedans** termine le sous-shell avec le code `n`, pas le shell, comme `(exit 3)` en bash ;
+- **écart avec bash, à documenter** : en bash, `$( … )` est une substitution, dont la sortie est exécutée comme une
+  commande quand elle est seule (`echo aaa | $(grep "a")` → `aaa: command not found`, vérifié) ; en powerj, la sortie
+  d'un `$( … )` n'est jamais exécutée comme une commande.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2414,3 +2434,4 @@ lisent à l'exécution, feature 22). `$?.errors` est un raccourci qui marche que
 | 08-D79 | Q54 | **Un lancement qui échoue (126, 127) donne un `Native` fabriqué par le moteur** ; un `Native` vient toujours du moteur, jamais d'une cmdlet. Une redirection qui ne s'ouvre pas donne un `Builtin`, `ERROR`, code 2. | 2026-12-29 |
 | 08-D80 | Q55 | **`errors()` est une méthode de `ExecutionStatus`** : vide par défaut, les erreurs d'un `Cmdlet`, pour un `Pipeline` celles de tous ses étages dans l'ordre. Le détail par étage reste dans `$?.stages[i]` (comme `$PIPESTATUS`). | 2026-12-29 |
 | 08-D81 | Q56 | **Une classe, une méthode ou un champ Java introuvable est une `Error` de powerj** (comme `LinkageError` en Java) : `ERROR`, code 2, aucune branche dans une condition ; `Try.orElse` ne l'attrape pas. Précise 08-D28. À reporter dans la feature 22. | 2026-12-29 |
+| 08-D82 | Q57 | **`$( … )` est un groupe isolé** : permis partout où `( … )` l'est (premier étage, après un `\|`, argument, affectation, arrière-plan), avec les mêmes règles (08-D7, 08-D55 à 08-D58) ; seule différence, il travaille sur une copie de l'état (variables, répertoire courant, environnement, réglages), rien n'est visible après. `exit n` dedans termine le sous-shell, pas le shell. Sa sortie n'est jamais exécutée comme une commande (écart avec bash). Remplace FR-83 (v1). | 2026-12-29 |
