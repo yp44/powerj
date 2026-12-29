@@ -1156,7 +1156,7 @@ et produit un seul statut, ce qui lui permet d'être un étage d'un pipeline par
 | `&&`, `\|\|` | 08-D7 | l'opérande de gauche est **testé** ; le dernier ne l'est pas (règle de bash) |
 | `;`, retour à la ligne | celui de la dernière instruction exécutée | chaque instruction |
 | groupe `( … )` | celui de sa dernière instruction exécutée | une erreur arrête la ligne du groupe ; le groupe finit en `ERROR`, et la règle s'applique au niveau au-dessus |
-| arrière-plan `&` | `Background` : succès dès le démarrage ; la fin de la tâche est signalée à part et ne juge rien (§5.2, §6.2, 08-D71) | jamais (comme bash) |
+| arrière-plan `&` | `Background` : succès dès le démarrage ; la fin de la tâche est signalée à part et ne juge rien (§5.2, §6.2, 08-D71) | jamais pour la ligne qui l'a lancée (comme bash) ; **dans** la tâche, les mêmes règles qu'au premier plan, avec le réglage copié au lancement (08-D78) |
 | affectation `$x = cmd` | celui de `cmd` | comme une instruction (comme `x=$(false)` en bash) |
 
 La règle tient en une phrase : **une instruction en `ERROR` qui n'est pas testée arrête la ligne qui la contient.**
@@ -1366,7 +1366,7 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 | Expression Java | aucune exception ; la valeur ne compte pas, `false` compris |
 | `if { … }` | sans branche exécutée : la condition rend `true` ; sinon, celui de la branche exécutée (§4.7) ; une condition qui plante donne `ERROR`, sans branche (08-D29) |
 | Pipeline | `pipefail` à `true` (défaut, 08-D38) : tous les étages réussissent, sauf ceux arrêtés par l'aval (08-D49) ; sinon, statut de l'étage en `ERROR` le plus à droite, à défaut de l'étage en `NO` le plus à droite (08-D76) ; à `false` : le dernier étage |
-| Affectation `$x = P` | celui de `P` ; échec si l'affectation est refusée (D-12). En `NO` ou `ERROR`, `$x` reçoit ce que `P` a émis, même partiel ; sur Ctrl+C, `$x` garde sa valeur d'avant (08-D77) |
+| Affectation `$x = P` | celui de `P` ; échec si l'affectation est refusée (D-12). En `NO` ou `ERROR`, `$x` reçoit ce que `P` a émis, même partiel, et `null` s'il n'a rien émis ; sur Ctrl+C, `$x` garde sa valeur d'avant (08-D77) |
 | `A && B` | celui de `A` si `A` échoue (`B` ne s'exécute pas), sinon celui de `B` (08-D7) |
 | `A \|\| B` | celui de `A` si `A` réussit, sinon celui de `B` (08-D7) |
 | `A ; B` | celui de `B` |
@@ -2284,9 +2284,18 @@ code de `A`, et déclenche `err` et `exitOnError` s'il n'est pas testé. Avec `p
 décide. Bash n'a pas ce cas : il ne connaît pas `NO`.
 
 **Q52 — Ce que reçoit `$x` quand `$x = A` échoue.** ✅ Décidé (08-D77) : en `NO` ou en `ERROR`, `$x` reçoit ce que `A`
-a émis, même partiel (un objet émis ne se retire jamais, 08-D53 ; bash : `x=$(false)` affecte une chaîne vide). Sur
-Ctrl+C, la ligne est abandonnée et `$x` garde sa valeur d'avant, comme en bash. `$?` dit dans tous les cas ce qui s'est
+a émis, même partiel (un objet émis ne se retire jamais, 08-D53), selon la règle de toute affectation : aucun objet
+donne `null`, un objet l'objet, plusieurs une liste. Une commande en erreur qui n'a rien émis donne donc `null`
+(bash : `x=$(false)` affecte une chaîne vide ; en powerj, `null`, pas `""`). Sur Ctrl+C, la ligne est abandonnée et `$x` garde sa valeur d'avant, comme en bash. `$?` dit dans tous les cas ce qui s'est
 passé.
+
+**Q53 — `exitOnError` dans une tâche en arrière-plan.** ✅ Décidé (08-D78) : comme bash. La tâche travaille sur une
+copie de l'état (08-D59), réglages compris : elle suit `exitOnError` tel qu'il était au lancement ; une erreur arrête
+la ligne de la tâche, dont la fin est signalée avec son statut ; le script qui l'a lancée n'est jamais arrêté (08-D42).
+Bash (vérifié) : avec `set -e`, `(false; echo "après false") &` s'arrête sur `false`, le script continue ; c'est un
+`wait $!` non testé qui l'arrêterait. PowerShell 7 (documenté, non vérifié ici) : le job repart des réglages par défaut,
+`$ErrorActionPreference` n'est pas transmis ; la même ligne s'arrête alors au premier plan et continue en arrière-plan,
+ce qu'on évite.
 
 ## 8. Journal des décisions
 
@@ -2368,4 +2377,5 @@ passé.
 | 08-D74 | Q50 | **`ScriptBlock.test(current)` rend `TRUE`, `FALSE` ou `ERROR`** : la méthode des conditions (`if`, `where`, `section`). Le moteur y applique les règles d'une condition : valeur Java `true` / `false` ; pour un bloc réduit à un groupe, 0 / 1 à 125 / 126, 127, signal ; exception ou valeur non booléenne → `ERROR` ; sortie du groupe affichée (08-D33). Trois règles selon ce que le bloc représente : condition (`test`), valeur (`evaluate`, 08-D26), exécuté (`run`, 08-D41). À reporter dans la feature 64. | 2026-12-29 |
 | 08-D75 | Q50 | **Esquisse de l'API des blocs complétée** : `ScriptBlock` n'a que trois méthodes, une par sorte de bloc (`test`, `evaluate`, `run`) ; `invoke`, la méthode de la v1, est retirée (doublon d'`evaluate`). `CmdletContext` liste `error(…)`, `fail()`, `fail(int code)` et `adopt(run)` ; une erreur bloquante est une exception levée par la cmdlet, dont le type est à nommer dans la feature 64. | 2026-12-29 |
 | 08-D76 | Q51 | **Avec `pipefail` à `true`, un pipeline prend le statut de l'étage en `ERROR` le plus à droite, sinon de l'étage en `NO` le plus à droite** (`NO` n'est pas une erreur) ; son code est celui de cet étage. Avec `pipefail` à `false`, le dernier étage décide. | 2026-12-29 |
-| 08-D77 | Q52 | **`$x = A` affecte ce que `A` a émis, même partiel, quand `A` finit en `NO` ou en `ERROR`** (08-D53) ; sur Ctrl+C, la ligne est abandonnée et `$x` garde sa valeur d'avant. `$?` dit ce qui s'est passé. | 2026-12-29 |
+| 08-D77 | Q52 | **`$x = A` affecte ce que `A` a émis, même partiel, quand `A` finit en `NO` ou en `ERROR`** (08-D53), selon la règle de toute affectation : rien → `null`, un objet → l'objet, plusieurs → une liste ; une commande en erreur qui n'a rien émis donne `null` ; sur Ctrl+C, la ligne est abandonnée et `$x` garde sa valeur d'avant. `$?` dit ce qui s'est passé. | 2026-12-29 |
+| 08-D78 | Q53 | **Une tâche en arrière-plan suit `exitOnError` comme au premier plan**, avec la valeur copiée au lancement (08-D59) : une erreur arrête la ligne de la tâche, sa fin est signalée avec son statut ; le script qui l'a lancée n'est jamais arrêté (comme bash). À reporter dans la feature 39. | 2026-12-29 |
