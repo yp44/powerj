@@ -1382,7 +1382,7 @@ Ordre de priorité, du plus fort au plus faible : `( … )`, `|` (et redirection
 | `A && B` | celui de `A` si `A` échoue (`B` ne s'exécute pas), sinon celui de `B` (08-D7) |
 | `A \|\| B` | celui de `A` si `A` réussit, sinon celui de `B` (08-D7) |
 | `A ; B` | celui de `B` |
-| Groupe `( … )` | celui de sa dernière instruction exécutée (08-D7) |
+| Groupe `( … )`, sous-shell `$( … )` | celui de sa dernière instruction exécutée (08-D7, 08-D82) |
 | `P &` | `P` a démarré |
 | Ctrl+C | échec, statut `Cancelled`, issue `CANCELLED`, code 130 (08-D63, 08-D67) |
 | Erreur de syntaxe | `ERROR`, code 2, statut `SyntaxError` ; rien ne s'exécute (08-D45) |
@@ -1867,6 +1867,8 @@ instruction terminée**, comme dans bash, zsh et dash (vérifié : `false || ech
 `(exit 3) && true || echo $?` → 3 ; `false; true | echo $?` → 1) ; fish (`$status`) et PowerShell 7 font de même.
 
 - **Dans un pipeline**, `$?` est figé au statut de l'instruction précédente : le pipeline en cours n'est pas terminé.
+  Un groupe qui est un étage d'un pipeline à plusieurs étages reçoit sa propre case `$?`, comme un bloc (08-D87) :
+  dans `A; B | (C; D) | where { $?.success }`, `D` lit le statut de `C`, et `where` lit toujours celui de `A`.
   `A; B | where { $?.success }` lit le statut de `A` pour chaque objet.
 - **Après `&&` ou `||`**, c'est le statut de l'opérande de gauche, qui vient de se terminer :
   `A || "A a échoué : code " + $?.code`.
@@ -2404,6 +2406,18 @@ l'étage fautif, 08-D76 celui de l'`ERROR` la plus à droite. Dans `ls -r | map 
 comme un étage arrêté par l'aval (08-D49) ; son statut reste dans `$?.stages`, il ne décide pas de l'issue. Le
 pipeline prend le statut de l'étage fautif.
 
+**Q62 — `$?` dans un groupe placé au milieu d'un pipeline.** ✅ Décidé (08-D87) : un groupe partage l'état (08-D4),
+donc une instruction terminée dans `(C; D)` changerait le `$?` du shell pendant que les autres étages tournent, contre
+08-D47. Règle : **un groupe qui est un étage d'un pipeline à plusieurs étages reçoit sa propre case `$?`**, comme un
+bloc (même `ScopedValue`) ; elle démarre au statut du dehors, suit les instructions du groupe, rien n'en sort ; après
+la ligne, `$?` est le statut du pipeline. Un groupe seul sur sa ligne partage le `$?` du shell.
+
+Alternative écartée : faire copier l'état à **tout** groupe et abandonner `$( … )`. Le coût serait faible (un petit
+état, des structures immuables partagées), mais une commande ne s'exécute dans un bloc que dans un groupe (§4.12) :
+aucune branche de `if` ni aucun essai de `retry` ne pourrait plus changer le shell
+(`--then { (cd build && mvn install) }` perdrait son `cd`), ce que 08-D24 a écarté. `( … )` regroupe dans le même
+shell, `$( … )` isole.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2494,3 +2508,4 @@ pipeline prend le statut de l'étage fautif.
 | 08-D84 | Q59 | **`cd` et `exit` dans un étage d'un pipeline agissent sur le shell** (un groupe est le même shell, 08-D4) : `cd` change le répertoire sans toucher les étages déjà lancés ; `exit n` arrête tous les étages puis termine le shell avec le code `n`. `$( … )` pour un étage sans effet sur le shell. | 2026-12-29 |
 | 08-D85 | Q60 | **Pas de commande `export` en v2** pour faire sortir une variable d'un `$( … )` : la sortie comme valeur, un objet pour plusieurs valeurs, ou `( … )` couvrent le besoin. | 2026-12-29 |
 | 08-D86 | Q61 | **Un étage arrêté par powerj à cause de l'erreur bloquante d'un autre étage ne compte pas** dans l'issue du pipeline (comme un étage arrêté par l'aval) ; son statut reste dans `$?.stages`. Le pipeline prend le statut de l'étage fautif (08-D52). | 2026-12-29 |
+| 08-D87 | Q62 | **Un groupe étage d'un pipeline à plusieurs étages a sa propre case `$?`**, comme un bloc (08-D47) ; un groupe seul sur sa ligne partage celui du shell. On garde `( … )` (même shell) et `$( … )` (isolé) : faire copier tout groupe rendrait inutiles les commandes des blocs (08-D24). | 2026-12-29 |
