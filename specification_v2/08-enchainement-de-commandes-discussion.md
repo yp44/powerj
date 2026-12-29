@@ -1152,7 +1152,8 @@ suivante » à empêcher, donc `exitOnError` n'agit pas **dans** le Java, seulem
   s'arrête ;
 - **les blocs d'arrière-plan** (prompt, titre, handlers de fin de tâche) ne sont pas dans le déroulement du script :
   une erreur y est affichée, sans effet sur le script ;
-- **Ctrl+C** n'est pas une erreur : il arrête toujours la ligne ou le script, quel que soit le réglage.
+- **Ctrl+C** n'est pas une erreur et ne dépend pas d'`exitOnError` : au prompt, il arrête la ligne ; dans un script,
+  il arrête le script, sauf si un handler `int` en décide autrement (précisé par 08-D63).
 
 **Mise en œuvre dans le moteur.** Pendant une commande, à chaque `context.error(…)`, le moteur consulte la politique
 de la commande (`--on-error`, sinon `onError` relevé à son démarrage) : il affiche l'erreur et continue, la garde sans
@@ -1738,10 +1739,41 @@ if { Files.exists(p) } || "absent"              # affiche « absent » aussi si 
 if { Files.exists(p) } --else { "absent" }      # seulement si le fichier est absent (08-D29 : un plantage n'exécute aucune branche)
 ```
 
-**Q19 — Ctrl+C.** 🗣️ Ctrl+C annule l'instruction en cours et toutes celles qui restent, quel que soit leur
+**Q19 — Ctrl+C.** ✅ Décidé (08-D63, 08-D64), revue 11 : Ctrl+C annule l'instruction en cours et toutes celles qui restent, quel que soit leur
 connecteur (`A || B` : `B` ne s'exécute pas comme repli) ; `$?` est le statut `Cancelled`. C'est aussi ce que fait
 bash au prompt.
 *Recommandation : oui (feature 03).*
+
+- **Au prompt** : dans `mvn install || "Build failed"; ./deploy.sh`, un Ctrl+C pendant `mvn` arrête `mvn` ; ni le
+  repli ni `./deploy.sh` ne s'exécutent : Ctrl+C n'est pas un échec de `mvn`, c'est la décision d'arrêter. `$?` est
+  `Cancelled`, code 130 (128 + `SIGINT`). Bash fait pareil : quand une commande meurt de `SIGINT`, il abandonne la
+  ligne au lieu de passer au `||`.
+- **Dans un script** (v1, FR-03, FR-04d, comme `trap … INT` en bash) : sans handler `int`, le script s'arrête avec le
+  code 130 ; avec un handler `int` (`on-event --event int --action { … }`, FR-82), la ligne est annulée, le handler
+  s'exécute, puis le script continue à la ligne suivante, sauf si le handler appelle `exit`.
+- **Second Ctrl+C** : si la commande ne s'arrête pas, un second Ctrl+C force l'abandon (v1, §3.14).
+- **Indépendant d'`exitOnError`** : 08-D42 est précisé en ce sens.
+- **Rien ne l'attrape** (08-D64). Ctrl+C arrive dans le code Java par un jeton d'annulation (`ScopedValue`), vérifié
+  par l'interpréteur à chaque nœud et à chaque appel de bloc, et par `Thread.interrupt` (FR-57). Le signal
+  d'annulation de powerj **hérite de `Error`**, pas d'`Exception` : ni `Try.orElse`, ni un `catch (Exception e)` dans
+  un bloc ne l'attrape. Une interruption qui arrive sous forme d'`Exception` ordinaire (`InterruptedException`,
+  `ClosedByInterruptException`, qui est une `IOException`) est relancée par `Try.orElse`, qui lit le jeton avant de
+  rendre son repli :
+
+  ```java
+  public static <T> T orElse(Supplier<T> block, T fallback) {
+      try {
+          return block.get();
+      } catch (Exception e) {
+          Cancellation.throwIfCancelled();   // lit le jeton ; lève l'annulation (une Error) si Ctrl+C
+          return fallback;
+      }
+  }
+  ```
+
+  Si une bibliothèque avale l'interruption (`catch (Exception e) {}`), l'interpréteur revérifie le jeton au nœud
+  suivant : du code Java peut retarder l'annulation de quelques instructions, jamais l'empêcher. C'est le principe de
+  `ThreadDeath`, l'ancien mécanisme d'arrêt de thread de Java.
 
 **Q20 — `$?` lu pendant une instruction.** ✅ Décidé (08-D47), revue 11. **`$?` est le statut de la dernière
 instruction terminée**, comme dans bash, zsh et dash (vérifié : `false || echo $?` → 1 ;
@@ -2170,7 +2202,7 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D39 | Q31, Q25 | **Deux réglages** : `$powerj.onError` (enum `CONTINUE`, `SILENT`, `STOP` ; défaut `CONTINUE` ; `--on-error` l'emporte ; lu au démarrage de chaque commande) décide à chaque erreur non bloquante d'une cmdlet ; `$powerj.exitOnError` (`boolean`, défaut `false`) décide à la fin de chaque instruction. `SILENT` : erreur non affichée, gardée dans `$?.errors`, l'instruction n'échoue pas à cause d'elle. `STOP` : la première erreur non bloquante devient bloquante. `onError` est sans effet sur les natifs et les expressions Java. La décision appartient au moteur : une cmdlet signale (`context.error`, exception, `fail()`), elle ne lit aucun des deux réglages. | 2026-12-28 |
 | 08-D40 | Q31 | **Une instruction en `ERROR` qui n'est pas testée arrête la ligne qui la contient** (si `exitOnError` vaut `true`). Est testé l'opérande de gauche d'un `&&` ou d'un `\|\|` ; le dernier opérande ne l'est pas. Une ligne de groupe arrêtée met le groupe en `ERROR`, et la règle s'applique au niveau au-dessus : l'erreur remonte jusqu'au premier `&&` ou `\|\|` qui la teste, ou jusqu'au sommet. `NO` n'arrête jamais rien. Un étage n'est pas jugé seul : seul le pipeline entier l'est, à sa fin. | 2026-12-28 |
 | 08-D41 | Q31 | **Le bord d'un bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet qui exécute le bloc récupère son statut et décide (`adopt`, `fail()`, `context.error(…)`, ou l'ignorer), selon sa fiche. Ignorer un statut ne cache pas ce qui a été affiché ; une cmdlet ne peut pas ignorer Ctrl+C. Dans le code Java d'un bloc, seules les règles de Java s'appliquent. | 2026-12-28 |
-| 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C arrête toujours. | 2026-12-28 |
+| 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C ne dépend pas d'`exitOnError` (précisé par 08-D63 : un handler `int` peut faire continuer un script). | 2026-12-28 |
 | 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne ; `&` met en arrière-plan l'instruction (le pipeline) qui le précède et termine la chaîne comme `;` (08-D6, précisé revue 11 : `A && B &` met `B` seul en arrière-plan). Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
 | 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
 | 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
@@ -2191,3 +2223,5 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D60 | Q17a | **Une redirection porte sur le pipeline qu'elle termine** (comme bash et PowerShell, et comme le veut la priorité de 08-D43) : `A && B > f` redirige `B` seul ; `(A && B) > f` redirige les deux. | 2026-12-28 |
 | 08-D61 | Q17c | **`2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent.** `$x = A > f` : `f` reçoit le texte, `$x` les objets (à documenter, bash et PowerShell laissent la variable vide). **Les fichiers d'un pipeline sont ouverts avant le lancement de son premier étage** ; si l'un ne s'ouvre pas, aucun étage ne démarre. La cible est évaluée une fois, au démarrage de son pipeline (après les instructions qui le précèdent). Elle est une `String`, un `Path` ou un `File` (ou `void`) ; un chemin relatif se résout par rapport au répertoire courant du shell. | 2026-12-29 |
 | 08-D62 | Q17d | **Le fichier d'un étage arrêté par l'aval ne contient que ce que l'étage a écrit avant d'être arrêté** (`git log > log.txt \| first 5`), comme `tee` en bash. Documenté, avec la solution : `--drain` (08-D50) laisse l'étage aller au bout. | 2026-12-29 |
+| 08-D63 | Q19 | **Ctrl+C annule l'instruction en cours et tout le reste de la ligne, quel que soit le connecteur** (le repli d'un `\|\|` ne s'exécute pas) ; `$?` est `Cancelled`, code 130. Dans un script : arrêt avec le code 130 sans handler `int` ; avec un handler `int`, la ligne est annulée, le handler s'exécute et le script continue à la ligne suivante, sauf `exit` (v1, comme `trap … INT`). Second Ctrl+C : abandon forcé. Indépendant d'`exitOnError` (08-D42 précisé). À reporter dans la feature 03. | 2026-12-29 |
+| 08-D64 | Q19, Q41 | **Le signal d'annulation hérite de `Error`** : ni `Try.orElse` ni un `catch (Exception e)` ne l'attrape. `Try.orElse` relance l'annulation quand l'exception attrapée vient d'une interruption (il lit le jeton avant de rendre son repli) ; l'interpréteur revérifie le jeton à chaque nœud, donc du code Java qui avale l'interruption ne peut que retarder l'annulation. Précise 08-D28. | 2026-12-29 |
