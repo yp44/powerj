@@ -366,7 +366,8 @@ if --condition { Files.exists(Path.of("build")) } --then (cd build && mvn clean 
 ```
 
 **Un groupe ne peut pas servir de branche.** Un argument entre parenthèses est une **valeur** : il est évalué
-**avant** l'appel de la commande, comme `$( … )`. C'est une règle à garder pour elle-même : le sens d'un argument ne
+**avant** l'appel de la commande, comme `$( … )` ; s'il n'est pas en `SUCCESS`, la commande ne s'exécute pas
+(08-D93). C'est une règle à garder pour elle-même : le sens d'un argument ne
 dépend pas de la commande qui le reçoit, et on peut lire une ligne sans connaître chaque commande.
 Ici, `cd build && mvn clean install` **et** `mkdir build` s'exécuteraient tous les deux, avant même que `if` ne
 regarde la condition. Pour qu'un argument soit exécuté plus tard, il faut qu'il soit **différé** : c'est le rôle du
@@ -1452,7 +1453,7 @@ Précisions :
 ### 6.4 Circulation des objets (brouillon)
 
 - **Streaming** : un objet émis passe à l'étage suivant aussitôt ; un groupe placé dans un pipe ne rassemble pas sa
-  sortie (Q11).
+  sortie (08-D56).
 - **Un objet émis ne se retire jamais** (08-D53) : ni un échec, ni un repli, ni une erreur bloquante, ni un arrêt par
   l'aval, ni Ctrl+C ne reprend ce qui a déjà été affiché ou transmis à l'étage suivant. C'est ce qui rend le
   streaming possible : powerj ne garde jamais d'objets en réserve « au cas où ».
@@ -1463,7 +1464,8 @@ Précisions :
   `$powerj.killGracePeriod` (08-D49). Avec `--drain`, l'amont n'est pas arrêté : le moteur lit et jette le reste, et
   le code de l'amont compte (08-D50).
 - **Erreur bloquante** dans un étage : tous les étages du pipeline sont arrêtés, l'aval ne termine pas sur ce qu'il a
-  reçu ; le pipeline échoue avec le statut de cet étage (08-D52).
+  reçu ; le pipeline échoue avec le statut de cet étage (08-D52) ; les étages arrêtés à cause de lui ne comptent pas
+  (08-D86).
 - **Piège documenté** : dans `(A || B) | C`, `C` voit la sortie partielle de `A` puis celle de `B`.
 
 Règles ajoutées (revue 2, Q29 ; ✅ décidées par 08-D54, revue 11, avec les corrections de la revue 11) :
@@ -1869,7 +1871,7 @@ instruction terminée**, comme dans bash, zsh et dash (vérifié : `false || ech
 `(exit 3) && true || echo $?` → 3 ; `false; true | echo $?` → 1) ; fish (`$status`) et PowerShell 7 font de même.
 
 - **Dans un pipeline**, `$?` est figé au statut de l'instruction précédente : le pipeline en cours n'est pas terminé.
-  Un groupe qui est un étage d'un pipeline à plusieurs étages reçoit sa propre case `$?`, comme un bloc (08-D87) :
+  Tout groupe reçoit sa propre case `$?`, comme un bloc (08-D87, simplifié par 08-D92) :
   dans `A; B | (C; D) | where { $?.success }`, `D` lit le statut de `C`, et `where` lit toujours celui de `A`.
   `A; B | where { $?.success }` lit le statut de `A` pour chaque objet.
 - **Après `&&` ou `||`**, c'est le statut de l'opérande de gauche, qui vient de se terminer :
@@ -2417,7 +2419,8 @@ pipeline prend le statut de l'étage fautif.
 donc une instruction terminée dans `(C; D)` changerait le `$?` du shell pendant que les autres étages tournent, contre
 08-D47. Règle : **un groupe qui est un étage d'un pipeline à plusieurs étages reçoit sa propre case `$?`**, comme un
 bloc (même `ScopedValue`) ; elle démarre au statut du dehors, suit les instructions du groupe, rien n'en sort ; après
-la ligne, `$?` est le statut du pipeline. Un groupe seul sur sa ligne partage le `$?` du shell.
+la ligne, `$?` est le statut du pipeline. Un groupe seul sur sa ligne partage le `$?` du shell (**simplifié par
+08-D92 : tout groupe a sa propre case**, sans cas particulier).
 
 Alternative écartée : faire copier l'état à **tout** groupe et abandonner `$( … )`. Le coût serait faible (un petit
 état, des structures immuables partagées), mais une commande ne s'exécute dans un bloc que dans un groupe (§4.12) :
@@ -2457,6 +2460,18 @@ comportement caché ; un bloc se comporte partout de la même façon).
 copie**. Dans `(mvn package || exit 3) &`, la tâche finit avec le code 3, sa fin est signalée avec ce code, et le shell
 continue. Une seule règle pour `$( … )` (08-D82) et `&` (08-D59). Bash (vérifié) : `(echo tâche; exit 3) &` finit avec
 le code 3, le shell continue.
+
+**Q67 — `$?` dans tout groupe.** ✅ Décidé (08-D92) : un groupe utilisé comme valeur (`(ls).size() > 3`) posait le
+problème d'un étage : sa dernière instruction changerait `$?` pendant que l'instruction qui le contient n'est pas
+finie. **Tout groupe a sa propre case `$?`**, sans cas particulier. Pour un groupe seul sur sa ligne, rien ne change :
+dedans, `B` voit le statut de `A` ; après, `$?` vaut le statut du groupe, celui de sa dernière instruction (08-D7).
+
+**Q68 — Un argument qui échoue.** ✅ Décidé (08-D93) : un groupe en argument est évalué avant l'appel (§4.7). **S'il
+n'est pas en `SUCCESS`, la commande ne s'exécute pas** ; l'instruction prend le statut de l'argument, que
+`exitOnError` et `err` traitent normalement. C'est la règle des redirections (08-D61) : tout est préparé avant de
+lancer, rien ne s'exécute si la préparation échoue. Bash lance la commande avec un argument vide
+(`rm -r $(find-build-dir)/cache` devient `rm -r /cache`) et `set -e` ne voit pas l'échec : un piège connu. Pour
+accepter un argument qui peut échouer : `cmd (find-x || "défaut")`.
 
 ## 8. Journal des décisions
 
@@ -2548,8 +2563,10 @@ le code 3, le shell continue.
 | 08-D84 | Q59 | **`cd` et `exit` dans un étage d'un pipeline agissent sur le shell** (un groupe est le même shell, 08-D4) : `cd` change le répertoire sans toucher les étages déjà lancés ; `exit n` arrête tous les étages puis termine le shell avec le code `n`. `$( … )` pour un étage sans effet sur le shell. | 2026-12-29 |
 | 08-D85 | Q60 | **Pas de commande `export` en v2** pour faire sortir une variable d'un `$( … )` : la sortie comme valeur, un objet pour plusieurs valeurs, ou `( … )` couvrent le besoin. | 2026-12-29 |
 | 08-D86 | Q61 | **Un étage arrêté par powerj à cause de l'erreur bloquante d'un autre étage ne compte pas** dans l'issue du pipeline (comme un étage arrêté par l'aval) ; son statut reste dans `$?.stages`. Le pipeline prend le statut de l'étage fautif (08-D52). | 2026-12-29 |
-| 08-D87 | Q62 | **Un groupe étage d'un pipeline à plusieurs étages a sa propre case `$?`**, comme un bloc (08-D47) ; un groupe seul sur sa ligne partage celui du shell. On garde `( … )` (même shell) et `$( … )` (isolé) : faire copier tout groupe rendrait inutiles les commandes des blocs (08-D24). | 2026-12-29 |
+| 08-D87 | Q62 | **Un groupe étage d'un pipeline à plusieurs étages a sa propre case `$?`**, comme un bloc (08-D47) ; un groupe seul sur sa ligne partage celui du shell (généralisé par 08-D92 : tout groupe). On garde `( … )` (même shell) et `$( … )` (isolé) : faire copier tout groupe rendrait inutiles les commandes des blocs (08-D24). | 2026-12-29 |
 | 08-D88 | Q63 | **`$( … )` est toujours un sous-shell, jamais une parenthèse Java** : 08-D55 ne vaut que pour `( … )`. `$( 1 + 2 )` émet `3` sur une copie de l'état. | 2026-12-29 |
 | 08-D89 | Q64 | **Un groupe ou un sous-shell placé après un `\|` ne peut pas commencer par une expression Java** : elle ne lirait pas le flux (08-D68 appliqué au premier étage du groupe). | 2026-12-29 |
 | 08-D90 | Q65 | **Plus d'interdiction d'affectation ni de `cd` dans un bloc d'arrière-plan** (remplace cette partie de 08-D24). Le prompt tourne entre deux lignes, sans risque ; le titre et les handlers `job-end` peuvent tourner pendant une ligne : y changer l'état du shell crée une course, documentée, et `$( … )` l'évite. À reporter dans les fiches 01 et 10. | 2026-12-29 |
 | 08-D91 | Q66 | **`exit n` dans une copie de l'état termine la copie** : dans un `$( … )`, le sous-shell ; dans une tâche `&`, la tâche, dont la fin est signalée avec le code `n` ; le shell continue (comme bash). | 2026-12-29 |
+| 08-D92 | Q67 | **Tout groupe a sa propre case `$?`**, comme un bloc : étage, valeur, argument ou seul sur sa ligne (où rien ne change : après, `$?` vaut le statut du groupe). Remplace la distinction de 08-D87. | 2026-12-29 |
+| 08-D93 | Q68 | **Un argument qui n'est pas en `SUCCESS` empêche la commande de s'exécuter** ; l'instruction prend son statut (comme une redirection qui ne s'ouvre pas, 08-D61). Écart voulu avec bash. | 2026-12-29 |
