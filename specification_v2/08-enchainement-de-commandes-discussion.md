@@ -1678,10 +1678,35 @@ après `$powerj.killGracePeriod`.
 - **Q17b — `>` au milieu d'un pipeline** (`B > f | C`). ✅ Décidé (08-D11) : comme un `tee`, sans exception pour
   les natifs ; une redirection est transparente (§4.9). Les options écartées : refuser `>` au milieu ; faire comme
   bash et PowerShell (`C` ne reçoit rien).
-- **Q17c — le reste** : `2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent ; `$x = A > f` est **permis** (le
+- **Q17c — le reste** ✅ : `2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent ; `$x = A > f` est **permis** (le
   fichier reçoit le texte, `$x` les objets, conséquence de b) ; les fichiers sont ouverts avant le lancement, et rien
   ne s'exécute si l'un ne peut pas l'être. Les détails (forme des erreurs d'une cmdlet dans `2>&1`…) restent à la
   feature 29. *Recommandation : oui.*
+
+  ✅ Décidé (08-D61), revue 11 :
+  1. **`2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent**, comme `>` (08-D60) : `A | B 2> e.txt` ne capte que
+     les erreurs de `B`. Bash et PowerShell font pareil.
+  2. **`$x = A > f`** : `f` reçoit le texte et `$x` les objets, conséquence de la redirection `tee` (08-D11, 08-D37).
+     À documenter : bash (`x=$(cmd > f)`) et PowerShell (`$x = cmd > f`) laissent la variable vide.
+  3. **Les fichiers d'un pipeline sont ouverts avant le lancement de son premier étage** ; si l'un ne s'ouvre pas,
+     aucun étage de ce pipeline ne démarre (erreur affichée, `ERROR`), comme pour la syntaxe (08-D45) : mieux vaut
+     ne rien faire que la moitié. Bash ouvre commande par commande (vérifié :
+     `echo "A a tourné" | cat > /nonexistent/f` exécute `echo`, puis `cat` échoue). **Au début du pipeline, pas de
+     la ligne** : dans `cd build && mvn package > build.log`, le fichier est créé dans `build`, après le `cd`. **La
+     cible est évaluée une fois, au démarrage de son pipeline** :
+
+     ```text
+     $x = "/tmp/default.txt"
+     if --condition { … } --then { $x = "/tmp/another.txt" }
+     echo "A a tourné" > $x        # $x est lu ici, après le if
+     ```
+
+     Un étage du même pipeline qui modifierait la variable n'y change rien
+     (`ls | map { $x = …; $_ } | sort > $x` utilise la valeur d'avant ; 08-D24).
+  4. **Type de la cible** : une `String`, un `java.nio.file.Path` ou un `java.io.File` (ou le mot `void`, 08-D36) ;
+     tout autre type est une erreur (`redirection target must be a String, a Path or a File`). Un chemin relatif se
+     résout par rapport au répertoire courant du shell au démarrage du pipeline.
+  5. La forme des erreurs d'une cmdlet dans `2>&1` reste à la feature 29.
 - **Q17d — fichier d'un étage arrêté par l'aval** : dans `git log > log.txt | first 5`, `log.txt` ne contient que ce
   que `git` a émis avant d'être arrêté. *Recommandation : oui, et le documenter.*
 
@@ -2158,3 +2183,4 @@ sans traduction. Avant un `|`, `> void` est permis et sans effet, comme toute re
 | 08-D58 | Q13 | **Un groupe à gauche d'un `\|` est arrêté en entier quand l'aval ne veut plus d'objets** : dans `(A && B) \| first 1`, `A` est arrêté (tube fermé, arrêt forcé après `$powerj.killGracePeriod` pour un natif), `B` ne s'exécute pas, et le pipeline réussit avec le statut de `first` (08-D49, 08-D51, 08-D54). Avec `--drain`, le groupe va au bout et son statut compte (08-D50). | 2026-12-28 |
 | 08-D59 | Q23 | **Ce qui part en arrière-plan (`&`) travaille sur une copie de l'état du shell**, comme `$( … )` et comme bash : `(cd build && make) &` ne change pas le répertoire du shell ; une affectation y est perdue à la fin. Un groupe en arrière-plan peut contenir des cmdlets, et une cmdlet seule peut être mise en arrière-plan ; leur sortie s'affiche dans le terminal en texte. À reporter dans la feature 39. | 2026-12-28 |
 | 08-D60 | Q17a | **Une redirection porte sur le pipeline qu'elle termine** (comme bash et PowerShell, et comme le veut la priorité de 08-D43) : `A && B > f` redirige `B` seul ; `(A && B) > f` redirige les deux. | 2026-12-28 |
+| 08-D61 | Q17c | **`2>`, `2>>`, `2>&1` portent sur l'étage qu'ils suivent.** `$x = A > f` : `f` reçoit le texte, `$x` les objets (à documenter, bash et PowerShell laissent la variable vide). **Les fichiers d'un pipeline sont ouverts avant le lancement de son premier étage** ; si l'un ne s'ouvre pas, aucun étage ne démarre. La cible est évaluée une fois, au démarrage de son pipeline (après les instructions qui le précèdent). Elle est une `String`, un `Path` ou un `File` (ou `void`) ; un chemin relatif se résout par rapport au répertoire courant du shell. | 2026-12-29 |
