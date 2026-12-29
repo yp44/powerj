@@ -2344,10 +2344,30 @@ partage l'état ; en powerj, `( … )` partage (08-D4) et `$( … )` isole. Cons
   (08-D40, 08-D65) ;
 - **ce qui est copié** : variables, répertoire courant, environnement, réglages de `$powerj` ; `$?` démarre au statut
   du dehors (comme un bloc, 08-D47). Rien de ce qui change dedans n'est visible après ;
+- **la copie n'est pas profonde** : une variable contient une référence vers un objet Java ; la copie copie les
+  références, pas les objets, comme en Java. Réaffecter une variable dedans ne se voit pas après ; modifier l'objet
+  qu'elle désigne, si :
+
+  ```text
+  $list = new ArrayList()
+  $( $list.add("x") )      # $list contient "x" après : l'objet est partagé
+  $( $list = [] )          # $list est inchangé après : la variable est copiée
+  ```
+
+  Une copie profonde serait coûteuse et souvent impossible (une connexion, un fichier ouvert ne se copient pas) ;
+- **au milieu d'un pipe, l'isolation protège** : un `( … )` qui écrit une variable pendant que d'autres étages tournent
+  crée une course (08-D24) ; un `$( … )` écrit dans sa copie ;
 - **`exit n` dedans** termine le sous-shell avec le code `n`, pas le shell, comme `(exit 3)` en bash ;
 - **écart avec bash, à documenter** : en bash, `$( … )` est une substitution, dont la sortie est exécutée comme une
   commande quand elle est seule (`echo aaa | $(grep "a")` → `aaa: command not found`, vérifié) ; en powerj, la sortie
-  d'un `$( … )` n'est jamais exécutée comme une commande.
+  d'un `$( … )` n'est jamais exécutée comme une commande ;
+- **écart avec PowerShell, à documenter** : `$( … )` y est une sous-expression qui **partage** l'état ; un `cd` dedans
+  y reste visible après, pas en powerj.
+
+Revue 11 : la première analyse rangeait `$( … )` avec les expressions Java, comme une valeur à part, et proposait de
+l'interdire après un `|`. Elle reprenait le modèle de la v1 (FR-83) sans le remettre en question (D-07) ; ses deux
+usages comme valeur (argument, affectation) sont couverts par la règle générale d'un groupe utilisé comme valeur
+(08-D56).
 
 ## 8. Journal des décisions
 
@@ -2434,4 +2454,4 @@ partage l'état ; en powerj, `( … )` partage (08-D4) et `$( … )` isole. Cons
 | 08-D79 | Q54 | **Un lancement qui échoue (126, 127) donne un `Native` fabriqué par le moteur** ; un `Native` vient toujours du moteur, jamais d'une cmdlet. Une redirection qui ne s'ouvre pas donne un `Builtin`, `ERROR`, code 2. | 2026-12-29 |
 | 08-D80 | Q55 | **`errors()` est une méthode de `ExecutionStatus`** : vide par défaut, les erreurs d'un `Cmdlet`, pour un `Pipeline` celles de tous ses étages dans l'ordre. Le détail par étage reste dans `$?.stages[i]` (comme `$PIPESTATUS`). | 2026-12-29 |
 | 08-D81 | Q56 | **Une classe, une méthode ou un champ Java introuvable est une `Error` de powerj** (comme `LinkageError` en Java) : `ERROR`, code 2, aucune branche dans une condition ; `Try.orElse` ne l'attrape pas. Précise 08-D28. À reporter dans la feature 22. | 2026-12-29 |
-| 08-D82 | Q57 | **`$( … )` est un groupe isolé** : permis partout où `( … )` l'est (premier étage, après un `\|`, argument, affectation, arrière-plan), avec les mêmes règles (08-D7, 08-D55 à 08-D58) ; seule différence, il travaille sur une copie de l'état (variables, répertoire courant, environnement, réglages), rien n'est visible après. `exit n` dedans termine le sous-shell, pas le shell. Sa sortie n'est jamais exécutée comme une commande (écart avec bash). Remplace FR-83 (v1). | 2026-12-29 |
+| 08-D82 | Q57 | **`$( … )` est un groupe isolé** : permis partout où `( … )` l'est (premier étage, après un `\|`, argument, affectation, arrière-plan), avec les mêmes règles (08-D7, 08-D55 à 08-D58) ; seule différence, il travaille sur une copie **non profonde** de l'état (variables, répertoire courant, environnement, réglages) : les références sont copiées, pas les objets ; réaffecter une variable dedans ne se voit pas après, modifier l'objet qu'elle désigne, si. `exit n` dedans termine le sous-shell, pas le shell. Sa sortie n'est jamais exécutée comme une commande (écart avec bash). Remplace FR-83 (v1). | 2026-12-29 |
