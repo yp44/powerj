@@ -927,6 +927,14 @@ toléré, le reste de la ligne garde sa protection, et la méthode marche partou
 précisions à fixer dans la feature 22 : une annulation (Ctrl+C) n'est jamais attrapée, elle remonte ; et l'exception
 attrapée n'est ni affichée ni comptée comme une erreur, puisque le repli est voulu.
 
+**Une faute de frappe n'est jamais un repli (08-D81, revue 11).** L'analyse ne vérifie pas les types (08-D45) :
+`Fles.exists(p)` est du Java, et l'erreur arrive à l'exécution (`Java(exception)`, `ERROR`, code 2 ; dans une
+condition, aucune branche). Mais `Try.orElse({ Fles.exists(p) }, false)` rendrait `false` à chaque appel, en silence.
+Java a la réponse : une classe ou une méthode introuvable à l'exécution lève `NoClassDefFoundError` ou
+`NoSuchMethodError`, des `LinkageError`, donc des `Error`. L'interpréteur fait de même : une classe, une méthode ou un
+champ introuvable lève une `Error` de powerj, que `Try.orElse` (qui n'attrape que les `Exception`) laisse passer, comme
+l'annulation (08-D64).
+
 ### 4.16 Trois issues : succès, « non », erreur (revue 10)
 
 **Bash ne connaît que « 0 = succès, le reste = échec ».** « 1 = non, 2 = erreur » est seulement la convention des
@@ -1138,7 +1146,7 @@ commandes déjà lancées.
 
 | Commande | Ce qui produit `ERROR` | `onError` |
 |---|---|---|
-| expression Java | une exception qui en sort (bloquante, code 2) ; jamais la valeur (règle d'or). `Try.orElse` attrape l'exception : rien ne sort, donc pas d'erreur. | sans objet |
+| expression Java | une exception qui en sort (bloquante, code 2), ou une classe, une méthode, un champ introuvable ; jamais la valeur (règle d'or). `Try.orElse` attrape l'exception : rien ne sort, donc pas d'erreur ; il laisse passer l'introuvable (08-D81) et l'annulation. | sans objet |
 | cmdlet | une erreur affichée, non bloquante ou bloquante ; `fail()` donne `NO` | décide pour chaque erreur non bloquante |
 | natif | un code non nul (le message est le stderr de la commande ; powerj n'ajoute rien, sauf pour 126, 127 et les signaux, 08-D34) | sans objet : powerj ne voit pas à l'intérieur d'un natif |
 
@@ -1395,6 +1403,9 @@ public sealed interface ExecutionStatus {
     /** SUCCESS, NO, ERROR ou CANCELLED (08-D31, 08-D67) : ce que regardent l'affichage, exitOnError, err et onError. */
     Outcome outcome();
     default boolean success() { return outcome() == Outcome.SUCCESS; }
+    /** Toutes les erreurs non bloquantes de l'instruction, SILENT comprises, quelle que soit sa forme (08-D80) :
+     *  vide par défaut ; celles d'un Cmdlet ; pour un Pipeline, celles de ses étages, dans l'ordre. */
+    default List<PjError> errors() { return List.of(); }
 
     /** Commande native, ou lancement qui a échoué (126 non exécutable, 127 introuvable ; 08-D79).
      *  asCondition : exécutée par ScriptBlock.test (08-D74), 1 à 125 donnent NO (08-D34) ;
@@ -1410,7 +1421,8 @@ public sealed interface ExecutionStatus {
     record Builtin(String command, Throwable error) implements ExecutionStatus { … }
     /** Expression Java (appel, new, valeur…) : ERROR, code 2, si une exception en sort ; la valeur ne compte pas. */
     record Java(Throwable exception) implements ExecutionStatus { … }
-    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS ; issue selon pipefail (08-D38) :
+    /** Pipeline de plusieurs étages : un statut par étage, comme PIPESTATUS ($?.stages[0].errors) ;
+     *  errors() concatène les erreurs des étages (08-D80) ; issue selon pipefail (08-D38) :
      *  à true, l'étage en ERROR le plus à droite, sinon l'étage en NO le plus à droite (08-D76). */
     record Pipeline(List<ExecutionStatus> stages) implements ExecutionStatus { … }
     /** Lancement en arrière-plan : SUCCESS, code 0 ; la fin du job est signalée à part (feature 39). */
@@ -2307,6 +2319,16 @@ ce qu'on évite.
 processus » devient « un `Native` vient toujours du moteur, jamais d'une cmdlet ». Une redirection qui ne s'ouvre pas
 (08-D61) donne un `Builtin` (une erreur du shell lui-même), code 2.
 
+**Q55 — `$?.errors` pour un pipeline.** ✅ Décidé (08-D80) : `errors()` devient une méthode de `ExecutionStatus` (vide
+par défaut ; les erreurs d'un `Cmdlet` ; pour un `Pipeline`, celles de tous ses étages, dans l'ordre). Le détail par
+étage reste dans `$?.stages[i]`, comme `$PIPESTATUS` (`$?.stages[0].errors`, sans transtypage : les propriétés se
+lisent à l'exécution, feature 22). `$?.errors` est un raccourci qui marche quelle que soit la forme de la ligne
+(`ls -r /` donne un `Cmdlet`, `ls -r / | count` un `Pipeline`).
+
+**Q56 — Une classe ou une méthode Java introuvable.** ✅ Décidé (08-D81) : erreur à l'exécution, `Java(exception)`,
+`ERROR`, code 2 ; aucune branche dans une condition. C'est une `Error` de powerj, comme `NoClassDefFoundError` et
+`NoSuchMethodError` en Java : `Try.orElse` ne l'attrape pas, une faute de frappe n'est jamais prise pour un repli.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2390,3 +2412,5 @@ processus » devient « un `Native` vient toujours du moteur, jamais d'une cmdle
 | 08-D77 | Q52 | **`$x = A` affecte ce que `A` a émis, même partiel, quand `A` finit en `NO` ou en `ERROR`** (08-D53), selon la règle de toute affectation : rien → `null`, un objet → l'objet, plusieurs → une liste ; une commande en erreur qui n'a rien émis donne `null` ; sur Ctrl+C, la ligne est abandonnée et `$x` garde sa valeur d'avant. `$?` dit ce qui s'est passé. | 2026-12-29 |
 | 08-D78 | Q53 | **Une tâche en arrière-plan suit `exitOnError` comme au premier plan**, avec la valeur copiée au lancement (08-D59) : une erreur arrête la ligne de la tâche, sa fin est signalée avec son statut ; le script qui l'a lancée n'est jamais arrêté (comme bash). À reporter dans la feature 39. | 2026-12-29 |
 | 08-D79 | Q54 | **Un lancement qui échoue (126, 127) donne un `Native` fabriqué par le moteur** ; un `Native` vient toujours du moteur, jamais d'une cmdlet. Une redirection qui ne s'ouvre pas donne un `Builtin`, `ERROR`, code 2. | 2026-12-29 |
+| 08-D80 | Q55 | **`errors()` est une méthode de `ExecutionStatus`** : vide par défaut, les erreurs d'un `Cmdlet`, pour un `Pipeline` celles de tous ses étages dans l'ordre. Le détail par étage reste dans `$?.stages[i]` (comme `$PIPESTATUS`). | 2026-12-29 |
+| 08-D81 | Q56 | **Une classe, une méthode ou un champ Java introuvable est une `Error` de powerj** (comme `LinkageError` en Java) : `ERROR`, code 2, aucune branche dans une condition ; `Try.orElse` ne l'attrape pas. Précise 08-D28. À reporter dans la feature 22. | 2026-12-29 |
