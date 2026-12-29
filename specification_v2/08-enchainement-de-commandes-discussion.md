@@ -1333,7 +1333,7 @@ pipeline (08-D61).
 | `cd` dans `( … )` | invisible après (sous-shell) ; visible avec `{ …; }` | visible après | visible après (08-D4) ; invisible dans `$( … )`, le groupe isolé (08-D82) |
 | `$( … )` après un `\|` | substitution : sa sortie est exécutée comme une commande (`echo aaa \| $(grep a)` → `aaa: command not found`) | — | un groupe isolé qui lit le pipe, comme `( … )` (08-D82) |
 | Sortie d'un groupe dans un pipe | streaming | **collecte** | streaming ; rassemblé seulement quand le groupe sert de valeur (08-D56) |
-| Groupe à droite d'un `\|` | permis : `cmd \| { a; b; }` ; les commandes partagent l'entrée, chacune prend ce qu'elle lit | **refusé** : `Expressions are only allowed as the first element of a pipeline` | **refusé** s'il contient `&&`, `\|\|` ou `;` ; réécrire `(X \| B \|\| C) \| Y` (08-D57) |
+| Groupe à droite d'un `\|` | permis : `cmd \| { a; b; }` ; les commandes partagent l'entrée, chacune prend ce qu'elle lit | **refusé** : `Expressions are only allowed as the first element of a pipeline` | **refusé** s'il contient `&&`, `\|\|` ou `;` ; réécrire `(X \| B \|\| C) \| Y` (08-D57) ; refusé aussi s'il commence par une expression Java (08-D89) |
 | Groupe en arrière-plan | sous-shell (copie de l'état) | job (autre runspace : copie de l'état) | copie de l'état, dans le même processus (08-D59) |
 
 ## 6. Propositions de rédaction
@@ -1349,7 +1349,8 @@ and_or      = statement { ( "&&" | "||" ) { NL } statement } ;       (* même pr
 statement   = [ assignment ] pipeline ;                              (* $x = A && B  ==  ($x = A) && B (08-D5) *)
 pipeline    = first_stage { "|" { NL } stage } ;
 first_stage = ( command | java_expression | group | subshell ) { redirection } ;  (* Java : premier étage seulement (08-D68) *)
-stage       = ( command | group | subshell ) { redirection } ;  (* un groupe ici ne contient qu'un pipeline (08-D57) *)
+stage       = ( command | group | subshell ) { redirection } ;  (* un groupe ici ne contient qu'un pipeline (08-D57),
+                                                                   qui ne commence pas par du Java (08-D89) *)
 redirection = out_redirection | err_redirection ;  (* sur l'étage qui précède ; > et >> : copie, rien n'est retiré au pipe (08-D11) *)
 group       = "(" statements ")" ;   (* une seule expression Java → parenthèse Java ; sinon groupe (08-D55) *)
 subshell    = "$(" statements ")" ;  (* toujours un sous-shell, jamais une parenthèse Java (08-D88) ; copie de l'état (08-D82) *)
@@ -2426,6 +2427,12 @@ appeler un bloc qui change le shell (08-D24). Rien n'est perdu : `$( 1 + 2 )` é
 parenthèse Java sans isolation s'écrit `( … )`. Pas d'ambiguïté d'analyse : `$(` est un mot à part, powerj ne définit
 pas de méthode nommée `$`, et `$name` désigne toujours une variable du shell.
 
+**Q64 — Un groupe après un `|` qui commence par du Java.** ✅ Décidé (08-D89) : `ls | $( $x.size() )` et
+`ls | ( $x.size() | B )` passaient 08-D68, alors que le premier étage du groupe, du Java, ne lit pas le flux : il serait
+perdu en silence. Règle : **un groupe `( … )` ou un sous-shell `$( … )` placé après un `|` ne peut pas commencer par
+une expression Java** (08-D68 appliqué au premier étage du groupe). Message :
+`a group after | cannot start with a Java expression: it would not read the pipe; use map { … }`.
+
 ## 8. Journal des décisions
 
 | # | Question | Décision | Date |
@@ -2518,3 +2525,4 @@ pas de méthode nommée `$`, et `$name` désigne toujours une variable du shell.
 | 08-D86 | Q61 | **Un étage arrêté par powerj à cause de l'erreur bloquante d'un autre étage ne compte pas** dans l'issue du pipeline (comme un étage arrêté par l'aval) ; son statut reste dans `$?.stages`. Le pipeline prend le statut de l'étage fautif (08-D52). | 2026-12-29 |
 | 08-D87 | Q62 | **Un groupe étage d'un pipeline à plusieurs étages a sa propre case `$?`**, comme un bloc (08-D47) ; un groupe seul sur sa ligne partage celui du shell. On garde `( … )` (même shell) et `$( … )` (isolé) : faire copier tout groupe rendrait inutiles les commandes des blocs (08-D24). | 2026-12-29 |
 | 08-D88 | Q63 | **`$( … )` est toujours un sous-shell, jamais une parenthèse Java** : 08-D55 ne vaut que pour `( … )`. `$( 1 + 2 )` émet `3` sur une copie de l'état. | 2026-12-29 |
+| 08-D89 | Q64 | **Un groupe ou un sous-shell placé après un `\|` ne peut pas commencer par une expression Java** : elle ne lirait pas le flux (08-D68 appliqué au premier étage du groupe). | 2026-12-29 |
