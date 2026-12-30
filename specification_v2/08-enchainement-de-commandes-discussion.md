@@ -730,7 +730,7 @@ par exemple `BlockResult run(Object current)`, avec la valeur et l'`ExecutionSta
 
 Ce que `map` et `where` font d'un bloc qui échoue sans exception (un natif en échec dans un groupe) est à dire au
 même endroit. Proposition : comme une exception, une erreur non bloquante pour cet objet (« le bloc a échoué : curl,
-code 7 »), puisqu'un natif qui rend un code non nul fait échouer l'instruction (§6.2). `(^grep x $_ || "")` sert
+code 7 »), puisqu'un natif qui rend un code non nul fait échouer l'instruction (§6.2). `(^grep x $_ || void)` sert
 quand un code non nul est attendu.
 
 **Pourquoi un bloc ne peut pas modifier une variable du shell en v1.** C'est un **choix** (FR-31 : « une variable du
@@ -974,7 +974,7 @@ testé ne déclenche ni `exitOnError` ni `err`, et powerj n'ajoute aucun message
 |---|---|---|
 | `if { (^grep -q x f) } --else { "absent" }` | `NO` | `absent` s'affiche ; jamais d'arrêt |
 | `^grep -q x f \|\| "absent"` | `ERROR`, testé | `absent` s'affiche ; pas d'arrêt, pas d'`err` |
-| `^grep -q x f` seul, `exitOnError = true` | `ERROR` | `err`, puis le script s'arrête (comme `set -e`) ; `\|\| true` ou `if` l'évitent | L'exemple qui motive la règle : avec l'arrêt à la première erreur actif,
+| `^grep -q x f` seul, `exitOnError = true` | `ERROR` | `err`, puis le script s'arrête (comme `set -e`) ; `\|\| void` ou `if` l'évitent | L'exemple qui motive la règle : avec l'arrêt à la première erreur actif,
 `if { Files.exists(Path.of("old.log")) } --then { (rm old.log) }` ne doit pas arrêter le script quand le fichier
 n'existe pas ; c'est un « non ».
 
@@ -1215,8 +1215,7 @@ suivante » à empêcher, donc `exitOnError` n'agit pas **dans** le Java, seulem
 - **au prompt**, `exitOnError` arrête **la ligne**, jamais le shell (en bash, `set -e` en interactif ferme le terminal
   à la première faute de frappe) ;
 - **le code de sortie d'un script** arrêté est celui de l'instruction qui l'a arrêté ;
-- **pour ignorer une ligne précise** : `cmd || true` (une expression Java réussit toujours : la valeur ne décide
-  jamais du succès) ;
+- **pour ignorer une ligne précise** : `cmd || void` (08-D106 ; `cmd || true` afficherait `true`) ;
 - **les handlers `err` (Q21) s'exécutent avant l'arrêt** : l'erreur s'affiche, le handler s'exécute, puis le script
   s'arrête ;
 - **les blocs d'arrière-plan** (prompt, titre, handlers de fin de tâche) ne sont pas dans le déroulement du script :
@@ -1275,7 +1274,7 @@ Ce que montre le tableau :
   uniforme.
 - **Le prix de la recommandation**, c'est le cas 18 : un natif dont le code non nul ne signale pas une panne
   (`grep` sans correspondance, `diff` qui trouve des différences) fait échouer le pipeline. On s'en sort avec
-  `(^grep motif f || "") | …` ou avec la cmdlet `grep`, qui n'échoue pas sans correspondance.
+  `(^grep motif f || void) | …` (08-D106) ou avec la cmdlet `grep`, qui n'échoue pas sans correspondance.
 
 ### 5.2 Statut des constructions (Q6)
 
@@ -2268,7 +2267,7 @@ le permet déjà de fait.
   et **exécuter à la place** de la cmdlet (la sortie part au fil de l'eau, un natif en fin de ligne garde le terminal ;
   la cmdlet reçoit le statut). Noms à fixer dans la feature 64.
 - **Q40b** ✅ — `map` et `where` traitent un bloc qui échoue (exception, ou natif en échec dans un groupe) comme une
-  erreur non bloquante pour cet objet ; `(^grep x $_ || "")` quand un code non nul est attendu.
+  erreur non bloquante pour cet objet ; `(^grep x $_ || void)` quand un code non nul est attendu.
 - **Q40c** ✅ (08-D29, avec Q41) — une cmdlet peut **échouer en silence** (`fail()`, pour une condition fausse) et **adopter** le statut
   d'un bloc qu'elle a exécuté (`adopt(run)`, avec un `BlockRun` opaque que seul le moteur fabrique). Un vrai échec de
   la condition (exception, valeur qui n'est pas un `boolean`) n'est **pas** un `fail()` : c'est une erreur bloquante,
@@ -2580,14 +2579,31 @@ l'environnement, lus une fois au lancement du pipeline** ; un `cd` dans un étag
 suivantes, sans toucher les étages déjà lancés. Rien d'autre n'est copié : les variables restent partagées, ce n'est
 pas l'isolation de `$( … )`. Un natif les reçoit déjà ainsi au lancement.
 
+**Q81 — Ignorer un échec sans rien émettre.** ✅ Décidé (08-D106) : `cmd || true` affichait `true`, et
+`(^grep motif f || "") | count` donnait 1. **`void` est une cmdlet** qui lit son entrée s'il y en a une, n'émet rien
+et réussit (comme `Out-Null` en PowerShell, documenté) :
+
+| Écriture | Ce que ça fait |
+|---|---|
+| `cat $f \| grep "foo" \| void` | la sortie est jetée ; un échec de `grep` compte toujours (`pipefail`) |
+| `cat $f \| grep "foo" \|\| void` | si le pipeline échoue, `void` s'exécute sans entrée et réussit : l'échec est ignoré |
+| `(^grep motif f \|\| void) \| count` | `0` sans correspondance ; sans les parenthèses, `\| count` s'attacherait à `void` (08-D43) |
+
+- `| void` jette la sortie, pas l'échec : c'est le fonctionnement normal d'un étage, rappelé dans la documentation ;
+- en fin de ligne, `> void` et `| void` font la même chose ; **`> void` est préférable** (le moteur jette la sortie
+  d'un natif sans la lire, 08-D36), ce que la documentation dit ; `| void` reste une cmdlet ordinaire, sans cas
+  particulier dans le moteur ;
+- après `>`, `void` est une cible de redirection ; en position de commande, la cmdlet ; jamais du Java (`void` seul
+  n'est pas une expression Java, 08-D98) ; la cmdlet refuse les arguments ;
+- `null` est une valeur : une expression qui vaut `null` émet `null` ; un appel de méthode `void` n'émet rien ;
+- le repli masque aussi le code 2 : limite documentée, comme `|| true` en bash.
+
 ### Revue 12 — où on en est
 
 Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$?` local), A4 (exemple de Q20), A6
 (formulation de 08-D81), B1 (`100 / $i`), B3 (règle du §6.2), B4 (`destroyForcibly`), B6 (limite de l'aiguillage de
 `System.err`). En attente :
 
-- **B2** : comment ignorer un échec sans rien émettre (`cmd || true` affiche `true`) ? Ta proposition : `void`
-  plutôt que `null`, qui est une valeur Java. À discuter.
 - **C6** (codes hors plages dans une condition), **C7** (natif qui intercepte Ctrl+C, fiche 03), **C8** (entrée
   standard, `<`), **C9** (redirections multiples, ordre), **C10** (brouillon de grammaire, 08-D57 étendu à `&` et au
   saut de ligne), **C11** (arguments d'un pipeline évalués avant le premier étage ; une affectation n'émet rien),
@@ -2639,7 +2655,7 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D39 | Q31, Q25 | **Deux réglages** : `$powerj.onError` (enum `CONTINUE`, `SILENT`, `STOP` ; défaut `CONTINUE` ; `--on-error` l'emporte ; lu au démarrage de chaque commande) décide à chaque erreur non bloquante d'une cmdlet ; `$powerj.exitOnError` (`boolean`, défaut `false`) décide à la fin de chaque instruction. `SILENT` : erreur non affichée, gardée dans `$?.errors`, l'instruction n'échoue pas à cause d'elle. `STOP` : la première erreur non bloquante devient bloquante. `onError` est sans effet sur les natifs et les expressions Java. La décision appartient au moteur : une cmdlet signale (`context.error`, exception, `fail()`), elle ne lit aucun des deux réglages. | 2026-12-28 |
 | 08-D40 | Q31 | **Une instruction en `ERROR` qui n'est pas testée arrête la ligne qui la contient** (si `exitOnError` vaut `true`). Est testé l'opérande de gauche d'un `&&` ou d'un `\|\|` ; le dernier opérande ne l'est pas. Une ligne de groupe arrêtée met le groupe en `ERROR`, et la règle s'applique au niveau au-dessus : l'erreur remonte jusqu'au premier `&&` ou `\|\|` qui la teste, ou jusqu'au sommet. `NO` n'arrête jamais rien. Un étage n'est pas jugé seul : seul le pipeline entier l'est, à sa fin. | 2026-12-28 |
 | 08-D41 | Q31 | **Le bord d'un bloc arrête la remontée d'une erreur, comme un groupe testé** : la cmdlet qui exécute le bloc récupère son statut et décide (`adopt`, `fail()`, `context.error(…)`, ou l'ignorer), selon sa fiche. Ignorer un statut ne cache pas ce qui a été affiché ; une cmdlet ne peut pas ignorer Ctrl+C. Dans le code Java d'un bloc, seules les règles de Java s'appliquent. | 2026-12-28 |
-| 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| true` ignore une ligne ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C ne dépend pas d'`exitOnError` (précisé par 08-D63 : un handler `int` peut faire continuer un script). | 2026-12-28 |
+| 08-D42 | Q31 | **Au prompt, `exitOnError` arrête la ligne, jamais le shell.** Un script arrêté rend le code de l'instruction qui l'a arrêté ; `cmd \|\| void` ignore une ligne (08-D106) ; les handlers `err` s'exécutent avant l'arrêt ; une tâche en arrière-plan (`&`) et les blocs d'arrière-plan (prompt, titre, handlers de fin de tâche) ne déclenchent jamais l'arrêt ; Ctrl+C ne dépend pas d'`exitOnError` (précisé par 08-D63 : un handler `int` peut faire continuer un script). | 2026-12-28 |
 | 08-D43 | Q1 | **Priorité, du plus fort au plus faible** : `( … )`, `\|` (et redirections), affectation, `&&` = `\|\|` (de gauche à droite), `;` = `&` = retour à la ligne ; `&` met en arrière-plan l'instruction (le pipeline) qui le précède et termine la chaîne comme `;` (08-D6, précisé revue 11 : `A && B &` met `B` seul en arrière-plan). Ainsi `$a = A \|\| B && C` se lit `(($a = A) \|\| B) && C` (08-D5). Un connecteur sans instruction devant lui est refusé (`&& echo a`) ; un `;` en trop est ignoré (`echo a;; echo b`). | 2026-12-28 |
 | 08-D44 | Q18 | **Pas d'opérateur ni de cmdlet de négation en v2**, ni `--not` sur `if`. La négation s'écrit avec le `!` de Java (`if { !Files.exists(p) }`) ou avec `--else` seul pour une commande (`if { (^grep -q TODO f) } --else { … }`). On documente que `\|\|` n'est pas une négation (il réagit aussi à `ERROR`). Une cmdlet `not` future inverserait `SUCCESS` et `NO` et laisserait `ERROR` intact. | 2026-12-28 |
 | 08-D45 | Q26 | **Un fichier ou `-c` est analysé en entier avant d'exécuter** : une erreur de syntaxe n'exécute rien, affiche sa position et rend le code 2. Stdin est lu instruction par instruction. L'analyse ne vérifie que la structure, positions interdites comprises (08-D57, 08-D68, 08-D89) (pas les commandes inconnues, les options ni les types Java) et ne dépend jamais de l'état à l'exécution. Une erreur de syntaxe dans `profile.pj` l'empêche de s'exécuter, sans empêcher le shell de s'ouvrir. `powerj --check script.pj` analyse sans exécuter. À reporter dans la feature 09. | 2026-12-28 |
@@ -2703,3 +2719,4 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D103 | Q78 | **Lire une variable non définie est une erreur de powerj** (comme 08-D81) : `ERROR`, code 2, aucune branche dans une condition, `Try.orElse` ne l'attrape pas. Tester l'existence : feature des variables. | 2026-12-30 |
 | 08-D104 | Q79 | **08-D49 est gardé, ses limites documentées** : un étage qui ferme sa sortie puis échoue voit son échec ignoré ; `false \| true` dépend de l'ordre de fin. | 2026-12-30 |
 | 08-D105 | Q80 | **Chaque étage reçoit le répertoire courant et l'environnement au lancement du pipeline** ; `cd` dans un étage agit sur les instructions suivantes. Rien d'autre n'est copié. | 2026-12-30 |
+| 08-D106 | Q81 | **`void` est une cmdlet qui lit son entrée, n'émet rien et réussit** : `cmd \| void` jette la sortie (pas l'échec), `cmd \|\| void` ignore l'échec. En fin de ligne, `> void` est préférable ; `\| void` sans cas particulier dans le moteur. Une expression qui vaut `null` émet `null`. | 2026-12-30 |
