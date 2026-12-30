@@ -908,7 +908,8 @@ condition plante. Le besoin est réel (« si on ne peut pas savoir, c'est non »
 
 1. **Elle attrape tous les plantages, bugs compris.** `if --else-on-crash { $confg.get("port") > 0 } --else { (rm -r cache) }` :
    la faute de frappe `$confg` donne `null`, une `NullPointerException`, et `--else` s'exécute à chaque fois, sans
-   qu'on voie le bug. C'est le piège que « aucune branche sur un plantage » évite.
+   qu'on voie le bug (revue 12 : une variable non définie est désormais une erreur de powerj, 08-D103 ; l'argument
+   vaut pour toute exception). C'est le piège que « aucune branche sur un plantage » évite.
 2. **Seule la condition sait quel échec est normal** : la division par zéro quand `$i` vaut 0, oui ; une méthode qui
    n'existe pas, jamais.
 3. **Une option en appelle d'autres** (`--then-on-crash`, afficher ou non l'erreur…) : une politique d'erreurs propre
@@ -932,7 +933,7 @@ précisions à fixer dans la feature 22 : une annulation (Ctrl+C) n'est jamais a
 attrapée n'est ni affichée ni comptée comme une erreur, puisque le repli est voulu.
 
 **Un nom Java mal écrit (classe, méthode, champ) n'est jamais un repli (08-D81, revue 11 ; formulation précisée
-revue 12 : une variable mal écrite est une autre question, en attente).** L'analyse ne vérifie pas les types (08-D45) :
+revue 12 ; une variable non définie est aussi une erreur de powerj, 08-D103).** L'analyse ne vérifie pas les types (08-D45) :
 `Fles.exists(p)` est du Java, et l'erreur arrive à l'exécution (`Java(exception)`, `ERROR`, code 2 ; dans une
 condition, aucune branche). Mais `Try.orElse({ Fles.exists(p) }, false)` rendrait `false` à chaque appel, en silence.
 Java a la réponse : une classe ou une méthode introuvable à l'exécution lève `NoClassDefFoundError` ou
@@ -1582,6 +1583,10 @@ pour choisir est discuté en Q27.
 l'arrêt forcé, et l'option commune `--drain`. Pour une cmdlet, c'est `stopInput()` (FR-68b). Entre deux
 natifs, les octets passent par des pipes du système (`ProcessBuilder.startPipeline`) : sous Linux et macOS, le
 producteur meurt de SIGPIPE (code 141) ; sous Windows, il n'y a pas de signal et son code est quelconque.
+**Limites documentées (revue 12, 08-D104)** : un étage qui ferme sa sortie puis échoue finit après l'aval, et son
+échec est ignoré ; dans `false | true`, si `true` finit le premier, l'échec de `false` est ignoré, et le résultat dépend
+de l'ordre de fin. Écarté : n'excuser que 141 sous Unix, qui ferait échouer un programme qui rend 1 quand le tube se
+ferme (Python, `python gen.py | first 1`).
 - a) **Règle générale** : un étage qui se termine **après** l'étage suivant n'est jamais en échec à cause de son code
   de sortie. Identique sur toutes les plateformes ; seul défaut, `sh -c "sleep 1; exit 3" | true` réussit.
 - b) **Seulement le code 141 sous Unix**, et rien sous Windows.
@@ -2356,7 +2361,7 @@ lisent à l'exécution, feature 22). `$?.errors` est un raccourci qui marche que
 **Q56 — Une classe ou une méthode Java introuvable.** ✅ Décidé (08-D81) : erreur à l'exécution, `Java(exception)`,
 `ERROR`, code 2 ; aucune branche dans une condition. C'est une `Error` de powerj, comme `NoClassDefFoundError` et
 `NoSuchMethodError` en Java : `Try.orElse` ne l'attrape pas, un nom Java mal écrit (classe, méthode, champ) n'est jamais pris pour un repli. Une
-variable mal écrite (`$confg`) est une autre question (revue 12, en attente).
+variable non définie (`$confg`) est aussi une erreur de powerj (08-D103).
 
 **Q57 — Où se place `$( … )` ?** ✅ Décidé (08-D82), revue 11 : **`$( … )` fonctionne comme `( … )`**, aux mêmes
 places et avec les mêmes règles ; la seule différence est qu'il travaille sur une **copie de l'état** du shell, pour
@@ -2410,8 +2415,8 @@ sont partagés**. Vaut pour `$( … )` et pour une tâche en arrière-plan (08-D
 **Q59 — `cd` ou `exit` comme étage d'un pipeline.** ✅ Décidé (08-D84) : `( … )` est le même shell, un simple
 regroupement (08-D4) ; `(A | B | C) || D` exécute `D` si le groupe finit en échec. Dans un étage :
 
-- **`cd`** change le répertoire du shell ; les étages déjà lancés ne sont pas touchés, ils ont résolu leurs chemins au
-  démarrage (08-D61) ;
+- **`cd`** change le répertoire du shell ; les étages déjà lancés ne sont pas touchés : chaque étage a reçu le
+  répertoire courant et l'environnement au lancement du pipeline (08-D105) ;
 - **`exit n`** arrête tous les étages, comme une erreur bloquante (08-D52), puis termine le shell avec le code `n` ;
 - pour qu'un étage n'ait aucun effet sur le shell : `$( … )`.
 
@@ -2562,20 +2567,27 @@ L'esquisse du §6.3 suit aussi la revue 12 (08-D102) : `Pipeline(List<Stage> sta
 `Stage` porte son statut et la façon dont il s'est arrêté (`NONE`, `BY_DOWNSTREAM`, `BY_OTHER_STAGE_ERROR`) ;
 `stoppedByDownstream` sort de `Native`. Sans cela, l'issue d'un pipeline ne se calculait pas.
 
+**Q78 — Variable non définie.** ✅ Décidé (08-D103) : **lire une variable qui n'existe pas est une erreur de powerj**,
+comme un nom Java introuvable (08-D81) : `variable not defined: $confg`, `ERROR`, code 2, aucune branche dans une
+condition ; `Try.orElse` ne l'attrape pas. Une faute de frappe ne devient jamais une valeur (`null`). Le moyen de
+tester qu'une variable existe relève de la feature des variables.
+
+**Q79 — Étage terminé après l'aval.** ✅ Décidé (08-D104) : on garde 08-D49 et on documente ses limites (§Q5) : un
+étage qui ferme sa sortie puis échoue, et `false | true`, dont le résultat dépend de l'ordre de fin.
+
+**Q80 — Répertoire courant des étages.** ✅ Décidé (08-D105) : **chaque étage reçoit le répertoire courant et
+l'environnement, lus une fois au lancement du pipeline** ; un `cd` dans un étage change le shell pour les instructions
+suivantes, sans toucher les étages déjà lancés. Rien d'autre n'est copié : les variables restent partagées, ce n'est
+pas l'isolation de `$( … )`. Un natif les reçoit déjà ainsi au lancement.
+
 ### Revue 12 — où on en est
 
 Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$?` local), A4 (exemple de Q20), A6
 (formulation de 08-D81), B1 (`100 / $i`), B3 (règle du §6.2), B4 (`destroyForcibly`), B6 (limite de l'aiguillage de
 `System.err`). En attente :
 
-- **A6, variable mal écrite** (`$confg`) : `null` (puis une `NullPointerException` que `Try.orElse` attrape) ou une
-  erreur de powerj, comme 08-D81 ? À trancher.
-- **B2** : idiome `cmd || null` (une expression qui vaut `null` n'émet rien) ; un `null` émis par une cmdlet est-il
-  filtré par le pipe ? À discuter.
-- **B5** : l'ordre de fin (08-D49) peut ignorer un vrai échec (`false | true`) ; documenter, ou n'excuser que 141 sous
-  Unix. À réexpliquer puis trancher.
-- **B7** : répertoire courant et environnement de chaque étage capturés au lancement du pipeline, sans copier le reste
-  de l'état ? À trancher.
+- **B2** : comment ignorer un échec sans rien émettre (`cmd || true` affiche `true`) ? Ta proposition : `void`
+  plutôt que `null`, qui est une valeur Java. À discuter.
 - **C6** (codes hors plages dans une condition), **C7** (natif qui intercepte Ctrl+C, fiche 03), **C8** (entrée
   standard, `<`), **C9** (redirections multiples, ordre), **C10** (brouillon de grammaire, 08-D57 étendu à `&` et au
   saut de ligne), **C11** (arguments d'un pipeline évalués avant le premier étage ; une affectation n'émet rien),
@@ -2634,7 +2646,7 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D46 | Q6 | **Le tableau du §5.2 est validé**, mis à jour avec 08-D31, 08-D39 et 08-D45. **08-D6 est gardé** contre la lecture que suggérait 08-D43 : `&` met en arrière-plan l'instruction (le pipeline) qui le précède, et termine la chaîne comme `;` ; `A && B &` lance `A` au premier plan puis `B` en arrière-plan ; `(A && B) &` met toute la chaîne en arrière-plan. Le message d'aide de `&` signale l'écart avec bash. | 2026-12-28 |
 | 08-D47 | Q20 | **`$?` est le statut de la dernière instruction terminée** (comme bash) : figé au statut de l'instruction précédente dans un pipeline ; statut de l'opérande de gauche après `&&` ou `\|\|` ; statut de la condition dans une branche de `if`. **Dans un bloc, `$?` est local** : il démarre au statut du dehors et suit les groupes exécutés dans ce bloc, sans rien rendre visible au dehors (réalisation : `ScopedValue`, une case par exécution de bloc). L'esquisse du §6.3 reçoit `outcome()` (08-D31). | 2026-12-28 |
 | 08-D48 | Q32 | **Toute instruction a un code entier, calculé à partir de son statut** (jamais stocké) : 0 succès ; natif, son code (0 s'il a été arrêté par l'aval) ; `NO` 1 (ou `n` avec `fail(n)`) ; `ERROR` 2 (ou le code de `Error`) ; pipeline selon `pipefail` ; `Started` 0 (renommé `Background`, 08-D69) ; `Cancelled` 130 ; erreur de syntaxe 2. **Code de sortie d'un script ou de `powerj -c`** : celui de sa dernière instruction exécutée, `n` avec `exit n`, celui de l'instruction fautive s'il est arrêté par `exitOnError`, 2 pour une erreur de syntaxe. Le code ne remplace pas le détail du statut. | 2026-12-28 |
-| 08-D49 | Q5 | **Un étage qui se termine après que l'étage suivant s'est terminé n'est jamais en échec à cause de son code de sortie** (toutes plateformes, quel que soit le code : 141, 1, autre). Vers une cmdlet, après `stopInput()`, powerj ferme son bout du tube. Un producteur qui ne se termine pas une fois le tube fermé est arrêté de force après `$powerj.killGracePeriod`. | 2026-12-28 |
+| 08-D49 | Q5 | (limites documentées : 08-D104) **Un étage qui se termine après que l'étage suivant s'est terminé n'est jamais en échec à cause de son code de sortie** (toutes plateformes, quel que soit le code : 141, 1, autre). Vers une cmdlet, après `stopInput()`, powerj ferme son bout du tube. Un producteur qui ne se termine pas une fois le tube fermé est arrêté de force après `$powerj.killGracePeriod`. | 2026-12-28 |
 | 08-D50 | Q5 | **Option commune `--drain`**, gérée par le moteur comme `--on-error` : quand la cmdlet appelle `stopInput()`, le moteur continue de lire l'amont et jette le reste au lieu de fermer le tube ; l'amont va au bout, et son code compte (il n'est plus « arrêté par l'aval »). `myCommand \| first 5 --drain`. Équivalent de `Select-Object -First 5 -Wait` en PowerShell. À reporter dans la feature des options communes et dans FR-68b. | 2026-12-28 |
 | 08-D51 | Q27c | **Un étage arrêté par l'aval (08-D49) ne compte pas comme un échec, que `pipefail` vaille `true` ou `false`.** Avec `--drain` (08-D50), l'amont n'est pas arrêté par l'aval : son code compte. | 2026-12-28 |
 | 08-D52 | Q14 | **Une erreur bloquante dans un étage (groupe compris) arrête tous les étages du pipeline** ; l'aval ne termine pas sur ce qu'il a reçu (`sort`, `count` n'affichent rien) ; ce qui a déjà été affiché reste affiché ; le pipeline finit en `ERROR` avec le statut de cet étage. Un natif au code non nul n'est pas une erreur bloquante : l'aval reçoit la fin du flux, puis `pipefail` décide. | 2026-12-28 |
@@ -2669,7 +2681,7 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D81 | Q56 | **Une classe, une méthode ou un champ Java introuvable est une `Error` de powerj** (comme `LinkageError` en Java) : `ERROR`, code 2, aucune branche dans une condition ; `Try.orElse` ne l'attrape pas. Précise 08-D28. À reporter dans la feature 22. | 2026-12-29 |
 | 08-D82 | Q57 | **`$( … )` est un groupe isolé** : permis partout où `( … )` l'est (premier étage, après un `\|`, argument, affectation, arrière-plan), avec les mêmes règles (08-D7, 08-D56 à 08-D58 ; pas 08-D55, voir 08-D88) ; seule différence, il travaille sur une copie **non profonde** de l'état (variables, répertoire courant, environnement, réglages) : les références sont copiées, pas les objets ; réaffecter une variable dedans ne se voit pas après, modifier l'objet qu'elle désigne, si. `exit n` dedans termine le sous-shell, pas le shell. Sa sortie n'est jamais exécutée comme une commande (écart avec bash). Remplace FR-83 (v1). | 2026-12-29 |
 | 08-D83 | Q58 | **L'état du shell est copié par valeur, les objets de l'utilisateur sont partagés** : `$( … )` et `&` copient le répertoire courant, l'environnement, les liaisons des variables et les réglages de `$powerj` ; un objet mis dans une variable est partagé. Précise 08-D59 et 08-D82. | 2026-12-29 |
-| 08-D84 | Q59 | **`cd` et `exit` dans un étage d'un pipeline agissent sur le shell** (un groupe est le même shell, 08-D4) : `cd` change le répertoire sans toucher les étages déjà lancés ; `exit n` arrête tous les étages puis termine le shell avec le code `n`. `$( … )` pour un étage sans effet sur le shell. | 2026-12-29 |
+| 08-D84 | Q59 | (précisé par 08-D105)  **`cd` et `exit` dans un étage d'un pipeline agissent sur le shell** (un groupe est le même shell, 08-D4) : `cd` change le répertoire sans toucher les étages déjà lancés ; `exit n` arrête tous les étages puis termine le shell avec le code `n`. `$( … )` pour un étage sans effet sur le shell. | 2026-12-29 |
 | 08-D85 | Q60 | **Pas de commande `export` en v2** pour faire sortir une variable d'un `$( … )` : la sortie comme valeur, un objet pour plusieurs valeurs, ou `( … )` couvrent le besoin. | 2026-12-29 |
 | 08-D86 | Q61 | **Un étage arrêté par powerj à cause de l'erreur bloquante d'un autre étage ne compte pas** dans l'issue du pipeline (comme un étage arrêté par l'aval) ; son statut reste dans `$?.stages`. Le pipeline prend le statut de l'étage fautif (08-D52). | 2026-12-29 |
 | 08-D87 | Q62 | **Un groupe étage d'un pipeline à plusieurs étages a sa propre case `$?`**, comme un bloc (08-D47) ; un groupe seul sur sa ligne partage celui du shell (généralisé par 08-D92 : tout groupe). On garde `( … )` (même shell) et `$( … )` (isolé) : faire copier tout groupe rendrait inutiles les commandes des blocs (08-D24). | 2026-12-29 |
@@ -2688,3 +2700,6 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D100 | Q75 | **`Background(Job job)`** : le `Job` porte le numéro et les pid (aucun ou plusieurs). `commande-absente &` réussit au lancement, puis la tâche finit avec 127 (comme bash). | 2026-12-29 |
 | 08-D101 | Q76 | **`err` avec les blocs** : les essais de `retry` sont testés, seul son échec final déclenche `err` ; une erreur dans une branche de `if` déclenche `err` dans la branche, et `if` qui l'adopte ne le redéclenche pas. | 2026-12-29 |
 | 08-D102 | — | **`Pipeline(List<Stage> stages, boolean pipefail)`**, chaque `Stage` portant son statut et son arrêt (`NONE`, `BY_DOWNSTREAM`, `BY_OTHER_STAGE_ERROR`) ; `stoppedByDownstream` sort de `Native`. Noms : feature 64. | 2026-12-29 |
+| 08-D103 | Q78 | **Lire une variable non définie est une erreur de powerj** (comme 08-D81) : `ERROR`, code 2, aucune branche dans une condition, `Try.orElse` ne l'attrape pas. Tester l'existence : feature des variables. | 2026-12-30 |
+| 08-D104 | Q79 | **08-D49 est gardé, ses limites documentées** : un étage qui ferme sa sortie puis échoue voit son échec ignoré ; `false \| true` dépend de l'ordre de fin. | 2026-12-30 |
+| 08-D105 | Q80 | **Chaque étage reçoit le répertoire courant et l'environnement au lancement du pipeline** ; `cd` dans un étage agit sur les instructions suivantes. Rien d'autre n'est copié. | 2026-12-30 |
