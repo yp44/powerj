@@ -851,7 +851,7 @@ n'a à les connaître :
 | Le bloc | `TRUE` | `FALSE` | `ERROR` |
 |---|---|---|---|
 | Java (`{ $_.size > 10 }`) | rend `true` | rend `false` | exception, ou valeur qui n'est pas un `boolean` |
-| réduit à un groupe (`{ (^grep -q x f) }`) | code 0 | code 1 à 125 | 126, 127, signal ; erreur d'une cmdlet du groupe |
+| réduit à un groupe (`{ (^grep -q x f) }`) | code 0 | code 1 à 125 | tout autre code non nul : 126 et plus, négatif (08-D107) ; erreur d'une cmdlet du groupe |
 
 Ctrl+C traverse `test` comme partout (08-D64). Le moteur garde le statut de la condition pour le `$?` des branches
 (08-D34). `if`, `where` et `section` ont ainsi exactement le même comportement, et une cmdlet tierce qui teste une
@@ -2598,13 +2598,19 @@ et réussit (comme `Out-Null` en PowerShell, documenté) :
 - `null` est une valeur : une expression qui vaut `null` émet `null` ; un appel de méthode `void` n'émet rien ;
 - le repli masque aussi le code 2 : limite documentée, comme `|| true` en bash.
 
+**Q82 — Les codes hors des plages prévues, dans une condition.** ✅ Décidé (08-D107) : un natif peut rendre 128
+(`git`, erreur fatale) ou 255 (`ssh`, connexion impossible) sans signal, et sous Windows des codes très grands ou
+négatifs (`0xC0000005`). **Dans une condition, seul un code de 1 à 125 donne `NO` ; tout autre code non nul (126 et
+plus, négatif) donne `ERROR`**, sauf l'annulation (130, 08-D34). Quand la condition de `if` est en erreur, le code de
+`if` est 2 (§4.13) ; le statut de la condition (par exemple 127) est gardé dans l'erreur.
+
 ### Revue 12 — où on en est
 
 Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$?` local), A4 (exemple de Q20), A6
 (formulation de 08-D81), B1 (`100 / $i`), B3 (règle du §6.2), B4 (`destroyForcibly`), B6 (limite de l'aiguillage de
 `System.err`). En attente :
 
-- **C6** (codes hors plages dans une condition), **C7** (natif qui intercepte Ctrl+C, fiche 03), **C8** (entrée
+- **C7** (natif qui intercepte Ctrl+C, fiche 03), **C8** (entrée
   standard, `<`), **C9** (redirections multiples, ordre), **C10** (brouillon de grammaire, 08-D57 étendu à `&` et au
   saut de ligne), **C11** (arguments d'un pipeline évalués avant le premier étage ; une affectation n'émet rien),
   **C12** (`$errors` remplacé par `$?.errors`) : propositions faites, pas encore validées.
@@ -2647,7 +2653,7 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D31 | Q37 | **Trois issues nommées dans `$?`** : `$?.outcome` vaut `SUCCESS` (code 0), `NO` (« non », code 1, de 1 à 125) ou `ERROR` (code 2 ou plus ; précisé par 08-D73 : un natif hors condition est `ERROR` pour tout code non nul). `&&`, `\|\|` et `$?.success` voient un échec pour `NO` et `ERROR` ; seul `ERROR` affiche un message et déclenche l'arrêt à la première erreur, les handlers `err` et `onError` (si l'instruction n'est pas testée). Les mécanismes regardent l'issue, jamais le code. Pas de code négatif. | 2026-12-23 |
 | 08-D32 | Q37 | **Une cmdlet rend un `CmdletResult`** (nom fixé par 08-D66 ; `Success`, `No(code)`, `Error(message, code)`), où une combinaison incohérente ne peut pas s'écrire : `Success` n'a pas de code, `No` et `Error` ont un code de 1 à 125 (2 à 125 pour `Error`), `Error` exige un message ; 126 à 255 sont réservés au shell. En pratique : erreur signalée → `Error` ; `context.fail()` → `No` ; `context.adopt(run)`. À reporter dans la feature 64. | 2026-12-23 |
 | 08-D33 | Q40d | **Une commande utilisée comme condition (`{ ( … ) }`) s'exécute avec sa sortie affichée à l'écran**, comme en bash ; sa sortie n'est ni collectée ni envoyée dans le pipe. | 2026-12-23 |
-| 08-D34 | Q37 | **Code d'une commande native utilisée comme condition** : 0 → succès (`--then`) ; 1 à 125 → « non » (`--else`, aucun message de powerj) ; 126, 127 et un arrêt par signal autre que Ctrl+C → erreur affichée, aucune branche ; 130 → annulation. Dans une branche, `$?` est le statut de la condition. | 2026-12-23 |
+| 08-D34 | Q37 | **Code d'une commande native utilisée comme condition** : 0 → succès (`--then`) ; 1 à 125 → « non » (`--else`, aucun message de powerj) ; 126, 127 et un arrêt par signal autre que Ctrl+C → erreur affichée, aucune branche (généralisé par 08-D107 : tout code hors de 0 à 125, sauf 130) ; 130 → annulation. Dans une branche, `$?` est le statut de la condition. | 2026-12-23 |
 | 08-D35 | Q42 | **Pas d'option `--no-output` sur `if`.** La sortie d'une commande utilisée comme condition se masque avec l'option de silence de la commande (`grep -q`, `mvn -q`) ou avec une redirection dans le groupe (`{ (mvn clean install > void) }`). | 2026-12-24 |
 | 08-D36 | Q43 | **`void` est une cible de redirection qui jette la sortie**, sur tous les systèmes : `> void`, `>> void`, `2> void`, `> void 2>&1`. Puits (§4.17) : `ProcessBuilder.Redirect.DISCARD` quand la sortie d'un natif ne va nulle part ailleurs (le système jette les octets, powerj ne les lit pas) ; `OutputStream.nullOutputStream()` quand powerj lit le flux de toute façon et que `void` n'en reçoit qu'une copie (`mvn clean install > void \| grep ERROR`, octets d'une cmdlet) ; les objets d'une cmdlet sont ignorés avant mise en forme. `./void` désigne un fichier nommé `void` ; `/dev/null` reste un chemin ordinaire, sans traduction. La redirection ne change pas le statut. À reporter avec les redirections. | 2026-12-24 |
 | 08-D37 | Q43 | **Une redirection avant un `\|` est un `tee`, `void` compris** (08-D11 sans exception) : l'étage suivant reçoit toujours toute la sortie. `mvn clean install > alllogs.txt \| grep ERROR` garde le journal complet ; `> void \|` est permis, sans effet, sans refus ni avertissement. À documenter comme piège pour les utilisateurs de bash (où `> /dev/null \|` ne transmet rien). | 2026-12-27 |
@@ -2720,3 +2726,4 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D104 | Q79 | **08-D49 est gardé, ses limites documentées** : un étage qui ferme sa sortie puis échoue voit son échec ignoré ; `false \| true` dépend de l'ordre de fin. | 2026-12-30 |
 | 08-D105 | Q80 | **Chaque étage reçoit le répertoire courant et l'environnement au lancement du pipeline** ; `cd` dans un étage agit sur les instructions suivantes. Rien d'autre n'est copié. | 2026-12-30 |
 | 08-D106 | Q81 | **`void` est une cmdlet qui lit son entrée, n'émet rien et réussit** : `cmd \| void` jette la sortie (pas l'échec), `cmd \|\| void` ignore l'échec. En fin de ligne, `> void` est préférable ; `\| void` sans cas particulier dans le moteur. Une expression qui vaut `null` émet `null`. | 2026-12-30 |
+| 08-D107 | Q82 | **Dans une condition, seul un code natif de 1 à 125 donne `NO`** ; tout autre code non nul (126 et plus, négatif, grands codes Windows) donne `ERROR`, sauf 130 (08-D34). Le code de `if` est alors 2, le statut de la condition est gardé dans l'erreur. | 2026-12-31 |
