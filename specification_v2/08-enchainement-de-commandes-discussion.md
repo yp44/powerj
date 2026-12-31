@@ -2604,13 +2604,18 @@ négatifs (`0xC0000005`). **Dans une condition, seul un code de 1 à 125 donne `
 plus, négatif) donne `ERROR`**, sauf l'annulation (130, 08-D34). Quand la condition de `if` est en erreur, le code de
 `if` est 2 (§4.13) ; le statut de la condition (par exemple 127) est gardé dans l'erreur.
 
+**Q83 — Un natif qui gère lui-même Ctrl+C.** ✅ Décidé (08-D108) : comme bash. **Un natif tué par Ctrl+C donne
+`CANCELLED`** (08-D63) ; **un natif qui intercepte Ctrl+C et se termine normalement voit son code compter**, comme
+n'importe quel code de sortie, et la ligne n'est pas annulée. Sans cela, quitter un programme interactif (REPL Python,
+`less`) par Ctrl+C annulerait toute la ligne. À reporter dans la fiche 03.
+
 ### Revue 12 — où on en est
 
 Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$?` local), A4 (exemple de Q20), A6
 (formulation de 08-D81), B1 (`100 / $i`), B3 (règle du §6.2), B4 (`destroyForcibly`), B6 (limite de l'aiguillage de
 `System.err`). En attente :
 
-- **C7** (natif qui intercepte Ctrl+C, fiche 03), **C8** (entrée
+- **C8** (entrée
   standard, `<`), **C9** (redirections multiples, ordre), **C10** (brouillon de grammaire, 08-D57 étendu à `&` et au
   saut de ligne), **C11** (arguments d'un pipeline évalués avant le premier étage ; une affectation n'émet rien),
   **C12** (`$errors` remplacé par `$?.errors`) : propositions faites, pas encore validées.
@@ -2727,3 +2732,4 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D105 | Q80 | **Chaque étage reçoit le répertoire courant et l'environnement au lancement du pipeline** ; `cd` dans un étage agit sur les instructions suivantes. Rien d'autre n'est copié. | 2026-12-30 |
 | 08-D106 | Q81 | **`void` est une cmdlet qui lit son entrée, n'émet rien et réussit** : `cmd \| void` jette la sortie (pas l'échec), `cmd \|\| void` ignore l'échec. En fin de ligne, `> void` est préférable ; `\| void` sans cas particulier dans le moteur. Une expression qui vaut `null` émet `null`. | 2026-12-30 |
 | 08-D107 | Q82 | **Dans une condition, seul un code natif de 1 à 125 donne `NO`** ; tout autre code non nul (126 et plus, négatif, grands codes Windows) donne `ERROR`, sauf 130 (08-D34). Le code de `if` est alors 2, le statut de la condition est gardé dans l'erreur. | 2026-12-31 |
+| 08-D108 | Q83 | **Un natif qui intercepte Ctrl+C et se termine normalement voit son code compter** ; la ligne n'est annulée que si le natif est tué par le signal (comme bash). À reporter dans la fiche 03. | 2026-12-31 |
