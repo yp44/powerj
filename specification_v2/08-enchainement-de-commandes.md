@@ -4,6 +4,7 @@
 |---|---|
 | **Statut** | 🗣️ En discussion |
 | **Référence v1** | FR-04c (et FR-75 pour `&`, FR-83 pour le sous-shell, FR-82 pour les handlers `err`) |
+| **Document de travail** | [Ordonnancement : `;`, `&&`, `\|\|`, `\|`, `( )`, `&`](08-enchainement-de-commandes-discussion.md) — la discussion en cours, qui reprend les questions du §6 |
 | **Code v1** | `powerj-core` : `Connector` (`ALWAYS`, `IF_SUCCESS`, `IF_FAILURE`), `Ast.Step`, `Parser.script` et `Parser.statement`, `Interpreter.runSteps` et `Interpreter.statement`, `PipelineExecutor` (succès d'un pipeline, d'une expression), `CmdletRunner` (`hadErrors`) |
 
 ## 1. Fonctionnement en v1
