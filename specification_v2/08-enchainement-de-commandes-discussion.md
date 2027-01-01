@@ -2609,14 +2609,28 @@ plus, négatif) donne `ERROR`**, sauf l'annulation (130, 08-D34). Quand la condi
 n'importe quel code de sortie, et la ligne n'est pas annulée. Sans cela, quitter un programme interactif (REPL Python,
 `less`) par Ctrl+C annulerait toute la ligne. À reporter dans la fiche 03.
 
+**Q84 — L'entrée standard et `<`.** ✅ Décidé (08-D109) :
+
+- **une commande hors d'un pipe lit l'entrée standard du shell** (le terminal au prompt, l'entrée du processus
+  powerj dans un script) : dans `A | B || C`, `C` lit cette entrée. Piège documenté, comme en bash (vérifié) : quand
+  le script arrive lui-même par l'entrée standard (`générateur | powerj`), une commande qui la lit mange les lignes
+  suivantes du script ; on écrit `cmd < void` ;
+- **une tâche `&` a une entrée vide**, partout, comme bash dans un script (vérifié : `/dev/null`). Au prompt, bash
+  suspend une tâche qui lit le terminal (SIGTTIN, contrôle des tâches) ; Java ne permet ni groupe de processus ni
+  passage du terminal à un groupe. Un contrôle des tâches relèverait de la feature 39 ;
+- **`<` est accepté sur le premier étage seulement** : `sort < f` lit `f`. Une cmdlet reçoit une `String` par ligne,
+  décodée comme la sortie d'un natif (feature 36) ; un natif reçoit les octets du fichier tels quels (frontière
+  natif/natif, §6.4). **`< void`** donne 0 `String` à une cmdlet et une entrée vide à un natif. `<` sur un autre étage
+  est une erreur de syntaxe (`< is only allowed on the first stage`) ; le fichier est ouvert avant le lancement
+  (08-D61) ; dans une expression Java, `<` reste la comparaison (08-D98). La grammaire en tiendra compte.
+
 ### Revue 12 — où on en est
 
 Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$?` local), A4 (exemple de Q20), A6
 (formulation de 08-D81), B1 (`100 / $i`), B3 (règle du §6.2), B4 (`destroyForcibly`), B6 (limite de l'aiguillage de
 `System.err`). En attente :
 
-- **C8** (entrée
-  standard, `<`), **C9** (redirections multiples, ordre), **C10** (brouillon de grammaire, 08-D57 étendu à `&` et au
+- **C9** (redirections multiples, ordre), **C10** (brouillon de grammaire, 08-D57 étendu à `&` et au
   saut de ligne), **C11** (arguments d'un pipeline évalués avant le premier étage ; une affectation n'émet rien),
   **C12** (`$errors` remplacé par `$?.errors`) : propositions faites, pas encore validées.
 - **D1 à D10** (forme et coquilles) : pas encore validés.
@@ -2733,3 +2747,4 @@ Corrigé sans nouvelle décision : A2 (`^grep` pour le natif), A3 (exemple de `$
 | 08-D106 | Q81 | **`void` est une cmdlet qui lit son entrée, n'émet rien et réussit** : `cmd \| void` jette la sortie (pas l'échec), `cmd \|\| void` ignore l'échec. En fin de ligne, `> void` est préférable ; `\| void` sans cas particulier dans le moteur. Une expression qui vaut `null` émet `null`. | 2026-12-30 |
 | 08-D107 | Q82 | **Dans une condition, seul un code natif de 1 à 125 donne `NO`** ; tout autre code non nul (126 et plus, négatif, grands codes Windows) donne `ERROR`, sauf 130 (08-D34). Le code de `if` est alors 2, le statut de la condition est gardé dans l'erreur. | 2026-12-31 |
 | 08-D108 | Q83 | **Un natif qui intercepte Ctrl+C et se termine normalement voit son code compter** ; la ligne n'est annulée que si le natif est tué par le signal (comme bash). À reporter dans la fiche 03. | 2026-12-31 |
+| 08-D109 | Q84 | **Entrée standard** : hors d'un pipe, une commande lit celle du shell (piège documenté pour un script lu sur stdin) ; une tâche `&` a une entrée vide ; **`<` sur le premier étage seulement** (cmdlet : une `String` par ligne ; natif : les octets), **`< void`** pour une entrée vide. | 2027-01-01 |
